@@ -54,7 +54,7 @@ class ChatCompletionsProvider implements PresentationAIProvider {
       if (response.statusCode != 200) {
         // Do not echo provider response bodies: proxies may include credentials.
         throw StateError(
-          'Provider HTTP ${response.statusCode}. Verifique endpoint, modelo e autenticaÃ§Ã£o.',
+          'Provider HTTP ${response.statusCode}. Verifique endpoint, modelo e autenticação.',
         );
       }
       final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;

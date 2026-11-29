@@ -1,7 +1,7 @@
 /// Configurações globais – sem dependência de Moodle ou internet.
 class AppConfig {
   static const String appName = 'LasecSlideFlow';
-  static const String version = '2.1.0';
+  static const String version = '2.2.0';
 
   /// Porta do servidor HTTP local do professor (Wi-Fi em sala).
   static int localServerPort = 8080;

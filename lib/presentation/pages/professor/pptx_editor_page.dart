@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../../pptx_editor/parsers/pptx_parser.dart';
+import '../../../pptx_editor/platform/font_registry.dart';
 import '../../../pptx_editor/presentation/ui/presentation_workspace.dart';
 
 /// Entrada do editor PowerPoint do LasecSlideFlow.
@@ -37,6 +38,9 @@ class _PptxEditorPageState extends State<PptxEditorPage> {
         return;
       }
       final presentation = PptxParser().parse(Uint8List.fromList(bytes));
+      // Registra as fontes usadas (embutidas e de nuvem do Office) antes de
+      // desenhar, para o texto sair com as mesmas métricas do PowerPoint.
+      await PresentationFonts.ensureLoaded(presentation);
       if (!mounted) return;
       await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => PresentationWorkspace(

@@ -55,7 +55,7 @@ class AnimationCue {
         !cue.delay.isFinite ||
         cue.delay < 0 ||
         !cue.value.isFinite) {
-      throw const FormatException('AnimaÃ§Ã£o invÃ¡lida.');
+      throw const FormatException('Animação inválida.');
     }
     return cue;
   }

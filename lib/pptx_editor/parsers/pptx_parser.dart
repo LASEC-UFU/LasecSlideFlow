@@ -1,29 +1,113 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:xml/xml.dart';
 
 import '../models/pptx_models.dart';
+import 'chart_parser.dart';
 import 'ooxml_helpers.dart';
+
+/// Transformação de um elemento (EMU).
+typedef _Xfrm = ({
+  double x,
+  double y,
+  double cx,
+  double cy,
+  double? rot,
+  bool flipH,
+  bool flipV,
+});
+
+/// Estilos de formatação do tema (a:fmtScheme).
+class _ThemeStyles {
+  final List<XmlElement> fills;
+  final List<XmlElement> lines;
+  final List<XmlElement> effects;
+  final List<XmlElement> bgFills;
+  const _ThemeStyles({
+    this.fills = const [],
+    this.lines = const [],
+    this.effects = const [],
+    this.bgFills = const [],
+  });
+}
+
+/// Camada de estilo de texto: uma lista de estilos (lstStyle/txStyles) ou
+/// um ajuste direto de run (p:style/a:fontRef, estilo de tabela).
+class _StyleLayer {
+  final XmlElement? lstStyle;
+  final RunProperties Function(RunProperties base)? runOverride;
+  const _StyleLayer.list(this.lstStyle) : runOverride = null;
+  const _StyleLayer.run(this.runOverride) : lstStyle = null;
+}
+
+class _ResolvedTextDefaults {
+  final Map<int, ParagraphProperties> paragraphByLevel;
+  final Map<int, RunProperties> runByLevel;
+  const _ResolvedTextDefaults({
+    required this.paragraphByLevel,
+    required this.runByLevel,
+  });
+}
+
+/// Contexto de uma parte (slide, layout, master, desenho de SmartArt).
+class _PartCtx {
+  final ColorResolver cr;
+  final Map<String, String> rels;
+  final String partPath;
+
+  /// Árvores de placeholders para herança (somente ao processar slides).
+  final XmlElement? layoutSpTree;
+  final XmlElement? masterSpTree;
+  final XmlElement? masterTxStyles;
+  final int slideNumber;
+  final bool inheritPlaceholders;
+
+  const _PartCtx({
+    required this.cr,
+    required this.rels,
+    required this.partPath,
+    this.layoutSpTree,
+    this.masterSpTree,
+    this.masterTxStyles,
+    this.slideNumber = 1,
+    this.inheritPlaceholders = false,
+  });
+
+  _PartCtx withRels(Map<String, String> rels, String partPath) => _PartCtx(
+        cr: cr,
+        rels: rels,
+        partPath: partPath,
+        layoutSpTree: layoutSpTree,
+        masterSpTree: masterSpTree,
+        masterTxStyles: masterTxStyles,
+        slideNumber: slideNumber,
+        inheritPlaceholders: false,
+      );
+}
 
 /// Analisa um arquivo .pptx (bytes) e retorna [PresentationData].
 class PptxParser {
   final List<String> _warnings = [];
   List<String> get warnings => List.unmodifiable(_warnings);
-  // ── Mapa de arquivo dentro do ZIP ──────────────────────────────────────────
+
   final Map<String, Uint8List> _files = {};
+  final Map<String, XmlDocument?> _xmlCache = {};
+  final Map<String, Map<String, String>> _relsCache = {};
 
-  // ── Mapa de posições de placeholders (herança layout/master) ──────────────
-  // Chave: idx ou type do ph. Valor: posição em EMU.
-  final Map<String, ({double x, double y, double cx, double cy})> _phMap = {};
+  _ThemeStyles _themeStyles = const _ThemeStyles();
+  OOXMLTheme _theme = OOXMLTheme.defaultTheme;
+  XmlElement? _defaultTextStyle;
+  final Map<String, XmlElement> _tableStyles = {};
+  String? _defaultTableStyleId;
 
-  // Contexto de herança de estilos de texto (master/layout -> slide).
-  _TextStyleContext? _textStyleContext;
+  // ── Pacote ────────────────────────────────────────────────────────────────
 
-  // ── Relacionamentos ────────────────────────────────────────────────────────
-  /// Retorna o mapa { rId → target } para um arquivo-pai.
   Map<String, String> _rels(String parentPath) {
+    final cached = _relsCache[parentPath];
+    if (cached != null) return cached;
     final dir = parentPath.contains('/')
         ? parentPath.substring(0, parentPath.lastIndexOf('/'))
         : '';
@@ -32,29 +116,36 @@ class PptxParser {
         : parentPath;
     final relsPath = dir.isEmpty ? '_rels/$name.rels' : '$dir/_rels/$name.rels';
     final bytes = _files[relsPath];
-    if (bytes == null) return {};
-    final doc = XmlDocument.parse(utf8.decode(bytes, allowMalformed: true));
     final result = <String, String>{};
-    for (final rel in doc.rootElement.children_('Relationship')) {
-      final id = rel.attr('Id') ?? '';
-      var target = rel.attr('Target') ?? '';
-      if (target.startsWith('/')) {
-        target = target.substring(1);
-      } else if (dir.isNotEmpty && !target.startsWith('ppt')) {
-        target = _resolveRelative(dir, target);
+    if (bytes != null) {
+      try {
+        final doc = XmlDocument.parse(utf8.decode(bytes, allowMalformed: true));
+        for (final rel in doc.rootElement.children_('Relationship')) {
+          if (rel.attr('TargetMode') == 'External') continue;
+          final id = rel.attr('Id') ?? '';
+          var target = rel.attr('Target') ?? '';
+          if (target.startsWith('/')) {
+            target = target.substring(1);
+          } else {
+            target = _resolveRelative(dir, target);
+          }
+          result[id] = target;
+        }
+      } catch (_) {
+        _warnings.add('Relacionamentos inválidos: $relsPath');
       }
-      result[id] = target;
     }
+    _relsCache[parentPath] = result;
     return result;
   }
 
   String _resolveRelative(String base, String rel) {
-    final parts = '$base/$rel'.split('/');
+    final parts = (base.isEmpty ? rel : '$base/$rel').split('/');
     final result = <String>[];
     for (final p in parts) {
       if (p == '..') {
         if (result.isNotEmpty) result.removeLast();
-      } else if (p != '.') {
+      } else if (p != '.' && p.isNotEmpty) {
         result.add(p);
       }
     }
@@ -62,163 +153,198 @@ class PptxParser {
   }
 
   XmlDocument? _parseXml(String path) {
+    if (_xmlCache.containsKey(path)) return _xmlCache[path];
     final b = _files[path];
+    XmlDocument? doc;
     if (b == null) {
       _warnings.add('Parte XML ausente: $path');
-      return null;
+    } else {
+      try {
+        doc = XmlDocument.parse(utf8.decode(b, allowMalformed: true));
+      } catch (_) {
+        _warnings.add('XML inválido: $path');
+      }
     }
-    try {
-      return XmlDocument.parse(utf8.decode(b, allowMalformed: true));
-    } catch (_) {
-      _warnings.add('XML inválido: $path');
-      return null;
-    }
+    _xmlCache[path] = doc;
+    return doc;
   }
+
+  ({Uint8List bytes, String? mime})? _blip(
+    Map<String, String> rels,
+    String rId,
+  ) {
+    final path = rels[rId];
+    if (path == null) return null;
+    final bytes = _files[path];
+    if (bytes == null) {
+      _warnings.add('Imagem ausente: $path');
+      return null;
+    }
+    final mime = _detectImageMimeType(path, bytes);
+    if (mime == 'image/svg+xml') {
+      return (bytes: _normalizeSvgBytes(bytes), mime: mime);
+    }
+    return (bytes: bytes, mime: mime);
+  }
+
+  BlipResolver _blipResolver(Map<String, String> rels) =>
+      (rId) => _blip(rels, rId);
 
   // ── Ponto de entrada ───────────────────────────────────────────────────────
 
   PresentationData parse(Uint8List pptxBytes) {
     _warnings.clear();
     _files.clear();
-    _phMap.clear();
+    _xmlCache.clear();
+    _relsCache.clear();
+    _tableStyles.clear();
+    _defaultTableStyleId = null;
 
-    // 1. Extrai ZIP
     final archive = ZipDecoder().decodeBytes(pptxBytes);
     for (final f in archive.files) {
-      if (f.isFile) {
-        _files[f.name] = f.content;
-      }
+      if (f.isFile) _files[f.name] = f.content;
     }
 
-    // 2. Localiza presentation.xml via _rels/.rels
     final rootRels = _rels('');
     final presentationPath = rootRels.values.firstWhere(
       (v) => v.endsWith('.xml') && v.contains('presentation'),
       orElse: () => 'ppt/presentation.xml',
     );
 
-    // 3. Lê dimensões do slide + lista de slides
     final presDoc = _parseXml(presentationPath);
     if (presDoc == null) throw Exception('presentation.xml não encontrado');
     final presRoot = presDoc.rootElement;
 
-    final sldSz = presRoot.deep('sldSz');
+    final sldSz = presRoot.child('sldSz') ?? presRoot.deep('sldSz');
     final slideWidthEmu =
         double.tryParse(sldSz?.attr('cx') ?? '9144000') ?? 9144000;
     final slideHeightEmu =
         double.tryParse(sldSz?.attr('cy') ?? '6858000') ?? 6858000;
+    _defaultTextStyle = presRoot.child('defaultTextStyle');
 
-    // 4. Resolve tema
     final presRels = _rels(presentationPath);
-    final themePath = presRels.values.firstWhere(
-      (v) => v.contains('theme'),
+    // O tema "da apresentação" é o do primeiro master.
+    final firstMaster = presRels.values.firstWhere(
+      (v) => v.contains('slideMaster'),
       orElse: () => '',
     );
-    final theme =
-        themePath.isNotEmpty ? _parseTheme(themePath) : OOXMLTheme.defaultTheme;
+    var themePath = '';
+    if (firstMaster.isNotEmpty) {
+      themePath = _rels(firstMaster).values.firstWhere(
+            (v) => v.contains('theme'),
+            orElse: () => '',
+          );
+    }
+    if (themePath.isEmpty) {
+      themePath = presRels.values.firstWhere(
+        (v) => v.contains('theme'),
+        orElse: () => '',
+      );
+    }
+    _loadTheme(themePath);
     final embeddedFonts = _parseEmbeddedFonts(
       presRoot,
       presentationRels: presRels,
     );
 
-    final cr = ColorResolver(theme);
+    final tableStylesPath = presRels.values.firstWhere(
+      (v) => v.contains('tableStyles'),
+      orElse: () => '',
+    );
+    if (tableStylesPath.isNotEmpty) {
+      final ts = _parseXml(tableStylesPath)?.rootElement;
+      if (ts != null) {
+        _defaultTableStyleId = ts.attr('def');
+        for (final s in ts.children_('tblStyle')) {
+          final id = s.attr('styleId');
+          if (id != null) _tableStyles[id] = s;
+        }
+      }
+    }
 
-    // 5. Parseia cada slide
-    final sldIdLst = presRoot.deep('sldIdLst');
+    final sldIdLst = presRoot.child('sldIdLst') ?? presRoot.deep('sldIdLst');
     final slideIds = sldIdLst?.children_('sldId').toList() ?? [];
 
     final slides = <SlideData>[];
     for (var i = 0; i < slideIds.length; i++) {
-      // O atributo de relacionamento é r:id (com namespace), não o id numérico.
-      // Filtramos pelo prefixo de namespace para distinguir dos dois atributos "id".
-      final actualRid = slideIds[i]
-          .attributes
-          .where(
-            (a) =>
-                a.localName == 'id' &&
-                (a.name.prefix == 'r' ||
-                    (a.namespaceUri?.contains('relationships') ?? false)),
-          )
-          .map((a) => a.value)
-          .firstOrNull;
+      final actualRid = _extractRid(slideIds[i]);
       if (actualRid == null) {
         _warnings.add('Slide ${i + 1}: relacionamento ausente.');
         continue;
       }
-
       final slidePath = presRels[actualRid];
       if (slidePath == null) {
         _warnings.add('Slide ${i + 1}: destino de $actualRid ausente.');
         continue;
       }
-
-      final slide = _parseSlide(i, slidePath, cr);
-      if (slide != null) slides.add(slide);
+      try {
+        final slide = _parseSlide(i, slidePath);
+        if (slide != null) slides.add(slide);
+      } catch (e) {
+        _warnings.add('Slide ${i + 1}: falha ao interpretar ($e).');
+      }
     }
 
     return PresentationData(
       slides: slides,
       slideWidthEmu: slideWidthEmu,
       slideHeightEmu: slideHeightEmu,
-      theme: theme,
+      theme: _theme,
       embeddedFonts: embeddedFonts,
     );
   }
 
   // ── Tema ──────────────────────────────────────────────────────────────────
 
-  OOXMLTheme _parseTheme(String path) {
+  void _loadTheme(String path) {
+    _theme = OOXMLTheme.defaultTheme;
+    _themeStyles = const _ThemeStyles();
+    if (path.isEmpty) return;
     final doc = _parseXml(path);
-    if (doc == null) return OOXMLTheme.defaultTheme;
+    if (doc == null) return;
+    _theme = _themeFrom(doc.rootElement);
+    final fmt = doc.rootElement.deep('fmtScheme');
+    if (fmt != null) {
+      List<XmlElement> list(String tag) =>
+          fmt.child(tag)?.elementChildren.toList() ?? const [];
+      _themeStyles = _ThemeStyles(
+        fills: list('fillStyleLst'),
+        lines: list('lnStyleLst'),
+        effects: list('effectStyleLst'),
+        bgFills: list('bgFillStyleLst'),
+      );
+    }
+  }
 
+  OOXMLTheme _themeFrom(XmlElement root) {
     final colorScheme = <String, Color>{};
-    final clrScheme = doc.rootElement.deep('clrScheme');
+    final clrScheme = root.deep('clrScheme');
     if (clrScheme != null) {
-      final tokenNames = [
-        'dk1',
-        'lt1',
-        'dk2',
-        'lt2',
-        'accent1',
-        'accent2',
-        'accent3',
-        'accent4',
-        'accent5',
-        'accent6',
-        'hlink',
-        'folHlink',
-      ];
-      for (final token in tokenNames) {
-        final el = clrScheme.child(token);
-        if (el == null) continue;
+      for (final el in clrScheme.elementChildren) {
         Color? c;
         final srgb = el.child('srgbClr');
         if (srgb != null) c = ColorResolver.hexToColor(srgb.attr('val'));
         final sys = el.child('sysClr');
         if (sys != null) c = ColorResolver.hexToColor(sys.attr('lastClr'));
-        if (c != null) colorScheme[token] = c;
+        if (c != null) colorScheme[el.localName] = c;
       }
     }
-
-    String majorFont = 'Calibri';
-    String minorFont = 'Calibri';
-    final fontScheme = doc.rootElement.deep('fontScheme');
-    if (fontScheme != null) {
-      final major = fontScheme.child('majorFont')?.child('latin');
-      final minor = fontScheme.child('minorFont')?.child('latin');
-      if (major != null) majorFont = major.attr('typeface') ?? majorFont;
-      if (minor != null) minorFont = minor.attr('typeface') ?? minorFont;
-    }
-
     final defaults = OOXMLTheme.defaultTheme.colorScheme;
     for (final e in defaults.entries) {
       colorScheme.putIfAbsent(e.key, () => e.value);
     }
+    final fontScheme = root.deep('fontScheme');
+    String font(String which, String script, String fallback) {
+      final f = fontScheme?.child(which)?.child(script)?.attr('typeface');
+      return (f == null || f.isEmpty) ? fallback : f;
+    }
 
     return OOXMLTheme(
       colorScheme: colorScheme,
-      majorFontLatin: majorFont,
-      minorFontLatin: minorFont,
+      majorFontLatin: font('majorFont', 'latin', 'Calibri Light'),
+      minorFontLatin: font('minorFont', 'latin', 'Calibri'),
+      majorFontEa: font('majorFont', 'ea', ''),
+      minorFontEa: font('minorFont', 'ea', ''),
     );
   }
 
@@ -238,7 +364,7 @@ class PptxParser {
         if (family.isEmpty) continue;
 
         final sharedKey = _extractFontKey(embedded);
-        final variants = [
+        const variants = [
           ('regular', false, false),
           ('embedRegular', false, false),
           ('bold', true, false),
@@ -252,27 +378,18 @@ class PptxParser {
         for (final (tag, bold, italic) in variants) {
           final variant = embedded.child(tag);
           if (variant == null) continue;
-
           final rid = _extractRid(variant);
           if (rid == null) continue;
-
           final target = rels[rid];
           if (target == null || target.isEmpty) continue;
-
           final raw = _files[target];
           if (raw == null || raw.isEmpty) continue;
-
           final key = _extractFontKey(variant) ?? sharedKey;
-          final decoded = _decodeEmbeddedFontPart(
-            raw,
-            target: target,
-            key: key,
-          );
-
+          final decoded =
+              _decodeEmbeddedFontPart(raw, target: target, key: key);
           final dedupKey =
               '${family.toLowerCase()}|${bold ? 1 : 0}|${italic ? 1 : 0}|$target';
           if (!dedup.add(dedupKey)) continue;
-
           faces.add(
             EmbeddedFontFace(
               family: family,
@@ -286,7 +403,6 @@ class PptxParser {
     }
 
     collectFrom(presentationRoot, presentationRels);
-
     final fontTablePath = presentationRels.values.firstWhere(
       (v) => v.contains('fontTable'),
       orElse: () => '',
@@ -297,7 +413,6 @@ class PptxParser {
         collectFrom(fontTableDoc.rootElement, _rels(fontTablePath));
       }
     }
-
     return faces;
   }
 
@@ -313,14 +428,17 @@ class PptxParser {
         .firstOrNull;
   }
 
+  String? _attrRel(XmlElement element, String local) => element.attributes
+      .where((a) => a.localName == local)
+      .map((a) => a.value)
+      .firstOrNull;
+
   String? _extractFontKey(XmlElement element) {
     final direct = element.attr('fontKey') ?? element.attr('key');
     if (direct != null && direct.trim().isNotEmpty) return direct.trim();
-
     final keyChild = element.child('fontKey');
     final keyVal = keyChild?.attr('val') ?? keyChild?.attr('fontKey');
     if (keyVal != null && keyVal.trim().isNotEmpty) return keyVal.trim();
-
     return null;
   }
 
@@ -329,10 +447,12 @@ class PptxParser {
     required String target,
     required String? key,
   }) {
-    if (!target.toLowerCase().endsWith('.odttf')) return bytes;
+    if (!target.toLowerCase().endsWith('.odttf') &&
+        !target.toLowerCase().endsWith('.fntdata')) {
+      return bytes;
+    }
     final guid = _guidToBytes(key);
     if (guid == null) return bytes;
-
     final result = Uint8List.fromList(bytes);
     final reversed = guid.reversed.toList(growable: false);
     final limit = result.length < 32 ? result.length : 32;
@@ -357,10 +477,19 @@ class PptxParser {
 
   // ── Slide ─────────────────────────────────────────────────────────────────
 
-  SlideData? _parseSlide(int index, String slidePath, ColorResolver cr) {
+  Map<String, String>? _clrMapOf(XmlElement? el) {
+    if (el == null) return null;
+    final map = <String, String>{};
+    for (final a in el.attributes) {
+      map[a.localName] = a.value;
+    }
+    return map.isEmpty ? null : map;
+  }
+
+  SlideData? _parseSlide(int index, String slidePath) {
     final doc = _parseXml(slidePath);
     if (doc == null) return null;
-
+    final slideRoot = doc.rootElement;
     final slideRels = _rels(slidePath);
 
     final layoutPath = slideRels.values.firstWhere(
@@ -368,98 +497,105 @@ class PptxParser {
       orElse: () => '',
     );
     final layoutDoc = layoutPath.isNotEmpty ? _parseXml(layoutPath) : null;
+    final layoutRels =
+        layoutPath.isNotEmpty ? _rels(layoutPath) : <String, String>{};
 
-    String masterPath = '';
+    var masterPath = '';
     if (layoutPath.isNotEmpty) {
-      final layoutRels = _rels(layoutPath);
       masterPath = layoutRels.values.firstWhere(
         (v) => v.contains('slideMaster'),
         orElse: () => '',
       );
     }
     final masterDoc = masterPath.isNotEmpty ? _parseXml(masterPath) : null;
-
-    // ── Fundo ──────────────────────────────────────────────────────────────
-    final background = _parseBackground(
-      doc.rootElement,
-      layoutDoc,
-      masterDoc,
-      cr,
-      slideRels,
-      layoutPath.isNotEmpty ? _rels(layoutPath) : {},
-      masterPath.isNotEmpty ? _rels(masterPath) : {},
-    );
-
-    // ── Elementos do slide master (decorações permanentes) ──────────────────
     final masterRels =
         masterPath.isNotEmpty ? _rels(masterPath) : <String, String>{};
+
+    // Tema do master (apresentações com vários masters/temas).
+    if (masterPath.isNotEmpty) {
+      final tp = masterRels.values.firstWhere(
+        (v) => v.contains('theme'),
+        orElse: () => '',
+      );
+      if (tp.isNotEmpty) _loadTheme(tp);
+    }
+
+    // Mapa de cores efetivo: master → layout (override) → slide (override).
+    var clrMap = _clrMapOf(masterDoc?.rootElement.child('clrMap')) ??
+        ColorResolver.defaultClrMap;
+    for (final root in [layoutDoc?.rootElement, slideRoot]) {
+      final ovr = root?.child('clrMapOvr')?.child('overrideClrMapping');
+      final m = _clrMapOf(ovr);
+      if (m != null) clrMap = m;
+    }
+    final cr = ColorResolver(_theme, clrMap: clrMap);
+
+    final masterSpTree = masterDoc?.rootElement.deep('spTree');
+    final layoutSpTree = layoutDoc?.rootElement.deep('spTree');
+    final masterTxStyles = masterDoc?.rootElement.child('txStyles');
+
+    // ── Fundo ──────────────────────────────────────────────────────────────
+    final background = _parseBackground([
+      (slideRoot, slideRels),
+      if (layoutDoc != null) (layoutDoc.rootElement, layoutRels),
+      if (masterDoc != null) (masterDoc.rootElement, masterRels),
+    ], cr);
+
+    // showMasterSp: o slide e o layout podem ocultar as formas do master.
+    final slideShowsMaster = slideRoot.attr('showMasterSp') != '0';
+    final layoutShowsMaster =
+        layoutDoc?.rootElement.attr('showMasterSp') != '0';
+
     final masterElements = <SlideElement>[];
-    if (masterDoc != null) {
-      final masterSpTree = masterDoc.rootElement.deep('spTree');
-      if (masterSpTree != null) {
-        var z = 0;
-        for (final child in masterSpTree.children.whereType<XmlElement>()) {
-          if (_isPlaceholder(child)) continue;
-          final els = _parseSpTreeChildList(
-            child,
-            z,
-            cr,
-            masterRels,
-            textStyleContext: null,
-          );
-          masterElements.addAll(els);
-          z += els.length;
-        }
+    if (masterSpTree != null && slideShowsMaster && layoutShowsMaster) {
+      final ctx = _PartCtx(
+        cr: cr,
+        rels: masterRels,
+        partPath: masterPath,
+        slideNumber: index + 1,
+      );
+      var z = 0;
+      for (final child in masterSpTree.elementChildren) {
+        if (_isPlaceholder(child)) continue;
+        final els = _parseSpTreeChild(child, z, ctx);
+        masterElements.addAll(els);
+        z += els.length;
       }
     }
 
-    // ── Elementos do slide layout (decorações de layout) ──────────────────────
-    final layoutRels =
-        layoutPath.isNotEmpty ? _rels(layoutPath) : <String, String>{};
     final layoutElements = <SlideElement>[];
-    if (layoutDoc != null) {
-      final layoutSpTree = layoutDoc.rootElement.deep('spTree');
-      if (layoutSpTree != null) {
-        var z = 1000;
-        for (final child in layoutSpTree.children.whereType<XmlElement>()) {
-          if (_isPlaceholder(child)) continue;
-          final els = _parseSpTreeChildList(
-            child,
-            z,
-            cr,
-            layoutRels,
-            textStyleContext: null,
-          );
-          layoutElements.addAll(els);
-          z += els.length;
-        }
+    if (layoutSpTree != null && slideShowsMaster) {
+      final ctx = _PartCtx(
+        cr: cr,
+        rels: layoutRels,
+        partPath: layoutPath,
+        slideNumber: index + 1,
+      );
+      var z = 1000;
+      for (final child in layoutSpTree.elementChildren) {
+        if (_isPlaceholder(child)) continue;
+        final els = _parseSpTreeChild(child, z, ctx);
+        layoutElements.addAll(els);
+        z += els.length;
       }
     }
 
-    // ── Mapa de posições de placeholders (herança do layout e master) ──────────
-    _buildPhMap(masterDoc, layoutDoc);
-
-    // ── Elementos do slide (conteúdo principal) ───────────────────────────────
-    final spTree = doc.rootElement.deep('spTree');
+    final slideCtx = _PartCtx(
+      cr: cr,
+      rels: slideRels,
+      partPath: slidePath,
+      layoutSpTree: layoutSpTree,
+      masterSpTree: masterSpTree,
+      masterTxStyles: masterTxStyles,
+      slideNumber: index + 1,
+      inheritPlaceholders: true,
+    );
+    final spTree = slideRoot.deep('spTree');
     final slideElements = <SlideElement>[];
     var zOrder = 2000;
-
-    _textStyleContext = _TextStyleContext(
-      colorResolver: cr,
-      masterTxStyles: masterDoc?.rootElement.deep('txStyles'),
-      masterSpTree: masterDoc?.rootElement.deep('spTree'),
-      layoutSpTree: layoutDoc?.rootElement.deep('spTree'),
-    );
-
     if (spTree != null) {
-      for (final child in spTree.children.whereType<XmlElement>()) {
-        final els = _parseSpTreeChildList(
-          child,
-          zOrder,
-          cr,
-          slideRels,
-          textStyleContext: _textStyleContext,
-        );
+      for (final child in spTree.elementChildren) {
+        final els = _parseSpTreeChild(child, zOrder, slideCtx);
         slideElements.addAll(els);
         zOrder += els.length;
       }
@@ -471,9 +607,8 @@ class PptxParser {
       ...slideElements,
     ];
 
-    // ── Transição ─────────────────────────────────────────────────────────
-    final transition = doc.rootElement.deep('transition');
-    int transitionMs = 500;
+    final transition = slideRoot.deep('transition');
+    var transitionMs = 500;
     if (transition != null) {
       final dur = transition.attr('dur');
       if (dur != null) {
@@ -481,60 +616,27 @@ class PptxParser {
       }
     }
 
-    // ── Animações (timing) ────────────────────────────────────────────────
-    final animSteps = _parseTiming(doc.rootElement);
-
-    // ── Anotações do apresentador ──────────────────────────────────────────
-    final notes = _parseNotes(slidePath, slideRels);
-
     return SlideData(
       index: index,
       elements: allElements,
       background: background,
-      animSteps: animSteps,
+      animSteps: _parseTiming(slideRoot),
       transitionMs: transitionMs,
-      notes: notes,
+      notes: _parseNotes(slideRels),
+      hidden: slideRoot.attr('show') == '0',
     );
   }
 
-  // ── Herança de posição de placeholders ──────────────────────────────────
+  // ── Anotações ─────────────────────────────────────────────────────────────
 
-  /// Constrói [_phMap] a partir dos placeholders do master e layout.
-  /// Layout tem prioridade (processa por último, sobrescreve master).
-  void _buildPhMap(XmlDocument? masterDoc, XmlDocument? layoutDoc) {
-    _phMap.clear();
-    for (final doc in [masterDoc, layoutDoc]) {
-      if (doc == null) continue;
-      final spTree = doc.rootElement.deep('spTree');
-      if (spTree == null) continue;
-      for (final sp in spTree.children_('sp')) {
-        final ph = sp.child('nvSpPr')?.child('nvPr')?.child('ph');
-        if (ph == null) continue;
-        final idx = ph.attr('idx') ?? '0';
-        final type = ph.attr('type') ?? '';
-        final xfrm = _parseXfrm(sp);
-        if (xfrm.cx > 0 || xfrm.cy > 0) {
-          final pos = (x: xfrm.x, y: xfrm.y, cx: xfrm.cx, cy: xfrm.cy);
-          _phMap[idx] = pos;
-          if (type.isNotEmpty) _phMap[type] = pos;
-        }
-      }
-    }
-  }
-
-  // ── Anotações do apresentador ─────────────────────────────────────────────
-
-  /// Extrai o texto das anotações do slide (notesSlide*.xml).
-  String? _parseNotes(String slidePath, Map<String, String> slideRels) {
+  String? _parseNotes(Map<String, String> slideRels) {
     final notesPath = slideRels.values.firstWhere(
       (v) => v.contains('notesSlide'),
       orElse: () => '',
     );
     if (notesPath.isEmpty) return null;
-
     final doc = _parseXml(notesPath);
     if (doc == null) return null;
-
     final spTree = doc.rootElement.deep('cSld')?.deep('spTree');
     if (spTree == null) return null;
 
@@ -543,141 +645,195 @@ class PptxParser {
 
     void appendParagraphs(StringBuffer target, XmlElement txBody) {
       for (final p in txBody.children_('p')) {
-        final line =
-            p.children_('r').map((r) => r.child('t')?.innerText ?? '').join('');
-        if (line.isNotEmpty) {
-          if (target.isNotEmpty) target.write('\n');
-          target.write(line);
-        }
+        final line = p.elementChildren
+            .where((e) => e.localName == 'r' || e.localName == 'fld')
+            .map((r) => r.child('t')?.innerText ?? '')
+            .join('');
+        if (target.isNotEmpty) target.write('\n');
+        target.write(line);
       }
     }
 
     for (final sp in spTree.children_('sp')) {
       final ph = sp.child('nvSpPr')?.child('nvPr')?.child('ph');
-      final txBody = sp.deep('txBody');
+      final txBody = sp.child('txBody');
       if (txBody == null) continue;
-
       final idx = ph?.attr('idx');
       final type = ph?.attr('type');
       if (idx == '1' || type == 'body') {
         appendParagraphs(preferred, txBody);
-      } else if (type != 'dt' && type != 'ftr' && type != 'sldNum') {
+      } else if (type != 'dt' &&
+          type != 'ftr' &&
+          type != 'sldNum' &&
+          type != 'sldImg' &&
+          type != 'hdr') {
         appendParagraphs(fallback, txBody);
       }
     }
-
-    final result = preferred.isNotEmpty ? preferred : fallback;
-    return result.isEmpty ? null : result.toString();
+    final result =
+        (preferred.isNotEmpty ? preferred : fallback).toString().trimRight();
+    return result.isEmpty ? null : result;
   }
 
   // ── Fundo ────────────────────────────────────────────────────────────────
 
   SlideBackground? _parseBackground(
-    XmlElement slideRoot,
-    XmlDocument? layoutDoc,
-    XmlDocument? masterDoc,
+    List<(XmlElement, Map<String, String>)> chain,
     ColorResolver cr,
-    Map<String, String> slideRels,
-    Map<String, String> layoutRels,
-    Map<String, String> masterRels,
   ) {
-    for (final entry in [
-      (slideRoot, slideRels),
-      if (layoutDoc != null) (layoutDoc.rootElement, layoutRels),
-      if (masterDoc != null) (masterDoc.rootElement, masterRels),
-    ]) {
-      final source = entry.$1;
-      final rels = entry.$2;
-      final bg = source.child('bg') ?? source.deep('bg');
+    for (final (source, rels) in chain) {
+      final bg = source.child('cSld')?.child('bg') ?? source.child('bg');
       if (bg == null) continue;
-
       final bgPr = bg.child('bgPr');
       if (bgPr != null) {
-        final fill = parseFill(bgPr, cr);
-        if (fill != null) return SlideBackground(fill: fill);
-
-        final blipFill = bgPr.child('blipFill');
-        if (blipFill != null) {
-          final blip = blipFill.child('blip');
-          if (blip != null) {
-            final embedAttr = blip.attributes
-                .where((a) => a.localName == 'embed')
-                .firstOrNull;
-            if (embedAttr != null) {
-              final imgPath = rels[embedAttr.value];
-              if (imgPath != null) {
-                final bytes = _files[imgPath];
-                if (bytes != null) return SlideBackground(imageBytes: bytes);
-              }
-            }
-          }
-        }
+        final fill = parseFill(bgPr, cr, blip: _blipResolver(rels));
+        if (fill != null) return _backgroundFrom(fill);
       }
-
       final bgRef = bg.child('bgRef');
       if (bgRef != null) {
-        final fill = cr.resolveColorElement(bgRef);
-        if (fill != null) return SlideBackground(fill: SolidFill(fill));
+        final idx = int.tryParse(bgRef.attr('idx') ?? '0') ?? 0;
+        final color = cr.resolveColorElement(bgRef);
+        final fill = _themeFill(idx, cr.withPhColor(color), rels);
+        if (fill != null) return _backgroundFrom(fill);
+        if (color != null) return SlideBackground(fill: SolidFill(color));
       }
     }
     return null;
   }
 
-  // ── Dispatch de elementos ─────────────────────────────────────────────────
+  SlideBackground _backgroundFrom(ShapeFill fill) => SlideBackground(
+        fill: fill,
+        imageBytes: fill is ImageFill && !fill.tile && fill.crop == null
+            ? fill.bytes
+            : null,
+      );
 
-  List<SlideElement> _parseSpTreeChildList(
+  /// Preenchimento do tema por índice (1..3 fillStyleLst, 1001+ bgFillStyleLst).
+  ShapeFill? _themeFill(int idx, ColorResolver cr, Map<String, String> rels) {
+    if (idx <= 0) return null;
+    XmlElement? el;
+    if (idx >= 1001) {
+      final i = idx - 1001;
+      if (i < _themeStyles.bgFills.length) el = _themeStyles.bgFills[i];
+    } else {
+      final i = idx - 1;
+      if (i < _themeStyles.fills.length) el = _themeStyles.fills[i];
+    }
+    if (el == null) return null;
+    return parseFillElement(el, cr, blip: _blipResolver(rels));
+  }
+
+  ShapeLine? _themeLine(int idx, ColorResolver cr) {
+    if (idx <= 0 || idx > _themeStyles.lines.length) return null;
+    return parseLine(_themeStyles.lines[idx - 1], cr);
+  }
+
+  ShapeEffects? _themeEffects(int idx, ColorResolver cr) {
+    if (idx <= 0 || idx > _themeStyles.effects.length) return null;
+    return parseEffects(_themeStyles.effects[idx - 1].child('effectLst'), cr);
+  }
+
+  // ── Despacho de elementos ─────────────────────────────────────────────────
+
+  List<SlideElement> _parseSpTreeChild(
     XmlElement el,
     int zOrder,
-    ColorResolver cr,
-    Map<String, String> rels, {
-    _TextStyleContext? textStyleContext,
+    _PartCtx ctx, {
+    ShapeFill? groupFill,
   }) {
-    switch (el.localName) {
-      case 'sp':
-        final e = _parseSp(el, zOrder, cr, textStyleContext: textStyleContext);
-        return e != null ? [e] : [];
-      case 'cxnSp': // conector — trata como shape sem texto
-        final e = _parseCxnSp(el, zOrder, cr);
-        return e != null ? [e] : [];
-      case 'pic':
-        final e = _parsePic(el, zOrder, rels);
-        return e != null ? [e] : [];
-      case 'graphicFrame':
-        final e = _parseGraphicFrame(el, zOrder, cr);
-        if (e == null) {
-          _warnings.add('Objeto graphicFrame não suportado; não importado.');
-        }
-        return e != null ? [e] : [];
-      case 'grpSp':
-        _warnings.add('Grupo importado como elementos independentes.');
-        return _parseGrpSp(
-          el,
-          zOrder,
-          cr,
-          rels,
-          textStyleContext: textStyleContext,
-        );
-      default:
-        return [];
+    try {
+      switch (el.localName) {
+        case 'sp':
+          final e = _parseSp(el, zOrder, ctx, groupFill: groupFill);
+          return e != null ? [e] : [];
+        case 'cxnSp':
+          final e =
+              _parseSp(el, zOrder, ctx, groupFill: groupFill, connector: true);
+          return e != null ? [e] : [];
+        case 'pic':
+          final e = _parsePic(el, zOrder, ctx, groupFill: groupFill);
+          return e != null ? [e] : [];
+        case 'graphicFrame':
+          return _parseGraphicFrame(el, zOrder, ctx);
+        case 'grpSp':
+          return _parseGrpSp(el, zOrder, ctx, parentGroupFill: groupFill);
+        case 'AlternateContent':
+          final choice = _pickAlternate(el);
+          if (choice == null) return [];
+          final out = <SlideElement>[];
+          var z = zOrder;
+          for (final c in choice.elementChildren) {
+            final els = _parseSpTreeChild(c, z, ctx, groupFill: groupFill);
+            out.addAll(els);
+            z += els.length;
+          }
+          return out;
+        case 'contentPart':
+          _warnings.add('Tinta digital (contentPart) não suportada.');
+          return [];
+        default:
+          return [];
+      }
+    } catch (e) {
+      _warnings.add('Elemento ${el.localName} ignorado: $e');
+      return [];
     }
+  }
+
+  /// mc:AlternateContent — prefere o conteúdo alternativo (Fallback) quando
+  /// a escolha usa recursos não suportados (equações a14:m, tinta, etc.).
+  XmlElement? _pickAlternate(XmlElement alt) {
+    final choice = alt.child('Choice');
+    final fallback = alt.child('Fallback');
+    if (choice == null) return fallback;
+    if (fallback == null) return choice;
+    final usesMath = choice.deepAll('m').isNotEmpty ||
+        choice.deepAll('oMath').isNotEmpty ||
+        choice.deepAll('oMathPara').isNotEmpty;
+    final usesInk = choice.deep('contentPart') != null;
+    if (usesMath || usesInk) return fallback;
+    final requires = choice.attr('Requires') ?? '';
+    const supported = {'p14', 'a14', 'v', 'p15', 'a16', 'p159', 'pslz'};
+    if (requires
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .every(supported.contains)) {
+      return choice;
+    }
+    return fallback;
   }
 
   // ── Transform helper ──────────────────────────────────────────────────────
 
-  ({double x, double y, double cx, double cy, double? rot}) _parseXfrm(
-    XmlElement parent,
-  ) {
-    final xfrm = parent.deep('xfrm');
-    if (xfrm == null) return (x: 0, y: 0, cx: 0, cy: 0, rot: null);
+  _Xfrm _xfrmOf(XmlElement? xfrm) {
+    if (xfrm == null) {
+      return (
+        x: 0,
+        y: 0,
+        cx: 0,
+        cy: 0,
+        rot: null,
+        flipH: false,
+        flipV: false,
+      );
+    }
     final off = xfrm.child('off');
     final ext = xfrm.child('ext');
-    final x = double.tryParse(off?.attr('x') ?? '0') ?? 0;
-    final y = double.tryParse(off?.attr('y') ?? '0') ?? 0;
-    final cx = double.tryParse(ext?.attr('cx') ?? '0') ?? 0;
-    final cy = double.tryParse(ext?.attr('cy') ?? '0') ?? 0;
     final rotRaw = xfrm.attr('rot');
-    final rot = rotRaw != null ? (int.tryParse(rotRaw) ?? 0) / 60000.0 : null;
-    return (x: x, y: y, cx: cx, cy: cy, rot: rot);
+    return (
+      x: double.tryParse(off?.attr('x') ?? '0') ?? 0,
+      y: double.tryParse(off?.attr('y') ?? '0') ?? 0,
+      cx: double.tryParse(ext?.attr('cx') ?? '0') ?? 0,
+      cy: double.tryParse(ext?.attr('cy') ?? '0') ?? 0,
+      rot: rotRaw != null ? (int.tryParse(rotRaw) ?? 0) / 60000.0 : null,
+      flipH: attrBool(xfrm, 'flipH') ?? false,
+      flipV: attrBool(xfrm, 'flipV') ?? false,
+    );
+  }
+
+  XmlElement? _spPrXfrm(XmlElement shape) {
+    final spPr = shape.child('spPr') ?? shape.child('grpSpPr');
+    return spPr?.child('xfrm') ?? shape.child('xfrm');
   }
 
   String? _extractAltText(XmlElement? cNvPr) {
@@ -691,70 +847,204 @@ class PptxParser {
     return null;
   }
 
-  // ── Shape (p:sp) ──────────────────────────────────────────────────────────
+  XmlElement? _nvProps(XmlElement shape) => shape.elementChildren
+      .where((e) => e.localName.startsWith('nv'))
+      .firstOrNull;
+
+  // ── Placeholders ──────────────────────────────────────────────────────────
+
+  static String _normPhType(String? type) => switch (type) {
+        null || '' || 'obj' => 'body',
+        'ctrTitle' => 'title',
+        'subTitle' => 'body',
+        _ => type,
+      };
+
+  XmlElement? _phOf(XmlElement shape) =>
+      _nvProps(shape)?.child('nvPr')?.child('ph');
+
+  /// Encontra o placeholder correspondente numa árvore (layout ou master).
+  XmlElement? _findPlaceholder(
+    XmlElement? spTree, {
+    required String? type,
+    required String? idx,
+    bool byTypeOnly = false,
+  }) {
+    if (spTree == null) return null;
+    XmlElement? byIdx;
+    XmlElement? byType;
+    XmlElement? byNormType;
+    final wantedType = type ?? '';
+    final wantedNorm = _normPhType(type);
+    for (final sp in spTree.elementChildren) {
+      final ph = _phOf(sp);
+      if (ph == null) continue;
+      final pIdx = ph.attr('idx') ?? '0';
+      final pType = ph.attr('type') ?? '';
+      if (!byTypeOnly && idx != null && pIdx == idx && byIdx == null) {
+        byIdx = sp;
+      }
+      if (pType == wantedType && byType == null) byType = sp;
+      if (_normPhType(pType) == wantedNorm && byNormType == null) {
+        byNormType = sp;
+      }
+    }
+    if (byIdx != null) {
+      // Um idx igual com tipo incompatível (ex.: título × corpo) é ignorado.
+      final t = _phOf(byIdx)?.attr('type');
+      if (type == null || _normPhType(t) == wantedNorm) return byIdx;
+    }
+    return byType ?? byNormType;
+  }
+
+  /// Cadeia de herança [master, layout] para um placeholder de slide.
+  List<XmlElement> _placeholderChain(XmlElement shape, _PartCtx ctx) {
+    if (!ctx.inheritPlaceholders) return const [];
+    final ph = _phOf(shape);
+    if (ph == null) return const [];
+    final type = ph.attr('type');
+    final idx = ph.attr('idx');
+    final layoutPh = _findPlaceholder(ctx.layoutSpTree, type: type, idx: idx);
+    final layoutType = layoutPh == null ? type : _phOf(layoutPh)?.attr('type');
+    final masterPh = _findPlaceholder(
+      ctx.masterSpTree,
+      type: layoutType ?? type,
+      idx: null,
+      byTypeOnly: true,
+    );
+    return [if (masterPh != null) masterPh, if (layoutPh != null) layoutPh];
+  }
+
+  // ── Shape (p:sp / p:cxnSp) ────────────────────────────────────────────────
 
   ShapeElement? _parseSp(
     XmlElement sp,
     int zOrder,
-    ColorResolver cr, {
-    _TextStyleContext? textStyleContext,
+    _PartCtx ctx, {
+    ShapeFill? groupFill,
+    bool connector = false,
   }) {
-    final spPr = sp.child('spPr');
-    var xfrm = _parseXfrm(sp);
-    final cNvPr = sp.child('nvSpPr')?.child('cNvPr');
+    final nv = _nvProps(sp);
+    final cNvPr = nv?.child('cNvPr');
+    if (attrBool(cNvPr, 'hidden') == true) return null;
     final shapeId = int.tryParse(cNvPr?.attr('id') ?? '') ?? 0;
     final altText = _extractAltText(cNvPr);
-
-    final ph = sp.child('nvSpPr')?.child('nvPr')?.child('ph');
+    final ph = nv?.child('nvPr')?.child('ph');
     final placeholderType = ph?.attr('type');
-    final placeholderIdx = ph?.attr('idx') ?? '0';
+    final chain = _placeholderChain(sp, ctx);
+    final spPr = sp.child('spPr');
 
-    // Herança de posição: placeholder sem xfrm próprio usa posição do layout/master
-    if ((xfrm.cx == 0 && xfrm.cy == 0) && _phMap.isNotEmpty) {
-      if (ph != null) {
-        final idx = ph.attr('idx') ?? '0';
-        final type = ph.attr('type') ?? '';
-        final pos = (type.isNotEmpty ? _phMap[type] : null) ?? _phMap[idx];
-        if (pos != null) {
-          xfrm = (x: pos.x, y: pos.y, cx: pos.cx, cy: pos.cy, rot: xfrm.rot);
+    // Transformação (herdada do layout/master quando ausente).
+    var xfrm = _xfrmOf(_spPrXfrm(sp));
+    if (xfrm.cx == 0 && xfrm.cy == 0) {
+      for (final inherited in chain.reversed) {
+        final ix = _xfrmOf(_spPrXfrm(inherited));
+        if (ix.cx > 0 || ix.cy > 0) {
+          xfrm = (
+            x: ix.x,
+            y: ix.y,
+            cx: ix.cx,
+            cy: ix.cy,
+            rot: xfrm.rot ?? ix.rot,
+            flipH: xfrm.flipH || ix.flipH,
+            flipV: xfrm.flipV || ix.flipV,
+          );
+          break;
         }
       }
     }
 
-    final prstGeomEl = spPr?.child('prstGeom');
-    final prstGeom = prstGeomEl?.attr('prst');
-    // Lê adj do avLst (ex.: roundRect corner radius)
-    final adjGd = prstGeomEl
-        ?.child('avLst')
-        ?.children_('gd')
-        .where((g) => g.attr('name') == 'adj')
-        .firstOrNull;
-    final adjFmla = adjGd?.attr('fmla'); // ex.: "val 25000"
-    final adjValue = adjFmla != null
-        ? double.tryParse(adjFmla.replaceFirst('val ', '').trim())
-        : null;
+    // Estilo (p:style) — do próprio shape ou herdado.
+    final style = sp.child('style') ??
+        chain.reversed.map((e) => e.child('style')).nonNulls.firstOrNull;
+    final cr = ctx.cr;
+    final blip = _blipResolver(ctx.rels);
 
-    final fill = parseFill(spPr, cr);
-    final outline = parseLine(spPr?.child('ln'), cr);
+    // Geometria.
+    XmlElement? geomSource;
+    for (final s in [spPr, ...chain.reversed.map((e) => e.child('spPr'))]) {
+      if (s?.child('prstGeom') != null || s?.child('custGeom') != null) {
+        geomSource = s;
+        break;
+      }
+    }
+    final prstGeomEl = geomSource?.child('prstGeom');
+    final custGeomEl = geomSource?.child('custGeom');
+    final prstGeom =
+        prstGeomEl?.attr('prst') ?? (custGeomEl != null ? null : 'rect');
+    final adjust = _adjustValues(prstGeomEl?.child('avLst'));
+
+    // Preenchimento: próprio → layout → master → estilo do tema.
+    ShapeFill? fill;
+    for (final s in [spPr, ...chain.reversed.map((e) => e.child('spPr'))]) {
+      fill = parseFill(s, cr, blip: blip, groupFill: groupFill);
+      if (fill != null) break;
+    }
+    final fillRef = style?.child('fillRef');
+    if (fill == null && fillRef != null) {
+      final idx = int.tryParse(fillRef.attr('idx') ?? '0') ?? 0;
+      fill = _themeFill(
+        idx,
+        cr.withPhColor(cr.resolveColorElement(fillRef)),
+        ctx.rels,
+      );
+      if (idx == 0) fill = NoFill();
+    }
+    if (connector && fill == null) fill = NoFill();
+
+    // Linha: estilo do tema como base, sobrescrito por master/layout/shape.
+    ShapeLine? outline;
+    var lineExplicitNone = false;
+    final lnRef = style?.child('lnRef');
+    if (lnRef != null) {
+      final idx = int.tryParse(lnRef.attr('idx') ?? '0') ?? 0;
+      outline = _themeLine(
+        idx,
+        cr.withPhColor(cr.resolveColorElement(lnRef)),
+      );
+    }
+    for (final s in [...chain.map((e) => e.child('spPr')), spPr]) {
+      final ln = s?.child('ln');
+      if (ln == null) continue;
+      if (ln.child('noFill') != null) {
+        outline = null;
+        lineExplicitNone = true;
+        continue;
+      }
+      final parsed = parseLine(ln, cr, base: outline);
+      if (parsed != null) {
+        outline = parsed;
+        lineExplicitNone = false;
+      }
+    }
+    if (lineExplicitNone) outline = null;
+
+    // Efeitos.
+    ShapeEffects? effects;
+    for (final s in [spPr, ...chain.reversed.map((e) => e.child('spPr'))]) {
+      final lst = s?.child('effectLst');
+      if (lst != null) {
+        effects = parseEffects(lst, cr);
+        break;
+      }
+    }
+    final effectRef = style?.child('effectRef');
+    if (effects == null && effectRef != null) {
+      effects = _themeEffects(
+        int.tryParse(effectRef.attr('idx') ?? '0') ?? 0,
+        cr.withPhColor(cr.resolveColorElement(effectRef)),
+      );
+    }
+
+    // Texto.
     final txBody = sp.child('txBody');
-    final textDefaults = txBody != null
-        ? _resolveTextDefaults(
-            txBody,
-            placeholderType: placeholderType,
-            placeholderIdx: placeholderIdx,
-            context: textStyleContext,
-          )
-        : null;
+    final layers = _textLayersFor(sp, chain, ctx, style: style);
+    final textDefaults =
+        txBody != null ? _resolveTextDefaults(layers, txBody, cr) : null;
     final paragraphs = txBody != null
-        ? _parseTxBody(txBody, cr, defaults: textDefaults)
+        ? _parseTxBody(txBody, ctx, defaults: textDefaults)
         : <TextParagraph>[];
-    final bodyPrEl = txBody?.child('bodyPr');
-    final bodyProps = _resolveBodyProps(
-      bodyPrEl,
-      placeholderType: placeholderType,
-      placeholderIdx: placeholderIdx,
-      context: textStyleContext,
-    );
+    final bodyProps = _resolveBodyProps(txBody?.child('bodyPr'), chain);
 
     return ShapeElement(
       xEmu: xfrm.x,
@@ -763,46 +1053,36 @@ class PptxParser {
       cyEmu: xfrm.cy,
       zOrder: zOrder,
       rotationDeg: xfrm.rot,
+      flipH: xfrm.flipH,
+      flipV: xfrm.flipV,
       shapeId: shapeId,
-      commandText: null,
+      effects: effects,
       presetGeometry: prstGeom,
       fill: fill,
       outline: outline,
       paragraphs: paragraphs,
       bodyProps: bodyProps,
-      adjValue: adjValue,
+      adjValue: adjust['adj'] ?? adjust['adj1'],
+      adjustValues: adjust,
+      customGeometry:
+          custGeomEl != null ? CustomGeometry(custGeomEl.toXmlString()) : null,
       altText: altText,
       placeholderType: placeholderType,
+      isConnector: connector,
     );
   }
 
-  // ── Conector (p:cxnSp) ────────────────────────────────────────────────────
-
-  ShapeElement? _parseCxnSp(XmlElement cxn, int zOrder, ColorResolver cr) {
-    final spPr = cxn.child('spPr');
-    final xfrm = _parseXfrm(cxn);
-    final shapeId = int.tryParse(
-          cxn.child('nvCxnSpPr')?.child('cNvPr')?.attr('id') ?? '',
-        ) ??
-        0;
-    final prstGeom = spPr?.child('prstGeom')?.attr('prst') ?? 'line';
-    final outline = parseLine(spPr?.child('ln'), cr);
-
-    return ShapeElement(
-      xEmu: xfrm.x,
-      yEmu: xfrm.y,
-      cxEmu: xfrm.cx,
-      cyEmu: xfrm.cy,
-      zOrder: zOrder,
-      rotationDeg: xfrm.rot,
-      shapeId: shapeId,
-      commandText: null,
-      presetGeometry: prstGeom,
-      fill: NoFill(),
-      outline: outline,
-      paragraphs: const [],
-      bodyProps: TextBodyProperties.defaults,
-    );
+  Map<String, double> _adjustValues(XmlElement? avLst) {
+    if (avLst == null) return const {};
+    final map = <String, double>{};
+    for (final gd in avLst.children_('gd')) {
+      final name = gd.attr('name');
+      final fmla = gd.attr('fmla') ?? '';
+      if (name == null) continue;
+      final m = RegExp(r'^val\s+(-?[\d.]+)').firstMatch(fmla.trim());
+      if (m != null) map[name] = double.tryParse(m.group(1)!) ?? 0;
+    }
+    return map;
   }
 
   // ── Imagem (p:pic) ────────────────────────────────────────────────────────
@@ -810,31 +1090,115 @@ class PptxParser {
   ImageElement? _parsePic(
     XmlElement pic,
     int zOrder,
-    Map<String, String> rels,
-  ) {
-    final xfrm = _parseXfrm(pic);
-    final cNvPr = pic.child('nvPicPr')?.child('cNvPr');
+    _PartCtx ctx, {
+    ShapeFill? groupFill,
+    _Xfrm? frame,
+  }) {
+    final nv = _nvProps(pic);
+    final cNvPr = nv?.child('cNvPr');
+    if (attrBool(cNvPr, 'hidden') == true) return null;
     final shapeId = int.tryParse(cNvPr?.attr('id') ?? '') ?? 0;
     final altText = _extractAltText(cNvPr);
+    final chain = _placeholderChain(pic, ctx);
+
+    var xfrm = frame ?? _xfrmOf(_spPrXfrm(pic));
+    if (xfrm.cx == 0 && xfrm.cy == 0) {
+      for (final inherited in chain.reversed) {
+        final ix = _xfrmOf(_spPrXfrm(inherited));
+        if (ix.cx > 0 || ix.cy > 0) {
+          xfrm = ix;
+          break;
+        }
+      }
+    }
+
     final blipFill = pic.child('blipFill');
     final blip = blipFill?.child('blip');
     if (blip == null) return null;
+    final cr = ctx.cr;
 
-    final embedAttr =
-        blip.attributes.where((a) => a.localName == 'embed').firstOrNull;
+    // Prefere o bitmap; usa o SVG (asvg:svgBlip) quando não houver.
+    final rasterId = embedId(blip);
     final svgBlip = blip.deep('svgBlip');
-    final svgEmbedAttr =
-        svgBlip?.attributes.where((a) => a.localName == 'embed').firstOrNull;
-    final relId = embedAttr?.value ?? svgEmbedAttr?.value;
-    final imgPath = relId != null ? rels[relId] : null;
-    var bytes = imgPath != null ? _files[imgPath] : null;
-    if (bytes == null) {
-      _warnings.add('Imagem ausente: ${imgPath ?? relId ?? shapeId}.');
+    final svgId = svgBlip == null ? null : embedId(svgBlip);
+    var img = rasterId == null ? null : _blip(ctx.rels, rasterId);
+    if (img == null && svgId != null) img = _blip(ctx.rels, svgId);
+    if (img == null) {
+      _warnings.add('Imagem ausente no shape $shapeId.');
     }
-    final mimeType = _detectImageMimeType(imgPath, bytes);
-    if (bytes != null && mimeType == 'image/svg+xml') {
-      bytes = _normalizeSvgBytes(bytes);
+
+    // Ajustes de cor da imagem.
+    var alpha = 1.0;
+    var grayscale = false;
+    double? biLevel;
+    var bright = 0.0, contrast = 0.0;
+    Color? duoDark, duoLight, transparent;
+    for (final e in blip.elementChildren) {
+      switch (e.localName) {
+        case 'alphaModFix':
+          alpha = (attrDouble(e, 'amt') ?? 100000) / 100000.0;
+        case 'grayscl':
+          grayscale = true;
+        case 'biLevel':
+          biLevel = (attrDouble(e, 'thresh') ?? 50000) / 100000.0;
+        case 'lum':
+          bright = (attrDouble(e, 'bright') ?? 0) / 100000.0;
+          contrast = (attrDouble(e, 'contrast') ?? 0) / 100000.0;
+        case 'duotone':
+          final colors =
+              e.elementChildren.map(cr.resolveColor).nonNulls.toList();
+          if (colors.length >= 2) {
+            duoDark = colors[0];
+            duoLight = colors[1];
+          }
+        case 'clrChange':
+          final from = cr.resolveColorElement(e.child('clrFrom'));
+          final to = cr.resolveColorElement(e.child('clrTo'));
+          if (from != null && (to == null || to.a < 0.01)) transparent = from;
+        case 'extLst':
+          // Brilho/contraste do Office 2010+ (a14:imgEffect).
+          for (final eff in e.deepAll('brightnessContrast')) {
+            bright = (attrDouble(eff, 'bright') ?? 0) / 100000.0;
+            contrast = (attrDouble(eff, 'contrast') ?? 0) / 100000.0;
+          }
+          if (e.deep('saturation') != null &&
+              (attrDouble(e.deep('saturation'), 'sat') ?? 100000) == 0) {
+            grayscale = true;
+          }
+      }
     }
+    final adjustments = (alpha < 1 ||
+            grayscale ||
+            biLevel != null ||
+            bright != 0 ||
+            contrast != 0 ||
+            duoDark != null ||
+            transparent != null)
+        ? ImageAdjustments(
+            alpha: alpha,
+            grayscale: grayscale,
+            biLevelThreshold: biLevel,
+            brightness: bright,
+            contrast: contrast,
+            duotoneDark: duoDark,
+            duotoneLight: duoLight,
+            transparentColor: transparent,
+          )
+        : null;
+
+    final spPr = pic.child('spPr');
+    final style = pic.child('style');
+    final prstGeomEl = spPr?.child('prstGeom');
+    final custGeomEl = spPr?.child('custGeom');
+    var outline = parseLine(spPr?.child('ln'), cr);
+    final lnRef = style?.child('lnRef');
+    if (spPr?.child('ln') == null && lnRef != null) {
+      outline = _themeLine(
+        int.tryParse(lnRef.attr('idx') ?? '0') ?? 0,
+        cr.withPhColor(cr.resolveColorElement(lnRef)),
+      );
+    }
+    final fill = parseFill(spPr, cr, groupFill: groupFill);
 
     return ImageElement(
       xEmu: xfrm.x,
@@ -843,11 +1207,21 @@ class PptxParser {
       cyEmu: xfrm.cy,
       zOrder: zOrder,
       rotationDeg: xfrm.rot,
+      flipH: xfrm.flipH,
+      flipV: xfrm.flipV,
       shapeId: shapeId,
-      commandText: null,
-      imageBytes: bytes,
-      mimeType: mimeType,
+      effects: parseEffects(spPr?.child('effectLst'), cr),
+      imageBytes: img?.bytes,
+      mimeType: img?.mime,
       altText: altText,
+      crop: parseRelRect(blipFill?.child('srcRect')),
+      presetGeometry: prstGeomEl?.attr('prst'),
+      adjustValues: _adjustValues(prstGeomEl?.child('avLst')),
+      customGeometry:
+          custGeomEl != null ? CustomGeometry(custGeomEl.toXmlString()) : null,
+      outline: outline,
+      adjustments: adjustments,
+      fill: fill is NoFill ? null : fill,
     );
   }
 
@@ -858,15 +1232,12 @@ class PptxParser {
         r'\.iconFill\s*\{\s*fill\s*:\s*(#[0-9A-Fa-f]{3,8})\s*;?\s*\}',
       ).firstMatch(svg);
       if (fillMatch == null) return original;
-
       final fill = fillMatch.group(1);
       if (fill == null || fill.isEmpty) return original;
-
       final normalized = svg
           .replaceAll('class="iconFill"', 'class="iconFill" fill="$fill"')
           .replaceAll("class='iconFill'", "class='iconFill' fill='$fill'")
           .replaceAll(RegExp(r'<style[^>]*>[\s\S]*?<\/style>'), '');
-
       return Uint8List.fromList(utf8.encode(normalized));
     } catch (_) {
       return original;
@@ -884,100 +1255,386 @@ class PptxParser {
       if (lower.endsWith('.gif')) return 'image/gif';
       if (lower.endsWith('.webp')) return 'image/webp';
       if (lower.endsWith('.bmp')) return 'image/bmp';
+      if (lower.endsWith('.emf')) return 'image/emf';
+      if (lower.endsWith('.wmf')) return 'image/wmf';
+      if (lower.endsWith('.tif') || lower.endsWith('.tiff')) {
+        return 'image/tiff';
+      }
     }
     if (bytes == null || bytes.length < 8) return null;
-
-    if (bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47) {
-      return 'image/png';
-    }
+    if (bytes[0] == 0x89 && bytes[1] == 0x50) return 'image/png';
     if (bytes[0] == 0xFF && bytes[1] == 0xD8) return 'image/jpeg';
-    if (bytes[0] == 0x47 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x38) {
-      return 'image/gif';
-    }
+    if (bytes[0] == 0x47 && bytes[1] == 0x49) return 'image/gif';
     if (bytes.length >= 12 &&
         bytes[0] == 0x52 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x46 &&
         bytes[8] == 0x57 &&
-        bytes[9] == 0x45 &&
-        bytes[10] == 0x42 &&
-        bytes[11] == 0x50) {
+        bytes[9] == 0x45) {
       return 'image/webp';
     }
-
     final headLen = bytes.length < 64 ? bytes.length : 64;
     final head = String.fromCharCodes(bytes.sublist(0, headLen)).toLowerCase();
-    if (head.contains('<svg')) return 'image/svg+xml';
-
+    if (head.contains('<svg') || head.contains('<?xml')) return 'image/svg+xml';
     return null;
   }
 
-  // ── Graphic Frame (tabela, gráfico) ───────────────────────────────────────
+  // ── Graphic Frame (tabela, gráfico, SmartArt, OLE) ────────────────────────
 
-  SlideElement? _parseGraphicFrame(
+  List<SlideElement> _parseGraphicFrame(
     XmlElement gf,
     int zOrder,
-    ColorResolver cr,
+    _PartCtx ctx,
   ) {
-    final xfrm = _parseXfrm(gf);
-    final shapeId = int.tryParse(
-          gf.child('nvGraphicFramePr')?.child('cNvPr')?.attr('id') ?? '',
-        ) ??
-        0;
-    final tbl = gf.deep('tbl');
+    final nv = _nvProps(gf);
+    final cNvPr = nv?.child('cNvPr');
+    if (attrBool(cNvPr, 'hidden') == true) return [];
+    final xfrm = _xfrmOf(gf.child('xfrm'));
+    final shapeId = int.tryParse(cNvPr?.attr('id') ?? '') ?? 0;
+    final graphicData = gf.deep('graphicData');
+    if (graphicData == null) return [];
+    final uri = graphicData.attr('uri') ?? '';
+
+    final tbl = graphicData.child('tbl');
     if (tbl != null) {
-      return _parseTable(tbl, xfrm, zOrder, cr, shapeId: shapeId);
+      return [_parseTable(tbl, xfrm, zOrder, ctx, shapeId: shapeId)];
     }
-    return null;
+
+    if (uri.contains('/chart')) {
+      final chartRef = graphicData.elementChildren.firstOrNull;
+      final rid = chartRef == null ? null : _extractRid(chartRef);
+      final path = rid == null ? null : ctx.rels[rid];
+      final doc = path == null ? null : _parseXml(path);
+      if (doc != null) {
+        try {
+          final spec = ChartParser(
+            colorResolver: ctx.cr,
+            theme: _theme,
+          ).parse(doc.rootElement);
+          return [
+            ChartElement(
+              xEmu: xfrm.x,
+              yEmu: xfrm.y,
+              cxEmu: xfrm.cx,
+              cyEmu: xfrm.cy,
+              zOrder: zOrder,
+              shapeId: shapeId,
+              chart: spec,
+            ),
+          ];
+        } catch (e) {
+          _warnings.add('Gráfico não interpretado: $e');
+        }
+      }
+      return [];
+    }
+
+    if (uri.contains('/diagram')) {
+      final els = _parseSmartArt(graphicData, xfrm, zOrder, ctx, shapeId);
+      if (els.isNotEmpty) return els;
+      _warnings.add('SmartArt sem desenho pré-calculado; não importado.');
+      return [];
+    }
+
+    // Objetos OLE / mídia: usam a imagem de pré-visualização.
+    final pic = graphicData.deep('pic');
+    if (pic != null) {
+      final e = _parsePic(pic, zOrder, ctx, frame: xfrm);
+      if (e != null) {
+        return [e.copyWith(shapeId: shapeId)];
+      }
+    }
+    _warnings.add('Objeto gráfico não suportado ($uri); não importado.');
+    return [];
   }
+
+  List<SlideElement> _parseSmartArt(
+    XmlElement graphicData,
+    _Xfrm xfrm,
+    int zOrder,
+    _PartCtx ctx,
+    int shapeId,
+  ) {
+    final relIds = graphicData.child('relIds');
+    if (relIds == null) return [];
+    final dmRid = _attrRel(relIds, 'dm');
+    final dataPath = dmRid == null ? null : ctx.rels[dmRid];
+    String? drawingPath;
+    if (dataPath != null) {
+      final dataDoc = _parseXml(dataPath);
+      final ext = dataDoc?.rootElement.deep('dataModelExt');
+      final drawingRid = ext?.attr('relId');
+      if (drawingRid != null) drawingPath = ctx.rels[drawingRid];
+      if (drawingPath == null) {
+        final num = RegExp(r'(\d+)\.xml$').firstMatch(dataPath)?.group(1);
+        drawingPath = ctx.rels.values
+            .where((v) => v.contains('diagrams/drawing$num.xml'))
+            .firstOrNull;
+      }
+    }
+    if (drawingPath == null) return [];
+    final drawing = _parseXml(drawingPath);
+    final spTree = drawing?.rootElement.deep('spTree');
+    if (spTree == null) return [];
+    final drawingCtx = ctx.withRels(_rels(drawingPath), drawingPath);
+    final out = <SlideElement>[];
+    var z = zOrder;
+    for (final child in spTree.elementChildren) {
+      for (final el in _parseSpTreeChild(child, z, drawingCtx)) {
+        // As coordinates do desenho são relativas ao quadro.
+        out.add(
+          el.copyWith(
+            xEmu: el.xEmu + xfrm.x,
+            yEmu: el.yEmu + xfrm.y,
+            zOrder: z,
+            shapeId: shapeId,
+          ),
+        );
+        z++;
+      }
+    }
+    return out;
+  }
+
+  // ── Tabelas ───────────────────────────────────────────────────────────────
 
   TableElement _parseTable(
     XmlElement tbl,
-    ({double x, double y, double cx, double cy, double? rot}) xfrm,
+    _Xfrm xfrm,
     int zOrder,
-    ColorResolver cr, {
+    _PartCtx ctx, {
     int shapeId = 0,
   }) {
-    // Larguras de colunas do tblGrid
-    final tblGrid = tbl.child('tblGrid');
-    final colWidthsEmu = tblGrid
+    final cr = ctx.cr;
+    final tblPr = tbl.child('tblPr');
+    bool flag(String n) => attrBool(tblPr, n) ?? false;
+    final firstRow = flag('firstRow');
+    final firstCol = flag('firstCol');
+    final lastRow = flag('lastRow');
+    final lastCol = flag('lastCol');
+    final bandRow = flag('bandRow');
+    final bandCol = flag('bandCol');
+    final styleId =
+        tblPr?.child('tableStyleId')?.innerText.trim() ?? _defaultTableStyleId;
+    final style = tblPr?.child('tableStyle') ??
+        (styleId == null ? null : _tableStyles[styleId]);
+    final tableBg = parseFill(tblPr, cr);
+
+    final colWidthsEmu = tbl
+            .child('tblGrid')
             ?.children_('gridCol')
             .map((c) => double.tryParse(c.attr('w') ?? '0') ?? 0.0)
             .toList() ??
         <double>[];
+    final trs = tbl.children_('tr').toList();
+    final nRows = trs.length;
+    final nCols = colWidthsEmu.isNotEmpty
+        ? colWidthsEmu.length
+        : trs.fold<int>(0, (m, tr) => math.max(m, tr.children_('tc').length));
 
-    final rows = tbl.children_('tr').map((tr) {
+    // Partes do estilo aplicáveis a uma célula, da menor para a maior
+    // precedência, com a região (linhas/colunas) que cada uma cobre.
+    List<(XmlElement, int, int, int, int)> partsFor(int r, int c) {
+      if (style == null) return const [];
+      final parts = <(XmlElement, int, int, int, int)>[];
+      void add(String tag, int r0, int r1, int c0, int c1) {
+        final p = style.child(tag);
+        if (p != null) parts.add((p, r0, r1, c0, c1));
+      }
+
+      add('wholeTbl', 0, nRows - 1, 0, nCols - 1);
+      final bodyR0 = firstRow ? 1 : 0;
+      final bodyR1 = lastRow ? nRows - 2 : nRows - 1;
+      final bodyC0 = firstCol ? 1 : 0;
+      final bodyC1 = lastCol ? nCols - 2 : nCols - 1;
+      if (bandCol && c >= bodyC0 && c <= bodyC1) {
+        add((c - bodyC0).isEven ? 'band1V' : 'band2V', 0, nRows - 1, c, c);
+      }
+      if (bandRow && r >= bodyR0 && r <= bodyR1) {
+        add((r - bodyR0).isEven ? 'band1H' : 'band2H', r, r, 0, nCols - 1);
+      }
+      if (lastCol && c == nCols - 1) add('lastCol', 0, nRows - 1, c, c);
+      if (firstCol && c == 0) add('firstCol', 0, nRows - 1, 0, 0);
+      if (lastRow && r == nRows - 1) add('lastRow', r, r, 0, nCols - 1);
+      if (firstRow && r == 0) add('firstRow', 0, 0, 0, nCols - 1);
+      if (firstRow && lastCol && r == 0 && c == nCols - 1) {
+        add('neCell', r, r, c, c);
+      }
+      if (firstRow && firstCol && r == 0 && c == 0) add('nwCell', r, r, c, c);
+      if (lastRow && lastCol && r == nRows - 1 && c == nCols - 1) {
+        add('seCell', r, r, c, c);
+      }
+      if (lastRow && firstCol && r == nRows - 1 && c == 0) {
+        add('swCell', r, r, c, c);
+      }
+      return parts;
+    }
+
+    // Borda de estilo: (definida?, linha).
+    (bool, ShapeLine?) styleBorder(XmlElement? bdrEl) {
+      if (bdrEl == null) return (false, null);
+      final ln = bdrEl.child('ln');
+      if (ln != null) return (true, parseLine(ln, cr));
+      final lnRef = bdrEl.child('lnRef');
+      if (lnRef != null) {
+        return (
+          true,
+          _themeLine(
+            int.tryParse(lnRef.attr('idx') ?? '0') ?? 0,
+            cr.withPhColor(cr.resolveColorElement(lnRef)),
+          ),
+        );
+      }
+      return (false, null);
+    }
+
+    ShapeFill? styleFill(XmlElement? tcStyle) {
+      if (tcStyle == null) return null;
+      final fillEl = tcStyle.child('fill');
+      if (fillEl != null) return parseFill(fillEl, cr);
+      final fillRef = tcStyle.child('fillRef');
+      if (fillRef != null) {
+        return _themeFill(
+          int.tryParse(fillRef.attr('idx') ?? '0') ?? 0,
+          cr.withPhColor(cr.resolveColorElement(fillRef)),
+          ctx.rels,
+        );
+      }
+      return null;
+    }
+
+    final rows = <SlideTableRow>[];
+    for (var r = 0; r < nRows; r++) {
+      final tr = trs[r];
       final heightEmu = double.tryParse(tr.attr('h') ?? '0') ?? 0;
-      final cells = tr
-          .children_('tc')
-          .map((tc) {
-            // tc contém txBody → não passar tc diretamente
-            final txBodyEl = tc.child('txBody');
-            final paras = txBodyEl != null
-                ? _parseTxBody(txBodyEl, cr)
-                : <TextParagraph>[];
-            final tcPr = tc.child('tcPr');
-            final fill = parseFill(tcPr, cr);
-            final gridSpan = int.tryParse(tc.attr('gridSpan') ?? '1') ?? 1;
-            final vMerge = tc.attr('vMerge') != null;
-            if (vMerge) return null; // células fundidas verticalmente: pula
-            return SlideTableCell(
-              paragraphs: paras,
-              fill: fill,
-              gridSpan: gridSpan,
-            );
-          })
-          .whereType<SlideTableCell>()
-          .toList();
-      return SlideTableRow(cells: cells, heightEmu: heightEmu);
-    }).toList();
+      final cells = <SlideTableCell>[];
+      var c = 0;
+      for (final tc in tr.children_('tc')) {
+        final parts = partsFor(r, c);
+        ShapeFill? fill;
+        ShapeLine? left, right, top, bottom, diagDown, diagUp;
+        final runOverrides = <RunProperties Function(RunProperties)>[];
+        final gridSpan = int.tryParse(tc.attr('gridSpan') ?? '1') ?? 1;
+        final rowSpan = int.tryParse(tc.attr('rowSpan') ?? '1') ?? 1;
+        final cEnd = c + gridSpan - 1;
+        final rEnd = r + rowSpan - 1;
+        for (final (part, r0, r1, c0, c1) in parts) {
+          final tcStyle = part.child('tcStyle');
+          final f = styleFill(tcStyle);
+          if (f != null) fill = f;
+          final bdr = tcStyle?.child('tcBdr');
+          if (bdr != null) {
+            (bool, ShapeLine?) pick(String outer, String inner, bool isOuter) =>
+                styleBorder(bdr.child(isOuter ? outer : inner));
+            final l = pick('left', 'insideV', c <= c0);
+            if (l.$1) left = l.$2;
+            final rr = pick('right', 'insideV', cEnd >= c1);
+            if (rr.$1) right = rr.$2;
+            final t = pick('top', 'insideH', r <= r0);
+            if (t.$1) top = t.$2;
+            final b = pick('bottom', 'insideH', rEnd >= r1);
+            if (b.$1) bottom = b.$2;
+            final d1 = styleBorder(bdr.child('tl2br'));
+            if (d1.$1) diagDown = d1.$2;
+            final d2 = styleBorder(bdr.child('tr2bl'));
+            if (d2.$1) diagUp = d2.$2;
+          }
+          final tx = part.child('tcTxStyle');
+          if (tx != null) runOverrides.add(_tableTextOverride(tx, cr));
+        }
+
+        final tcPr = tc.child('tcPr');
+        final ownFill = parseFill(tcPr, cr, blip: _blipResolver(ctx.rels));
+        if (ownFill != null) fill = ownFill;
+        (bool, ShapeLine?) own(String tag) {
+          final ln = tcPr?.child(tag);
+          if (ln == null) return (false, null);
+          return (true, parseLine(ln, cr));
+        }
+
+        final oL = own('lnL');
+        if (oL.$1) left = oL.$2;
+        final oR = own('lnR');
+        if (oR.$1) right = oR.$2;
+        final oT = own('lnT');
+        if (oT.$1) top = oT.$2;
+        final oB = own('lnB');
+        if (oB.$1) bottom = oB.$2;
+        final oD = own('lnTlToBr');
+        if (oD.$1) diagDown = oD.$2;
+        final oU = own('lnBlToTr');
+        if (oU.$1) diagUp = oU.$2;
+
+        final txBodyEl = tc.child('txBody');
+        final layers = <_StyleLayer>[
+          _StyleLayer.list(_defaultTextStyle),
+          for (final o in runOverrides) _StyleLayer.run(o),
+          if (txBodyEl?.child('lstStyle') != null)
+            _StyleLayer.list(txBodyEl!.child('lstStyle')),
+        ];
+        final defaults = txBodyEl == null
+            ? null
+            : _resolveTextDefaults(layers, txBodyEl, cr);
+        final paras = txBodyEl != null
+            ? _parseTxBody(txBodyEl, ctx, defaults: defaults)
+            : <TextParagraph>[];
+
+        cells.add(
+          SlideTableCell(
+            paragraphs: paras,
+            fill: fill ?? (r == 0 && c == 0 ? null : null),
+            gridSpan: gridSpan,
+            rowSpan: rowSpan,
+            hMerge: attrBool(tc, 'hMerge') ?? false,
+            vMerge: attrBool(tc, 'vMerge') ?? false,
+            borderLeft: left,
+            borderRight: right,
+            borderTop: top,
+            borderBottom: bottom,
+            borderDiagDown: diagDown,
+            borderDiagUp: diagUp,
+            marginLeftEmu: attrDouble(tcPr, 'marL') ?? 91440,
+            marginRightEmu: attrDouble(tcPr, 'marR') ?? 91440,
+            marginTopEmu: attrDouble(tcPr, 'marT') ?? 45720,
+            marginBottomEmu: attrDouble(tcPr, 'marB') ?? 45720,
+            anchor: switch (tcPr?.attr('anchor')) {
+              'ctr' => VerticalAlignment.middle,
+              'b' => VerticalAlignment.bottom,
+              _ => VerticalAlignment.top,
+            },
+            vert: tcPr?.attr('vert'),
+          ),
+        );
+        c++;
+      }
+      rows.add(SlideTableRow(cells: cells, heightEmu: heightEmu));
+    }
+
+    // Fundo da tabela inteira (tblPr fill ou tblBg do estilo).
+    ShapeFill? background = tableBg;
+    final tblBg = style?.child('tblBg');
+    if (background == null && tblBg != null) {
+      background = parseFill(tblBg, cr) ??
+          (tblBg.child('fillRef') != null
+              ? _themeFill(
+                  int.tryParse(tblBg.child('fillRef')!.attr('idx') ?? '0') ?? 0,
+                  cr.withPhColor(
+                    cr.resolveColorElement(tblBg.child('fillRef')),
+                  ),
+                  ctx.rels,
+                )
+              : null);
+    }
+    final finalRows = background == null || background is NoFill
+        ? rows
+        : [
+            for (final row in rows)
+              SlideTableRow(
+                heightEmu: row.heightEmu,
+                cells: [
+                  for (final cell in row.cells)
+                    cell.fill == null ? _cellWithFill(cell, background) : cell,
+                ],
+              ),
+          ];
 
     return TableElement(
       xEmu: xfrm.x,
@@ -986,10 +1643,66 @@ class PptxParser {
       cyEmu: xfrm.cy,
       zOrder: zOrder,
       shapeId: shapeId,
-      commandText: null,
-      rows: rows,
+      rows: finalRows,
       colWidthsEmu: colWidthsEmu,
     );
+  }
+
+  SlideTableCell _cellWithFill(SlideTableCell c, ShapeFill fill) =>
+      SlideTableCell(
+        paragraphs: c.paragraphs,
+        fill: fill,
+        gridSpan: c.gridSpan,
+        rowSpan: c.rowSpan,
+        hMerge: c.hMerge,
+        vMerge: c.vMerge,
+        borderLeft: c.borderLeft,
+        borderRight: c.borderRight,
+        borderTop: c.borderTop,
+        borderBottom: c.borderBottom,
+        borderDiagDown: c.borderDiagDown,
+        borderDiagUp: c.borderDiagUp,
+        marginLeftEmu: c.marginLeftEmu,
+        marginRightEmu: c.marginRightEmu,
+        marginTopEmu: c.marginTopEmu,
+        marginBottomEmu: c.marginBottomEmu,
+        anchor: c.anchor,
+        vert: c.vert,
+      );
+
+  RunProperties Function(RunProperties) _tableTextOverride(
+    XmlElement tx,
+    ColorResolver cr,
+  ) {
+    final b = tx.attr('b');
+    final i = tx.attr('i');
+    final fontRef = tx.child('fontRef');
+    final font = tx.child('font')?.child('latin')?.attr('typeface');
+    Color? color = cr.resolveColorElement(tx);
+    if (fontRef != null) color ??= cr.resolveColorElement(fontRef);
+    final family = font ??
+        switch (fontRef?.attr('idx')) {
+          'major' => '+mj-lt',
+          'minor' => '+mn-lt',
+          _ => null,
+        };
+    return (base) => RunProperties(
+          fontSizePt: base.fontSizePt,
+          letterSpacingPt: base.letterSpacingPt,
+          baselinePct: base.baselinePct,
+          kerningPt: base.kerningPt,
+          capsType: base.capsType,
+          bold: b == null ? base.bold : b == 'on',
+          italic: i == null ? base.italic : i == 'on',
+          underline: base.underline,
+          underlineStyle: base.underlineStyle,
+          underlineColor: base.underlineColor,
+          strikethrough: base.strikethrough,
+          doubleStrikethrough: base.doubleStrikethrough,
+          color: color ?? base.color,
+          fontFamily: family ?? base.fontFamily,
+          isPlaceholder: base.isPlaceholder,
+        );
   }
 
   // ── Grupo (p:grpSp) ───────────────────────────────────────────────────────
@@ -997,66 +1710,41 @@ class PptxParser {
   List<SlideElement> _parseGrpSp(
     XmlElement grp,
     int zOrderStart,
-    ColorResolver cr,
-    Map<String, String> rels, {
-    _TextStyleContext? textStyleContext,
+    _PartCtx ctx, {
+    ShapeFill? parentGroupFill,
   }) {
-    // ID do grupo (cNvPr/@id) — os filhos herdam este ID para que animações
-    // que referenciam o grupo (spTgt spid="N") funcionem corretamente.
-    final groupAltText = _extractAltText(
-      grp.child('nvGrpSpPr')?.child('cNvPr'),
-    );
-    final groupId = int.tryParse(
-          grp.child('nvGrpSpPr')?.child('cNvPr')?.attr('id') ?? '0',
-        ) ??
-        0;
+    final cNvPr = _nvProps(grp)?.child('cNvPr');
+    if (attrBool(cNvPr, 'hidden') == true) return [];
+    final groupAltText = _extractAltText(cNvPr);
+    final groupId = int.tryParse(cNvPr?.attr('id') ?? '0') ?? 0;
 
-    // Lê o transform do grupo para mapear coordenadas dos filhos
     final grpSpPr = grp.child('grpSpPr');
-    final grpXfrm = grpSpPr?.child('xfrm') ?? grpSpPr?.deep('xfrm');
-
-    double grpX = 0, grpY = 0, grpCx = 0, grpCy = 0;
-    double chOffX = 0, chOffY = 0, chExtCx = 0, chExtCy = 0;
-
-    if (grpXfrm != null) {
-      final off = grpXfrm.child('off');
-      final ext = grpXfrm.child('ext');
-      final chOff = grpXfrm.child('chOff');
-      final chExt = grpXfrm.child('chExt');
-      grpX = double.tryParse(off?.attr('x') ?? '0') ?? 0;
-      grpY = double.tryParse(off?.attr('y') ?? '0') ?? 0;
-      grpCx = double.tryParse(ext?.attr('cx') ?? '0') ?? 0;
-      grpCy = double.tryParse(ext?.attr('cy') ?? '0') ?? 0;
-      chOffX = double.tryParse(chOff?.attr('x') ?? '0') ?? 0;
-      chOffY = double.tryParse(chOff?.attr('y') ?? '0') ?? 0;
-      chExtCx = double.tryParse(chExt?.attr('cx') ?? '0') ?? 0;
-      chExtCy = double.tryParse(chExt?.attr('cy') ?? '0') ?? 0;
-    }
-
-    final scaleX = chExtCx > 0 ? grpCx / chExtCx : 1.0;
-    final scaleY = chExtCy > 0 ? grpCy / chExtCy : 1.0;
+    final grpXfrm = grpSpPr?.child('xfrm');
+    final g = _xfrmOf(grpXfrm);
+    final chOff = grpXfrm?.child('chOff');
+    final chExt = grpXfrm?.child('chExt');
+    final chOffX = double.tryParse(chOff?.attr('x') ?? '') ?? g.x;
+    final chOffY = double.tryParse(chOff?.attr('y') ?? '') ?? g.y;
+    final chExtCx = double.tryParse(chExt?.attr('cx') ?? '') ?? g.cx;
+    final chExtCy = double.tryParse(chExt?.attr('cy') ?? '') ?? g.cy;
+    final scaleX = chExtCx > 0 ? g.cx / chExtCx : 1.0;
+    final scaleY = chExtCy > 0 ? g.cy / chExtCy : 1.0;
+    final groupFill = parseFill(grpSpPr, ctx.cr, groupFill: parentGroupFill) ??
+        parentGroupFill;
 
     final result = <SlideElement>[];
     var zOrder = zOrderStart;
-
-    for (final child in grp.children.whereType<XmlElement>()) {
+    for (final child in grp.elementChildren) {
       if (child.localName == 'grpSpPr' || child.localName == 'nvGrpSpPr') {
         continue;
       }
-      final els = _parseSpTreeChildList(
-        child,
-        zOrder,
-        cr,
-        rels,
-        textStyleContext: textStyleContext,
-      );
+      final els = _parseSpTreeChild(child, zOrder, ctx, groupFill: groupFill);
       for (final el in els) {
         result.add(
           _withCommandText(
             _applyGroupTransform(
               el,
-              grpX,
-              grpY,
+              g,
               chOffX,
               chOffY,
               scaleX,
@@ -1069,239 +1757,107 @@ class PptxParser {
         zOrder++;
       }
     }
-    // Propaga o ID do grupo para todos os filhos. Isso permite que animações
-    // que referenciam o grupo (spTgt spid) encontrem os elementos corretos.
+    // Propaga o ID do grupo aos filhos: animações que referenciam o grupo
+    // (spTgt spid) encontram os elementos corretos.
     if (groupId != 0) {
-      return result.map((el) => _withShapeId(el, groupId)).toList();
+      return result.map((el) => el.copyWith(shapeId: groupId)).toList();
     }
     return result;
   }
 
-  /// Aplica o transform do grupo às coordenadas de um elemento filho.
+  /// Compõe a transformação do grupo (escala, espelhamento e rotação em
+  /// torno do centro do grupo) com a do filho.
   SlideElement _applyGroupTransform(
     SlideElement el,
-    double grpX,
-    double grpY,
+    _Xfrm g,
     double chOffX,
     double chOffY,
     double scaleX,
     double scaleY,
     int zOrder,
   ) {
-    final newX = grpX + (el.xEmu - chOffX) * scaleX;
-    final newY = grpY + (el.yEmu - chOffY) * scaleY;
-    final newCx = el.cxEmu * scaleX;
-    final newCy = el.cyEmu * scaleY;
-
-    switch (el) {
-      case ShapeElement():
-        return ShapeElement(
-          xEmu: newX,
-          yEmu: newY,
-          cxEmu: newCx,
-          cyEmu: newCy,
-          zOrder: zOrder,
-          rotationDeg: el.rotationDeg,
-          shapeId: el.shapeId,
-          commandText: el.commandText,
-          presetGeometry: el.presetGeometry,
-          fill: el.fill,
-          outline: el.outline,
-          paragraphs: el.paragraphs,
-          bodyProps: el.bodyProps,
-          adjValue: el.adjValue,
-          altText: el.altText,
-          placeholderType: el.placeholderType,
-        );
-      case ImageElement():
-        return ImageElement(
-          xEmu: newX,
-          yEmu: newY,
-          cxEmu: newCx,
-          cyEmu: newCy,
-          zOrder: zOrder,
-          rotationDeg: el.rotationDeg,
-          shapeId: el.shapeId,
-          commandText: el.commandText,
-          imageBytes: el.imageBytes,
-          mimeType: el.mimeType,
-          altText: el.altText,
-        );
-      case TableElement():
-        return TableElement(
-          xEmu: newX,
-          yEmu: newY,
-          cxEmu: newCx,
-          cyEmu: newCy,
-          zOrder: zOrder,
-          shapeId: el.shapeId,
-          commandText: el.commandText,
-          rows: el.rows,
-          colWidthsEmu: el.colWidthsEmu,
-        );
+    var nx = g.x + (el.xEmu - chOffX) * scaleX;
+    var ny = g.y + (el.yEmu - chOffY) * scaleY;
+    final ncx = el.cxEmu * scaleX;
+    final ncy = el.cyEmu * scaleY;
+    var cx = nx + ncx / 2;
+    var cy = ny + ncy / 2;
+    final gcx = g.x + g.cx / 2;
+    final gcy = g.y + g.cy / 2;
+    var rot = el.rotationDeg ?? 0;
+    var flipH = el.flipH;
+    var flipV = el.flipV;
+    if (g.flipH) {
+      cx = 2 * gcx - cx;
+      flipH = !flipH;
+      rot = -rot;
     }
+    if (g.flipV) {
+      cy = 2 * gcy - cy;
+      flipV = !flipV;
+      rot = -rot;
+    }
+    final gr = g.rot ?? 0;
+    if (gr != 0) {
+      final a = gr * math.pi / 180;
+      final dx = cx - gcx, dy = cy - gcy;
+      cx = gcx + dx * math.cos(a) - dy * math.sin(a);
+      cy = gcy + dx * math.sin(a) + dy * math.cos(a);
+      rot += gr;
+    }
+    rot = rot % 360;
+    nx = cx - ncx / 2;
+    ny = cy - ncy / 2;
+    return el.copyWith(
+      xEmu: nx,
+      yEmu: ny,
+      cxEmu: ncx,
+      cyEmu: ncy,
+      zOrder: zOrder,
+      rotationDeg: rot == 0 ? null : rot,
+      clearRotation: rot == 0,
+      flipH: flipH,
+      flipV: flipV,
+    );
   }
 
-  // ── Placeholder check ─────────────────────────────────────────────────────
-
-  /// Retorna true se o elemento é um placeholder (preenchido pelo slide).
-  bool _isPlaceholder(XmlElement el) {
-    if (el.localName != 'sp') return false;
-    final ph = el.child('nvSpPr')?.child('nvPr')?.child('ph');
-    return ph != null;
-  }
+  bool _isPlaceholder(XmlElement el) => _phOf(el) != null;
 
   // ── Timing / Animações ────────────────────────────────────────────────────
 
-  /// Parseia p:timing e retorna lista de steps de animação.
-  /// Cada step é uma lista de shapeIds que aparecem naquele clique.
-  /// Steps[0] = elementos já visíveis no início (sem animação ou autoStart).
   /// Parseia p:timing e retorna lista de steps de animação indexada por clique.
-  /// Índice 0 = primeiro clique, índice 1 = segundo clique, etc.
   List<List<int>> _parseTiming(XmlElement slideRoot) {
-    final timing = slideRoot.deep('timing');
+    final timing = slideRoot.child('timing') ?? slideRoot.deep('timing');
     if (timing == null) return [];
-
-    // Encontra a seq principal (mainSeq)
     final seq = timing.deep('seq');
     if (seq == null) return [];
-
     final seqChildren = seq.child('cTn')?.child('childTnLst');
     if (seqChildren == null) return [];
 
     final clickSteps = <List<int>>[];
-
-    for (final clickPar in seqChildren.children.whereType<XmlElement>()) {
-      // Cada p:par no mainSeq = um grupo de clique.
-      // No OOXML gerado pelo PowerPoint, o gatilho é:
-      //   delay="indefinite" → aguarda avanço da seq (via clique no modo slideshow)
-      //   evt="onClick"      → variante alternativa (alguns geradores)
-      // Aceita qualquer uma das formas.
+    for (final clickPar in seqChildren.elementChildren) {
       final cond = clickPar.child('cTn')?.child('stCondLst')?.child('cond');
       final delay = cond?.attr('delay');
       final evt = cond?.attr('evt');
       final isClickTriggered = (delay == 'indefinite') || (evt == 'onClick');
       if (!isClickTriggered) continue;
-
-      // Coleta todos os spTgt (shape targets) dentro deste grupo, inclusive aninhados
       final spIds = <int>{};
       for (final spTgt in clickPar.deepAll('spTgt')) {
         final id = int.tryParse(spTgt.attr('spid') ?? '');
         if (id != null) spIds.add(id);
       }
-      if (spIds.isNotEmpty) {
-        clickSteps.add(spIds.toList());
-      }
+      if (spIds.isNotEmpty) clickSteps.add(spIds.toList());
     }
-
     return clickSteps;
   }
 
-  /// Retorna cópia do elemento com shapeId = 0 para elementos de master/layout.
-  SlideElement _zeroShapeId(SlideElement el) => _withShapeId(el, 0);
-
-  /// Retorna cópia do elemento com o shapeId especificado.
-  SlideElement _withShapeId(SlideElement el, int id) {
-    if (el.shapeId == id) return el;
-    switch (el) {
-      case ShapeElement():
-        return ShapeElement(
-          xEmu: el.xEmu,
-          yEmu: el.yEmu,
-          cxEmu: el.cxEmu,
-          cyEmu: el.cyEmu,
-          zOrder: el.zOrder,
-          rotationDeg: el.rotationDeg,
-          shapeId: id,
-          commandText: el.commandText,
-          presetGeometry: el.presetGeometry,
-          fill: el.fill,
-          outline: el.outline,
-          paragraphs: el.paragraphs,
-          bodyProps: el.bodyProps,
-          adjValue: el.adjValue,
-          altText: el.altText,
-          placeholderType: el.placeholderType,
-        );
-      case ImageElement():
-        return ImageElement(
-          xEmu: el.xEmu,
-          yEmu: el.yEmu,
-          cxEmu: el.cxEmu,
-          cyEmu: el.cyEmu,
-          zOrder: el.zOrder,
-          rotationDeg: el.rotationDeg,
-          shapeId: id,
-          commandText: el.commandText,
-          imageBytes: el.imageBytes,
-          mimeType: el.mimeType,
-          altText: el.altText,
-        );
-      case TableElement():
-        return TableElement(
-          xEmu: el.xEmu,
-          yEmu: el.yEmu,
-          cxEmu: el.cxEmu,
-          cyEmu: el.cyEmu,
-          zOrder: el.zOrder,
-          shapeId: id,
-          commandText: el.commandText,
-          rows: el.rows,
-          colWidthsEmu: el.colWidthsEmu,
-        );
-    }
-  }
+  SlideElement _zeroShapeId(SlideElement el) =>
+      el.shapeId == 0 ? el : el.copyWith(shapeId: 0);
 
   SlideElement _withCommandText(SlideElement el, String? commandText) {
     final merged = _mergeCommandText(el.commandText, commandText);
     if (merged == el.commandText) return el;
-    switch (el) {
-      case ShapeElement():
-        return ShapeElement(
-          xEmu: el.xEmu,
-          yEmu: el.yEmu,
-          cxEmu: el.cxEmu,
-          cyEmu: el.cyEmu,
-          zOrder: el.zOrder,
-          rotationDeg: el.rotationDeg,
-          shapeId: el.shapeId,
-          commandText: merged,
-          presetGeometry: el.presetGeometry,
-          fill: el.fill,
-          outline: el.outline,
-          paragraphs: el.paragraphs,
-          bodyProps: el.bodyProps,
-          adjValue: el.adjValue,
-          altText: el.altText,
-          placeholderType: el.placeholderType,
-        );
-      case ImageElement():
-        return ImageElement(
-          xEmu: el.xEmu,
-          yEmu: el.yEmu,
-          cxEmu: el.cxEmu,
-          cyEmu: el.cyEmu,
-          zOrder: el.zOrder,
-          rotationDeg: el.rotationDeg,
-          shapeId: el.shapeId,
-          commandText: merged,
-          imageBytes: el.imageBytes,
-          mimeType: el.mimeType,
-          altText: el.altText,
-        );
-      case TableElement():
-        return TableElement(
-          xEmu: el.xEmu,
-          yEmu: el.yEmu,
-          cxEmu: el.cxEmu,
-          cyEmu: el.cyEmu,
-          zOrder: el.zOrder,
-          shapeId: el.shapeId,
-          commandText: merged,
-          rows: el.rows,
-          colWidthsEmu: el.colWidthsEmu,
-        );
-    }
+    return el.copyWith(commandText: merged);
   }
 
   String? _mergeCommandText(String? current, String? incoming) {
@@ -1314,70 +1870,241 @@ class PptxParser {
     return '$a $b';
   }
 
+  // ── Estilos de texto ──────────────────────────────────────────────────────
+
+  List<_StyleLayer> _textLayersFor(
+    XmlElement shape,
+    List<XmlElement> chain,
+    _PartCtx ctx, {
+    XmlElement? style,
+  }) {
+    final layers = <_StyleLayer>[];
+    final ph = _phOf(shape);
+    final cr = ctx.cr;
+    if (ph != null && ctx.masterTxStyles != null) {
+      final type = ph.attr('type');
+      final t = _normPhType(type);
+      final node = switch (t) {
+        'title' => ctx.masterTxStyles!.child('titleStyle'),
+        'body' => ctx.masterTxStyles!.child('bodyStyle'),
+        _ => ctx.masterTxStyles!.child('otherStyle'),
+      };
+      layers.add(_StyleLayer.list(node));
+    } else {
+      layers.add(_StyleLayer.list(_defaultTextStyle));
+    }
+    final fontRef = style?.child('fontRef');
+    if (fontRef != null) {
+      final color = cr.resolveColorElement(fontRef);
+      final family = switch (fontRef.attr('idx')) {
+        'major' => '+mj-lt',
+        'minor' => '+mn-lt',
+        _ => null,
+      };
+      layers.add(_StyleLayer.run((base) => _overrideRun(
+            base,
+            color: color,
+            fontFamily: family,
+          )));
+    }
+    for (final inherited in chain) {
+      layers
+          .add(_StyleLayer.list(inherited.child('txBody')?.child('lstStyle')));
+    }
+    layers.add(_StyleLayer.list(shape.child('txBody')?.child('lstStyle')));
+    return layers;
+  }
+
+  RunProperties _overrideRun(
+    RunProperties base, {
+    Color? color,
+    String? fontFamily,
+  }) =>
+      RunProperties(
+        fontSizePt: base.fontSizePt,
+        letterSpacingPt: base.letterSpacingPt,
+        baselinePct: base.baselinePct,
+        kerningPt: base.kerningPt,
+        capsType: base.capsType,
+        bold: base.bold,
+        italic: base.italic,
+        underline: base.underline,
+        underlineStyle: base.underlineStyle,
+        underlineColor: base.underlineColor,
+        strikethrough: base.strikethrough,
+        doubleStrikethrough: base.doubleStrikethrough,
+        color: color ?? base.color,
+        fontFamily: fontFamily ?? base.fontFamily,
+        isPlaceholder: base.isPlaceholder,
+        highlight: base.highlight,
+        outline: base.outline,
+        gradientFill: base.gradientFill,
+        noFill: color != null ? false : base.noFill,
+        shadow: base.shadow,
+        glow: base.glow,
+        eastAsianFont: base.eastAsianFont,
+        complexFont: base.complexFont,
+        symbolFont: base.symbolFont,
+        hyperlink: base.hyperlink,
+      );
+
+  _ResolvedTextDefaults _resolveTextDefaults(
+    List<_StyleLayer> layers,
+    XmlElement txBody,
+    ColorResolver cr,
+  ) {
+    final paragraphByLevel = <int, ParagraphProperties>{
+      for (var i = 0; i < 9; i++) i: ParagraphProperties(level: i),
+    };
+    final runByLevel = <int, RunProperties>{
+      for (var i = 0; i < 9; i++) i: const RunProperties(),
+    };
+
+    void applyPPr(XmlElement pPr, int level) {
+      paragraphByLevel[level] = _parsePPr(
+        pPr,
+        cr,
+        inherit: paragraphByLevel[level],
+        forcedLevel: level,
+      );
+      runByLevel[level] = _parseRPr(
+        pPr.child('defRPr'),
+        cr,
+        inherit: runByLevel[level],
+      );
+    }
+
+    for (final layer in layers) {
+      final lst = layer.lstStyle;
+      if (lst != null) {
+        final defPPr = lst.child('defPPr');
+        if (defPPr != null) {
+          for (var i = 0; i < 9; i++) {
+            applyPPr(defPPr, i);
+          }
+        }
+        for (final child in lst.elementChildren) {
+          final level = _levelFromPPrTag(child.localName);
+          if (level != null) applyPPr(child, level);
+        }
+      }
+      final ro = layer.runOverride;
+      if (ro != null) {
+        for (var i = 0; i < 9; i++) {
+          runByLevel[i] = ro(runByLevel[i]!);
+        }
+      }
+    }
+    return _ResolvedTextDefaults(
+      paragraphByLevel: paragraphByLevel,
+      runByLevel: runByLevel,
+    );
+  }
+
+  int? _levelFromPPrTag(String localName) {
+    final m = RegExp(r'^lvl(\d+)pPr$').firstMatch(localName);
+    if (m == null) return null;
+    final oneBased = int.tryParse(m.group(1) ?? '');
+    if (oneBased == null) return null;
+    return (oneBased - 1).clamp(0, 8);
+  }
+
   // ── Corpo de texto ────────────────────────────────────────────────────────
 
   List<TextParagraph> _parseTxBody(
     XmlElement txBody,
-    ColorResolver cr, {
+    _PartCtx ctx, {
     _ResolvedTextDefaults? defaults,
   }) {
     return txBody
         .children_('p')
-        .map((p) => _parseParagraph(p, cr, defaults: defaults))
+        .map((p) => _parseParagraph(p, ctx, defaults: defaults))
         .toList();
   }
 
   TextParagraph _parseParagraph(
     XmlElement p,
-    ColorResolver cr, {
+    _PartCtx ctx, {
     _ResolvedTextDefaults? defaults,
   }) {
+    final cr = ctx.cr;
     final pPr = p.child('pPr');
-    final level = int.tryParse(pPr?.attr('lvl') ?? '') ?? 0;
-    final inheritedPPr = defaults?.paragraphByLevel[level];
-    final props = _parsePPr(pPr, cr, inherit: inheritedPPr);
-    final inheritedRun = defaults?.runByLevel[level];
-    final paraRun = _parseRPr(pPr?.child('defRPr'), cr, inherit: inheritedRun);
+    final level = (int.tryParse(pPr?.attr('lvl') ?? '') ?? 0).clamp(0, 8);
+    final inheritedPPr =
+        defaults?.paragraphByLevel[level] ?? ParagraphProperties(level: level);
+    var props = _parsePPr(pPr, cr, inherit: inheritedPPr, forcedLevel: level);
+    final bullet = props.bullet;
+    if (bullet != null && pPr?.child('buBlip') != null) {
+      final rid = embedId(pPr!.child('buBlip')!.deep('blip') ?? pPr);
+      final img = rid == null ? null : _blip(ctx.rels, rid);
+      if (img != null) {
+        props = ParagraphProperties(
+          alignment: props.alignment,
+          spaceBeforePt: props.spaceBeforePt,
+          spaceBeforePct: props.spaceBeforePct,
+          spaceAfterPt: props.spaceAfterPt,
+          spaceAfterPct: props.spaceAfterPct,
+          lineSpacingPct: props.lineSpacingPct,
+          lineSpacingPt: props.lineSpacingPt,
+          marLeftEmu: props.marLeftEmu,
+          level: props.level,
+          indentEmu: props.indentEmu,
+          tabStopsEmu: props.tabStopsEmu,
+          defaultTabEmu: props.defaultTabEmu,
+          distributed: props.distributed,
+          rtl: props.rtl,
+          bullet: BulletSpec(
+            char: bullet.char,
+            color: bullet.color,
+            sizePct: bullet.sizePct,
+            sizePts: bullet.sizePts,
+            imageBytes: img.bytes,
+          ),
+        );
+      }
+    }
+    final inheritedRun = defaults?.runByLevel[level] ?? const RunProperties();
     final runs = <TextRun>[];
 
-    for (final child in p.children.whereType<XmlElement>()) {
+    for (final child in p.elementChildren) {
       switch (child.localName) {
         case 'r':
-          final rPr = child.child('rPr');
           final t = child.child('t');
           if (t != null) {
             runs.add(
               TextRun(
                 text: t.innerText,
-                props: _parseRPr(rPr, cr, inherit: paraRun),
+                props: _parseRPr(child.child('rPr'), cr, inherit: inheritedRun),
               ),
             );
           }
         case 'br':
-          runs.add(TextRun(text: '\n', props: paraRun));
+          runs.add(
+            TextRun(
+              text: '\n',
+              props: _parseRPr(child.child('rPr'), cr, inherit: inheritedRun),
+            ),
+          );
         case 'fld':
           final t = child.child('t');
-          if (t != null) {
+          var text = t?.innerText ?? '';
+          if ((child.attr('type') ?? '') == 'slidenum') {
+            text = '${ctx.slideNumber}';
+          }
+          if (text.isNotEmpty) {
             runs.add(
               TextRun(
-                text: t.innerText,
-                props: _parseRPr(child.child('rPr'), cr, inherit: paraRun),
+                text: text,
+                props: _parseRPr(child.child('rPr'), cr, inherit: inheritedRun),
               ),
             );
           }
       }
     }
 
-    // Parágrafos vazios: usar endParaRPr para preservar altura da linha
-    // Preservar props do endParaRPr para calcular altura de parágrafos vazios
-    RunProperties? endParaProps;
-    if (runs.isEmpty) {
-      final endParaRPr = p.child('endParaRPr');
-      if (endParaRPr != null) {
-        endParaProps = _parseRPr(endParaRPr, cr, inherit: paraRun);
-      }
-    }
-
+    // Props do endParaRPr para preservar a altura de parágrafos vazios.
+    final endParaRPr = p.child('endParaRPr');
+    final endParaProps = _parseRPr(endParaRPr, cr, inherit: inheritedRun);
     return TextParagraph(runs: runs, props: props, endProps: endParaProps);
   }
 
@@ -1391,99 +2118,141 @@ class PptxParser {
     if (pPr == null && forcedLevel == null) return base;
 
     var alignment = base.alignment;
+    var distributed = base.distributed;
     switch (pPr?.attr('algn')) {
+      case 'l':
+        alignment = TextAlign.left;
+        distributed = false;
       case 'ctr':
         alignment = TextAlign.center;
+        distributed = false;
       case 'r':
         alignment = TextAlign.right;
+        distributed = false;
       case 'just':
+      case 'justLow':
+      case 'thaiDist':
+        alignment = TextAlign.justify;
+        distributed = false;
       case 'dist':
         alignment = TextAlign.justify;
+        distributed = true;
     }
 
     final lvl = forcedLevel ??
         int.tryParse(pPr?.attr('lvl') ?? '${base.level}') ??
         base.level;
-    final marL = pPr?.attr('marL') != null
-        ? double.tryParse(pPr?.attr('marL') ?? '')
-        : base.marLeftEmu;
-
-    final spcBef = pPr?.child('spcBef');
-    final spcAft = pPr?.child('spcAft');
-    final lnSpc = pPr?.child('lnSpc');
-
-    var spaceBefore = base.spaceBeforePt;
-    var spaceBeforePct = base.spaceBeforePct;
-    if (spcBef != null) {
-      final spcPts = spcBef.child('spcPts');
-      final spcPct = spcBef.child('spcPct');
-      if (spcPts != null) {
-        spaceBefore = (int.tryParse(spcPts.attr('val') ?? '0') ?? 0) / 100.0;
-        spaceBeforePct = null;
-      } else if (spcPct != null) {
-        spaceBefore = null;
-        spaceBeforePct =
-            (int.tryParse(spcPct.attr('val') ?? '100000') ?? 100000) / 1000.0;
-      }
+    final marL = attrDouble(pPr, 'marL') ?? base.marLeftEmu;
+    final indent = attrDouble(pPr, 'indent') ?? base.indentEmu;
+    final defTab = attrDouble(pPr, 'defTabSz') ?? base.defaultTabEmu;
+    final rtl = attrBool(pPr, 'rtl') ?? base.rtl;
+    var tabs = base.tabStopsEmu;
+    final tabLst = pPr?.child('tabLst');
+    if (tabLst != null) {
+      tabs = tabLst
+          .children_('tab')
+          .map((t) => double.tryParse(t.attr('pos') ?? '') ?? 0)
+          .where((v) => v > 0)
+          .toList();
     }
 
-    var spaceAfter = base.spaceAfterPt;
-    var spaceAfterPct = base.spaceAfterPct;
-    if (spcAft != null) {
-      final spcPts = spcAft.child('spcPts');
-      final spcPct = spcAft.child('spcPct');
+    (double?, double?) spacing(XmlElement? el, double? pt, double? pct) {
+      if (el == null) return (pt, pct);
+      final spcPts = el.child('spcPts');
+      final spcPct = el.child('spcPct');
       if (spcPts != null) {
-        spaceAfter = (int.tryParse(spcPts.attr('val') ?? '0') ?? 0) / 100.0;
-        spaceAfterPct = null;
-      } else if (spcPct != null) {
-        spaceAfter = null;
-        spaceAfterPct =
-            (int.tryParse(spcPct.attr('val') ?? '100000') ?? 100000) / 1000.0;
+        return ((int.tryParse(spcPts.attr('val') ?? '0') ?? 0) / 100.0, null);
       }
-    }
-
-    var lineSpacingPct = base.lineSpacingPct;
-    var lineSpacingPt = base.lineSpacingPt;
-    if (lnSpc != null) {
-      final spcPct = lnSpc.child('spcPct');
-      final spcPts = lnSpc.child('spcPts');
       if (spcPct != null) {
-        lineSpacingPct =
-            (int.tryParse(spcPct.attr('val') ?? '100000') ?? 100000) / 1000.0;
-        lineSpacingPt = null;
-      } else if (spcPts != null) {
-        lineSpacingPt = (int.tryParse(spcPts.attr('val') ?? '0') ?? 0) / 100.0;
-        lineSpacingPct = null;
+        return (
+          null,
+          (int.tryParse(spcPct.attr('val') ?? '100000') ?? 100000) / 1000.0,
+        );
       }
+      return (pt, pct);
     }
+
+    final (spaceBefore, spaceBeforePct) =
+        spacing(pPr?.child('spcBef'), base.spaceBeforePt, base.spaceBeforePct);
+    final (spaceAfter, spaceAfterPct) =
+        spacing(pPr?.child('spcAft'), base.spaceAfterPt, base.spaceAfterPct);
+    final (lineSpacingPt, lineSpacingPct) =
+        spacing(pPr?.child('lnSpc'), base.lineSpacingPt, base.lineSpacingPct);
 
     var bullet = base.bullet;
-    final buChar = pPr?.child('buChar');
-    final buNone = pPr?.child('buNone');
-    final buAutoNum = pPr?.child('buAutoNum');
-    final buClrTx = pPr?.child('buClr');
-    Color? bulletColor;
-    if (buClrTx != null) bulletColor = cr.resolveColorElement(buClrTx);
+    if (pPr != null) {
+      final buNone = pPr.child('buNone');
+      final buChar = pPr.child('buChar');
+      final buAutoNum = pPr.child('buAutoNum');
+      final buBlip = pPr.child('buBlip');
+      final buClr = pPr.child('buClr');
+      final buClrTx = pPr.child('buClrTx');
+      final buSzPct = pPr.child('buSzPct');
+      final buSzPts = pPr.child('buSzPts');
+      final buSzTx = pPr.child('buSzTx');
+      final buFont = pPr.child('buFont');
+      final buFontTx = pPr.child('buFontTx');
 
-    if (buNone != null) {
-      bullet = null;
-    } else {
-      if (buChar != null) {
+      Color? color = bullet?.color;
+      if (buClr != null) color = cr.resolveColorElement(buClr);
+      if (buClrTx != null) color = null;
+      double? sizePct = bullet?.sizePct;
+      double? sizePts = bullet?.sizePts;
+      if (buSzPct != null) {
+        sizePct =
+            (int.tryParse(buSzPct.attr('val') ?? '100000') ?? 100000) / 1000.0;
+        sizePts = null;
+      }
+      if (buSzPts != null) {
+        sizePts = (int.tryParse(buSzPts.attr('val') ?? '0') ?? 0) / 100.0;
+        sizePct = null;
+      }
+      if (buSzTx != null) {
+        sizePct = null;
+        sizePts = null;
+      }
+      String? font = bullet?.fontFamily;
+      if (buFont != null) font = buFont.attr('typeface');
+      if (buFontTx != null) font = null;
+
+      if (buNone != null) {
+        bullet = null;
+      } else if (buChar != null) {
         bullet = BulletSpec(
           char: buChar.attr('char') ?? '•',
-          color: bulletColor ?? bullet?.color,
+          color: color,
+          sizePct: sizePct,
+          sizePts: sizePts,
+          fontFamily: font,
         );
       } else if (buAutoNum != null) {
         bullet = BulletSpec(
           isAutoNum: true,
-          color: bulletColor ?? bullet?.color,
+          autoNumScheme: buAutoNum.attr('type') ?? 'arabicPeriod',
+          startAt: int.tryParse(buAutoNum.attr('startAt') ?? '1') ?? 1,
+          color: color,
+          sizePct: sizePct,
+          sizePts: sizePts,
+          fontFamily: font,
         );
-      } else if (bulletColor != null && bullet != null) {
+      } else if (buBlip != null) {
+        bullet = BulletSpec(
+          char: '•',
+          color: color,
+          sizePct: sizePct,
+          sizePts: sizePts,
+        );
+      } else if (bullet != null) {
         bullet = BulletSpec(
           char: bullet.char,
           isAutoNum: bullet.isAutoNum,
-          color: bulletColor,
-          sizePct: bullet.sizePct,
+          autoNumScheme: bullet.autoNumScheme,
+          startAt: bullet.startAt,
+          imageBytes: bullet.imageBytes,
+          color: color,
+          sizePct: sizePct,
+          sizePts: sizePts,
+          fontFamily: font,
         );
       }
     }
@@ -1499,6 +2268,11 @@ class PptxParser {
       marLeftEmu: marL,
       level: lvl,
       bullet: bullet,
+      indentEmu: indent,
+      tabStopsEmu: tabs,
+      defaultTabEmu: defTab,
+      distributed: distributed,
+      rtl: rtl,
     );
   }
 
@@ -1516,34 +2290,23 @@ class PptxParser {
     final fontSizePt = (parsedSize == 0 ? null : parsedSize) ?? base.fontSizePt;
 
     final spcAttr = rPr.attr('spc');
-    final parsedSpc =
-        spcAttr == null ? null : (int.tryParse(spcAttr) ?? 0) / 100.0;
-    final letterSpacingPt = parsedSpc ?? base.letterSpacingPt;
+    final letterSpacingPt = spcAttr == null
+        ? base.letterSpacingPt
+        : (int.tryParse(spcAttr) ?? 0) / 100.0;
 
     final baselineAttr = rPr.attr('baseline');
-    final parsedBaseline = baselineAttr == null
-        ? null
+    final baselinePct = baselineAttr == null
+        ? base.baselinePct
         : (int.tryParse(baselineAttr) ?? 0) / 1000.0;
-    final baselinePct = parsedBaseline ?? base.baselinePct;
 
     final kernAttr = rPr.attr('kern');
-    final parsedKern =
-        kernAttr == null ? null : (int.tryParse(kernAttr) ?? 0) / 100.0;
-    final kerningPt = parsedKern ?? base.kerningPt;
+    final kerningPt = kernAttr == null
+        ? base.kerningPt
+        : (int.tryParse(kernAttr) ?? 0) / 100.0;
 
-    var capsType = base.capsType;
-    final capVal = rPr.attr('cap');
-    if (capVal != null) {
-      capsType = capVal;
-    }
-
-    var bold = base.bold;
-    final bVal = rPr.attr('b');
-    if (bVal != null) bold = bVal == '1' || bVal == 'true';
-
-    var italic = base.italic;
-    final iVal = rPr.attr('i');
-    if (iVal != null) italic = iVal == '1' || iVal == 'true';
+    final capsType = rPr.attr('cap') ?? base.capsType;
+    final bold = attrBool(rPr, 'b') ?? base.bold;
+    final italic = attrBool(rPr, 'i') ?? base.italic;
 
     var underline = base.underline;
     var underlineStyle = base.underlineStyle;
@@ -1553,20 +2316,15 @@ class PptxParser {
       underline = uVal != 'none';
       underlineStyle = uVal;
     }
-
     final uFill = rPr.child('uFill');
     if (uFill != null) {
-      final solidFill = uFill.child('solidFill');
-      if (solidFill != null) {
-        underlineColor = cr.resolveColorElement(solidFill) ?? underlineColor;
-      }
+      underlineColor =
+          cr.resolveColorElement(uFill.child('solidFill')) ?? underlineColor;
     } else {
       final uLn = rPr.child('uLn');
       if (uLn != null) {
-        final solidFill = uLn.child('solidFill');
-        if (solidFill != null) {
-          underlineColor = cr.resolveColorElement(solidFill) ?? underlineColor;
-        }
+        underlineColor =
+            cr.resolveColorElement(uLn.child('solidFill')) ?? underlineColor;
       }
     }
 
@@ -1579,16 +2337,49 @@ class PptxParser {
     }
 
     var color = base.color;
+    var gradient = base.gradientFill;
+    var noFill = base.noFill;
     final solidFill = rPr.child('solidFill');
+    final gradFill = rPr.child('gradFill');
     if (solidFill != null) {
       color = cr.resolveColorElement(solidFill) ?? color;
+      gradient = null;
+      noFill = false;
+    } else if (gradFill != null) {
+      gradient = parseGradient(gradFill, cr);
+      color = gradient?.stops.first.color ?? color;
+      noFill = false;
+    } else if (rPr.child('noFill') != null) {
+      noFill = true;
+    } else if (rPr.child('pattFill') != null) {
+      color = cr.resolveColorElement(rPr.child('pattFill')!.child('fgClr')) ??
+          color;
     }
 
+    final hlink = rPr.child('hlinkClick');
+    var hyperlink = base.hyperlink;
+    if (hlink != null) {
+      hyperlink = true;
+      if (solidFill == null) color = cr.schemeColor('hlink');
+      if (uVal == null) {
+        underline = true;
+        underlineStyle = 'sng';
+      }
+    }
+
+    final highlight = rPr.child('highlight') != null
+        ? cr.resolveColorElement(rPr.child('highlight'))
+        : base.highlight;
+    final lnEl = rPr.child('ln');
+    final outline = lnEl != null ? parseLine(lnEl, cr) : base.outline;
+    final effects = parseEffects(rPr.child('effectLst'), cr);
+
     var fontFamily = base.fontFamily;
-    final latin = rPr.child('latin');
-    final ea = rPr.child('ea');
-    final typeface = latin?.attr('typeface') ?? ea?.attr('typeface');
-    if (typeface != null && typeface.isNotEmpty) fontFamily = typeface;
+    final latin = rPr.child('latin')?.attr('typeface');
+    if (latin != null && latin.isNotEmpty) fontFamily = latin;
+    final ea = rPr.child('ea')?.attr('typeface') ?? base.eastAsianFont;
+    final cs = rPr.child('cs')?.attr('typeface') ?? base.complexFont;
+    final sym = rPr.child('sym')?.attr('typeface') ?? base.symbolFont;
 
     return RunProperties(
       fontSizePt: fontSizePt,
@@ -1606,183 +2397,32 @@ class PptxParser {
       color: color,
       fontFamily: fontFamily,
       isPlaceholder: inherit != null,
+      highlight: highlight,
+      outline: outline,
+      gradientFill: gradient,
+      noFill: noFill,
+      shadow:
+          rPr.child('effectLst') != null ? effects?.outerShadow : base.shadow,
+      glow: rPr.child('effectLst') != null ? effects?.glow : base.glow,
+      eastAsianFont: ea,
+      complexFont: cs,
+      symbolFont: sym,
+      hyperlink: hyperlink,
     );
-  }
-
-  _ResolvedTextDefaults _resolveTextDefaults(
-    XmlElement txBody, {
-    required String? placeholderType,
-    required String? placeholderIdx,
-    required _TextStyleContext? context,
-  }) {
-    final cr = context?.colorResolver;
-    final paragraphByLevel = <int, ParagraphProperties>{
-      for (var i = 0; i < 9; i++) i: ParagraphProperties(level: i),
-    };
-    final runByLevel = <int, RunProperties>{
-      for (var i = 0; i < 9; i++) i: const RunProperties(),
-    };
-
-    void applyPPr(XmlElement pPr, ColorResolver resolver, {int? level}) {
-      final resolvedLevel =
-          (level ?? _levelFromPPrTag(pPr.localName) ?? 0).clamp(0, 8).toInt();
-      paragraphByLevel[resolvedLevel] = _parsePPr(
-        pPr,
-        resolver,
-        inherit: paragraphByLevel[resolvedLevel],
-        forcedLevel: resolvedLevel,
-      );
-      runByLevel[resolvedLevel] = _parseRPr(
-        pPr.child('defRPr'),
-        resolver,
-        inherit: runByLevel[resolvedLevel],
-      );
-    }
-
-    void applyLstStyle(XmlElement? lstStyle, ColorResolver resolver) {
-      if (lstStyle == null) return;
-      final defPPr = lstStyle.child('defPPr');
-      if (defPPr != null) applyPPr(defPPr, resolver, level: 0);
-
-      for (final child in lstStyle.children.whereType<XmlElement>()) {
-        if (!child.localName.endsWith('pPr')) continue;
-        final level = _levelFromPPrTag(child.localName);
-        if (level != null) applyPPr(child, resolver, level: level);
-      }
-    }
-
-    void applyPlaceholderShape(XmlElement? shape, ColorResolver resolver) {
-      if (shape == null) return;
-      final tx = shape.child('txBody');
-      if (tx == null) return;
-      applyLstStyle(tx.child('lstStyle'), resolver);
-      for (final p in tx.children_('p')) {
-        final pPr = p.child('pPr');
-        if (pPr == null) continue;
-        final level = int.tryParse(pPr.attr('lvl') ?? '0') ?? 0;
-        applyPPr(pPr, resolver, level: level);
-      }
-    }
-
-    if (context != null && cr != null) {
-      final txStyles = context.masterTxStyles;
-      if (txStyles != null) {
-        final styleNode = _pickMasterStyleNode(txStyles, placeholderType);
-        if (styleNode != null) {
-          applyLstStyle(styleNode, cr);
-        }
-      }
-
-      final masterPlaceholder = _findPlaceholderShape(
-        context.masterSpTree,
-        placeholderType: placeholderType,
-        placeholderIdx: placeholderIdx,
-      );
-      applyPlaceholderShape(masterPlaceholder, cr);
-
-      final layoutPlaceholder = _findPlaceholderShape(
-        context.layoutSpTree,
-        placeholderType: placeholderType,
-        placeholderIdx: placeholderIdx,
-      );
-      applyPlaceholderShape(layoutPlaceholder, cr);
-
-      applyLstStyle(txBody.child('lstStyle'), cr);
-    }
-
-    final localResolver = cr ?? (context?.colorResolver);
-    if (localResolver != null) {
-      for (final p in txBody.children_('p')) {
-        final pPr = p.child('pPr');
-        if (pPr == null) continue;
-        final level = int.tryParse(pPr.attr('lvl') ?? '0') ?? 0;
-        applyPPr(pPr, localResolver, level: level);
-      }
-    }
-
-    return _ResolvedTextDefaults(
-      paragraphByLevel: paragraphByLevel,
-      runByLevel: runByLevel,
-    );
-  }
-
-  int? _levelFromPPrTag(String localName) {
-    final m = RegExp(r'^lvl(\d+)pPr$').firstMatch(localName);
-    if (m == null) return null;
-    final oneBased = int.tryParse(m.group(1) ?? '');
-    if (oneBased == null) return null;
-    return (oneBased - 1).clamp(0, 8);
-  }
-
-  XmlElement? _pickMasterStyleNode(
-    XmlElement txStyles,
-    String? placeholderType,
-  ) {
-    final type = (placeholderType ?? '').toLowerCase();
-    if (type == 'title' || type == 'ctrtitle') {
-      return txStyles.child('titleStyle') ?? txStyles.child('otherStyle');
-    }
-    if (type == 'subtitle' || type == 'body' || type == 'obj') {
-      return txStyles.child('bodyStyle') ?? txStyles.child('otherStyle');
-    }
-    return txStyles.child('otherStyle') ?? txStyles.child('bodyStyle');
-  }
-
-  XmlElement? _findPlaceholderShape(
-    XmlElement? spTree, {
-    required String? placeholderType,
-    required String? placeholderIdx,
-  }) {
-    if (spTree == null) return null;
-    XmlElement? byType;
-
-    for (final sp in spTree.children_('sp')) {
-      final ph = sp.child('nvSpPr')?.child('nvPr')?.child('ph');
-      if (ph == null) continue;
-      final idx = ph.attr('idx') ?? '0';
-      final type = (ph.attr('type') ?? '').toLowerCase();
-      if ((placeholderIdx ?? '').isNotEmpty && idx == placeholderIdx) {
-        return sp;
-      }
-      if ((placeholderType ?? '').toLowerCase() == type && byType == null) {
-        byType = sp;
-      }
-    }
-    return byType;
   }
 
   TextBodyProperties _resolveBodyProps(
-    XmlElement? localBodyPr, {
-    required String? placeholderType,
-    required String? placeholderIdx,
-    required _TextStyleContext? context,
-  }) {
+    XmlElement? localBodyPr,
+    List<XmlElement> chain,
+  ) {
     var resolved = TextBodyProperties.defaults;
-
-    if (context != null) {
-      final masterShape = _findPlaceholderShape(
-        context.masterSpTree,
-        placeholderType: placeholderType,
-        placeholderIdx: placeholderIdx,
-      );
+    for (final inherited in chain) {
       resolved = _parseBodyPr(
-        masterShape?.child('txBody')?.child('bodyPr'),
-        inherit: resolved,
-      );
-
-      final layoutShape = _findPlaceholderShape(
-        context.layoutSpTree,
-        placeholderType: placeholderType,
-        placeholderIdx: placeholderIdx,
-      );
-      resolved = _parseBodyPr(
-        layoutShape?.child('txBody')?.child('bodyPr'),
+        inherited.child('txBody')?.child('bodyPr'),
         inherit: resolved,
       );
     }
-
-    resolved = _parseBodyPr(localBodyPr, inherit: resolved);
-    return resolved;
+    return _parseBodyPr(localBodyPr, inherit: resolved);
   }
 
   TextBodyProperties _parseBodyPr(
@@ -1793,77 +2433,59 @@ class PptxParser {
     if (bodyPr == null) return base;
 
     var vertAlign = base.vertAlign;
-    final anchor = bodyPr.attr('anchor');
-    if (anchor != null) {
-      switch (anchor) {
-        case 'ctr':
-          vertAlign = VerticalAlignment.middle;
-        case 'b':
-          vertAlign = VerticalAlignment.bottom;
-        default:
-          vertAlign = VerticalAlignment.top;
-      }
+    switch (bodyPr.attr('anchor')) {
+      case 'ctr':
+        vertAlign = VerticalAlignment.middle;
+      case 'b':
+        vertAlign = VerticalAlignment.bottom;
+      case 't':
+      case 'just':
+      case 'dist':
+        vertAlign = VerticalAlignment.top;
     }
 
     final wrap = bodyPr.attr('wrap');
     final wordWrap = wrap == null ? base.wordWrap : wrap != 'none';
 
-    final insetLeft = bodyPr.attr('lIns') != null
-        ? (double.tryParse(bodyPr.attr('lIns') ?? '') ?? base.insetLeftEmu)
-        : base.insetLeftEmu;
-    final insetRight = bodyPr.attr('rIns') != null
-        ? (double.tryParse(bodyPr.attr('rIns') ?? '') ?? base.insetRightEmu)
-        : base.insetRightEmu;
-    final insetTop = bodyPr.attr('tIns') != null
-        ? (double.tryParse(bodyPr.attr('tIns') ?? '') ?? base.insetTopEmu)
-        : base.insetTopEmu;
-    final insetBottom = bodyPr.attr('bIns') != null
-        ? (double.tryParse(bodyPr.attr('bIns') ?? '') ?? base.insetBottomEmu)
-        : base.insetBottomEmu;
-
     var fontScale = base.fontScale;
     var lineSpaceReduction = base.lineSpaceReduction;
+    var autoFit = base.autoFit;
     final normAutofit = bodyPr.child('normAutofit');
     if (normAutofit != null) {
+      autoFit = 'norm';
       final fs = int.tryParse(normAutofit.attr('fontScale') ?? '');
-      if (fs != null) fontScale = fs / 100000.0;
+      fontScale = fs != null ? fs / 100000.0 : 1.0;
       final lsr = int.tryParse(normAutofit.attr('lnSpcReduction') ?? '');
-      if (lsr != null) lineSpaceReduction = lsr / 100000.0;
+      lineSpaceReduction = lsr != null ? lsr / 100000.0 : 0.0;
+    } else if (bodyPr.child('spAutoFit') != null) {
+      autoFit = 'shape';
+      fontScale = 1;
+      lineSpaceReduction = 0;
+    } else if (bodyPr.child('noAutofit') != null) {
+      autoFit = 'none';
+      fontScale = 1;
+      lineSpaceReduction = 0;
     }
 
     return TextBodyProperties(
       vertAlign: vertAlign,
       wordWrap: wordWrap,
-      insetLeftEmu: insetLeft,
-      insetRightEmu: insetRight,
-      insetTopEmu: insetTop,
-      insetBottomEmu: insetBottom,
+      insetLeftEmu: attrDouble(bodyPr, 'lIns') ?? base.insetLeftEmu,
+      insetRightEmu: attrDouble(bodyPr, 'rIns') ?? base.insetRightEmu,
+      insetTopEmu: attrDouble(bodyPr, 'tIns') ?? base.insetTopEmu,
+      insetBottomEmu: attrDouble(bodyPr, 'bIns') ?? base.insetBottomEmu,
       fontScale: fontScale,
       lineSpaceReduction: lineSpaceReduction,
+      vert: bodyPr.attr('vert') ?? base.vert,
+      columns: int.tryParse(bodyPr.attr('numCol') ?? '') ?? base.columns,
+      columnSpacingEmu: attrDouble(bodyPr, 'spcCol') ?? base.columnSpacingEmu,
+      rotationDeg: bodyPr.attr('rot') != null
+          ? (attrDouble(bodyPr, 'rot') ?? 0) / 60000.0
+          : base.rotationDeg,
+      anchorCenter: attrBool(bodyPr, 'anchorCtr') ?? base.anchorCenter,
+      upright: attrBool(bodyPr, 'upright') ?? base.upright,
+      autoFit: autoFit,
+      warp: bodyPr.child('prstTxWarp')?.attr('prst') ?? base.warp,
     );
   }
-}
-
-class _TextStyleContext {
-  final ColorResolver colorResolver;
-  final XmlElement? masterTxStyles;
-  final XmlElement? masterSpTree;
-  final XmlElement? layoutSpTree;
-
-  const _TextStyleContext({
-    required this.colorResolver,
-    this.masterTxStyles,
-    this.masterSpTree,
-    this.layoutSpTree,
-  });
-}
-
-class _ResolvedTextDefaults {
-  final Map<int, ParagraphProperties> paragraphByLevel;
-  final Map<int, RunProperties> runByLevel;
-
-  const _ResolvedTextDefaults({
-    required this.paragraphByLevel,
-    required this.runByLevel,
-  });
 }

@@ -9,10 +9,10 @@ import '../domain/presentation_document.dart';
 
 /// Atualiza um PPTX existente sem reconstruir o pacote Office.
 ///
-/// Todas as partes que o editor nÃ£o altera (temas, layouts, mÃ­dia, grÃ¡ficos,
-/// transiÃ§Ãµes e anotaÃ§Ãµes) sÃ£o preservadas byte a byte. Para cada shape
-/// importado, sÃ£o aplicadas texto, posiÃ§Ã£o, dimensÃ£o, rotaÃ§Ã£o e texto
-/// alternativo â€” onde o marcador invisÃ­vel `{QUIZ}` Ã© guardado.
+/// Todas as partes que o editor não altera (temas, layouts, mídia, gráficos,
+/// transições e anotações) são preservadas byte a byte. Para cada shape
+/// importado, são aplicadas texto, posição, dimensão, rotação e texto
+/// alternativo — onde o marcador invisível `{QUIZ}` é guardado.
 class PptxDocumentWriter {
   static const _emuPerCanvasPx = 1.0;
 

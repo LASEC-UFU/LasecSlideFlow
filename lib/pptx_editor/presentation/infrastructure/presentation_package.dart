@@ -116,8 +116,7 @@ class PresentationPackage {
     }
     final manifest = files.remove(manifestPath);
     if (manifest == null) {
-      throw const FormatException(
-          'presentation.xml nÃ£o encontrado no pacote.');
+      throw const FormatException('presentation.xml não encontrado no pacote.');
     }
     return decodeXml(utf8.decode(manifest), files);
   }
@@ -127,7 +126,7 @@ class PresentationPackage {
     if (root.name.local != 'presentation' ||
         root.getAttribute('schemaVersion') != '1') {
       throw const FormatException(
-        'XML de apresentaÃ§Ã£o nativa incompatÃ­vel. Use importaÃ§Ã£o PPTX para OOXML.',
+        'XML de apresentação nativa incompatível. Use importação PPTX para OOXML.',
       );
     }
     final document = root.getElement('document');
@@ -151,7 +150,7 @@ class PresentationPackage {
               name == null ||
               result.containsKey(name) ||
               field.childElements.length != 1) {
-            throw const FormatException('Campo XML invÃ¡lido ou duplicado.');
+            throw const FormatException('Campo XML inválido ou duplicado.');
           }
           result[name] = _read(field.childElements.single, assets, depth + 1);
         }
@@ -166,7 +165,7 @@ class PresentationPackage {
         return e.innerText;
       case 'bool':
         if (!{'true', 'false'}.contains(e.innerText)) {
-          throw const FormatException('Booleano invÃ¡lido.');
+          throw const FormatException('Booleano inválido.');
         }
         return e.innerText == 'true';
       case 'number':
@@ -174,7 +173,7 @@ class PresentationPackage {
       case 'asset':
         final path = e.getAttribute('path') ?? '';
         if (!RegExp(r'^assets/[a-f0-9]{64}\.bin$').hasMatch(path)) {
-          throw const FormatException('ReferÃªncia de asset invÃ¡lida.');
+          throw const FormatException('Referência de asset inválida.');
         }
         final bytes = assets[path];
         if (bytes == null) throw FormatException('Asset ausente: $path');

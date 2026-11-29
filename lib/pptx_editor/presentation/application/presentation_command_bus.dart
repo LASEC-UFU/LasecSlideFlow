@@ -61,7 +61,7 @@ class PresentationCommandBus extends ChangeNotifier {
 
   void selectSlide(String id) {
     if (!_document.slides.any((s) => s.id == id)) {
-      throw const CommandFailure('not_found', 'Slide nÃ£o encontrado.');
+      throw const CommandFailure('not_found', 'Slide não encontrado.');
     }
     _currentSlideId = id;
     _selection = {};
@@ -90,7 +90,7 @@ class PresentationCommandBus extends ChangeNotifier {
   }) {
     if (commands.isEmpty) return;
     if (commands.length > 200) {
-      throw const CommandFailure('batch_limit', 'MÃ¡ximo de 200 comandos.');
+      throw const CommandFailure('batch_limit', 'Máximo de 200 comandos.');
     }
     final before = _document;
     var after = before;
@@ -181,7 +181,7 @@ class PresentationCommandBus extends ChangeNotifier {
     final slideId = _string(a, 'slideId');
     final si = slides.indexWhere((s) => s.id == slideId);
     if (si < 0) {
-      throw const CommandFailure('not_found', 'Slide nÃ£o encontrado.');
+      throw const CommandFailure('not_found', 'Slide não encontrado.');
     }
     final slide = slides[si];
     if (c.name == 'slide.setBackground') {
@@ -205,7 +205,7 @@ class PresentationCommandBus extends ChangeNotifier {
         final elementId = _string(a, 'elementId');
         final layer = slide.layers.where((e) => e.id == elementId).firstOrNull;
         if (layer == null) {
-          throw const CommandFailure('not_found', 'Camada nÃ£o encontrada.');
+          throw const CommandFailure('not_found', 'Camada não encontrada.');
         }
         if (layer.locked) {
           throw const CommandFailure('locked', 'Camada bloqueada.');
@@ -223,7 +223,7 @@ class PresentationCommandBus extends ChangeNotifier {
             if (index < 0) {
               throw const CommandFailure(
                 'not_found',
-                'AnimaÃ§Ã£o nÃ£o encontrada.',
+                'Animação não encontrada.',
               );
             }
             cues[index] = cue;
@@ -231,17 +231,17 @@ class PresentationCommandBus extends ChangeNotifier {
         } on ArgumentError {
           throw const CommandFailure(
             'invalid_input',
-            'Efeito ou trigger invÃ¡lido.',
+            'Efeito ou trigger inválido.',
           );
         } on FormatException {
           throw const CommandFailure(
             'invalid_input',
-            'Tempo ou valor de animaÃ§Ã£o invÃ¡lido.',
+            'Tempo ou valor de animação inválido.',
           );
         } on TypeError {
           throw const CommandFailure(
             'invalid_input',
-            'Campos de animaÃ§Ã£o incompletos.',
+            'Campos de animação incompletos.',
           );
         }
       } else {
@@ -249,8 +249,7 @@ class PresentationCommandBus extends ChangeNotifier {
           (cue) => cue.id == _string(a, 'animationId'),
         );
         if (index < 0) {
-          throw const CommandFailure(
-              'not_found', 'AnimaÃ§Ã£o nÃ£o encontrada.');
+          throw const CommandFailure('not_found', 'Animação não encontrada.');
         }
         if (slide.layers.any(
           (e) => e.id == cues[index].elementId && e.locked,
@@ -264,7 +263,7 @@ class PresentationCommandBus extends ChangeNotifier {
           if (dest is! int || dest < 0 || dest >= cues.length) {
             throw const CommandFailure(
               'invalid_input',
-              'PosiÃ§Ã£o de animaÃ§Ã£o invÃ¡lida.',
+              'Posição de animação inválida.',
             );
           }
           cues.insert(dest, cues.removeAt(index));
@@ -287,7 +286,7 @@ class PresentationCommandBus extends ChangeNotifier {
       if (index is! int || index < 0 || index >= slides.length) {
         throw const CommandFailure(
           'invalid_input',
-          'Ãndice de slide invÃ¡lido.',
+          'Índice de slide inválido.',
         );
       }
       slides.removeAt(si);
@@ -330,7 +329,7 @@ class PresentationCommandBus extends ChangeNotifier {
       if (c.name == 'shape.create') {
         final geometry = _string(a, 'geometry');
         if (!{'rect', 'roundRect', 'ellipse'}.contains(geometry)) {
-          throw const CommandFailure('invalid_input', 'Forma nÃ£o suportada.');
+          throw const CommandFailure('invalid_input', 'Forma não suportada.');
         }
         content = ShapeElement(
           xEmu: 0,
@@ -348,7 +347,7 @@ class PresentationCommandBus extends ChangeNotifier {
           final bytes = base64Decode(_string(a, 'base64'));
           if (bytes.length > 25 * 1024 * 1024 ||
               img.decodeImage(bytes) == null) {
-            throw const FormatException('Imagem invÃ¡lida ou maior que 25 MB.');
+            throw const FormatException('Imagem inválida ou maior que 25 MB.');
           }
           content = ImageElement(
             xEmu: 0,
@@ -363,7 +362,7 @@ class PresentationCommandBus extends ChangeNotifier {
         } on FormatException {
           throw const CommandFailure(
             'invalid_input',
-            'Imagem invÃ¡lida ou maior que 25 MB.',
+            'Imagem inválida ou maior que 25 MB.',
           );
         }
       }
@@ -415,7 +414,7 @@ class PresentationCommandBus extends ChangeNotifier {
       final id = _string(a, 'elementId');
       final ei = layers.indexWhere((e) => e.id == id);
       if (ei < 0) {
-        throw const CommandFailure('not_found', 'Camada nÃ£o encontrada.');
+        throw const CommandFailure('not_found', 'Camada não encontrada.');
       }
       var e = layers[ei];
       if (e.locked && c.name != 'element.setLocked') {
@@ -451,7 +450,7 @@ class PresentationCommandBus extends ChangeNotifier {
           if (e.content is TableElement) {
             throw const CommandFailure(
               'unsupported',
-              'RotaÃ§Ã£o de tabelas ainda nÃ£o suportada.',
+              'Rotação de tabelas ainda não suportada.',
             );
           }
           e = e.copyWith(rotation: _number(a, 'rotation'));
@@ -490,7 +489,7 @@ class PresentationCommandBus extends ChangeNotifier {
           if (index is! int || index < 0 || index >= layers.length) {
             throw const CommandFailure(
               'invalid_input',
-              'Ãndice de camada invÃ¡lido.',
+              'Índice de camada inválido.',
             );
           }
           layers.removeAt(ei);
@@ -520,37 +519,8 @@ class PresentationCommandBus extends ChangeNotifier {
 
   SlideElement _withAltText(SlideElement content, String marker) {
     return switch (content) {
-      ShapeElement() => ShapeElement(
-          xEmu: content.xEmu,
-          yEmu: content.yEmu,
-          cxEmu: content.cxEmu,
-          cyEmu: content.cyEmu,
-          zOrder: content.zOrder,
-          rotationDeg: content.rotationDeg,
-          shapeId: content.shapeId,
-          commandText: content.commandText,
-          presetGeometry: content.presetGeometry,
-          fill: content.fill,
-          outline: content.outline,
-          paragraphs: content.paragraphs,
-          bodyProps: content.bodyProps,
-          adjValue: content.adjValue,
-          altText: marker,
-          placeholderType: content.placeholderType,
-        ),
-      ImageElement() => ImageElement(
-          xEmu: content.xEmu,
-          yEmu: content.yEmu,
-          cxEmu: content.cxEmu,
-          cyEmu: content.cyEmu,
-          zOrder: content.zOrder,
-          rotationDeg: content.rotationDeg,
-          shapeId: content.shapeId,
-          commandText: content.commandText,
-          imageBytes: content.imageBytes,
-          mimeType: content.mimeType,
-          altText: marker,
-        ),
+      ShapeElement() => content.copyWith(altText: marker),
+      ImageElement() => content.copyWith(altText: marker),
       _ =>
         throw const CommandFailure('wrong_type', 'Selecione texto ou imagem.'),
     };
@@ -574,7 +544,7 @@ class PresentationCommandBus extends ChangeNotifier {
   }) {
     final v = a[key];
     if (v is! String || (!allowEmpty && v.trim().isEmpty)) {
-      throw CommandFailure('invalid_input', 'Campo $key invÃ¡lido.');
+      throw CommandFailure('invalid_input', 'Campo $key inválido.');
     }
     return v;
   }
@@ -590,7 +560,7 @@ class PresentationCommandBus extends ChangeNotifier {
         !v.isFinite ||
         (min != null && v < min) ||
         (max != null && v > max)) {
-      throw CommandFailure('invalid_input', 'Valor $key invÃ¡lido.');
+      throw CommandFailure('invalid_input', 'Valor $key inválido.');
     }
     return v.toDouble();
   }
@@ -598,7 +568,7 @@ class PresentationCommandBus extends ChangeNotifier {
   bool _bool(Map<String, Object?> a, String key) {
     final v = a[key];
     if (v is! bool) {
-      throw CommandFailure('invalid_input', 'Campo $key invÃ¡lido.');
+      throw CommandFailure('invalid_input', 'Campo $key inválido.');
     }
     return v;
   }

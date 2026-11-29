@@ -186,7 +186,7 @@ class PresentationTools {
             return {
               'ok': false,
               'code': 'invalid_import',
-              'message': 'NÃ£o foi possÃ­vel abrir: $e',
+              'message': 'Não foi possível abrir: $e',
             };
           }
         case 'export.package':
@@ -209,7 +209,7 @@ class PresentationTools {
               .where((s) => s.id == input['slideId'])
               .firstOrNull;
           if (slide == null) {
-            throw const CommandFailure('not_found', 'Slide nÃ£o encontrado.');
+            throw const CommandFailure('not_found', 'Slide não encontrado.');
           }
           return {'ok': true, 'notes': slide.notes};
         case 'presentation.getDocument':
@@ -252,7 +252,7 @@ class PresentationTools {
   void _validate(String name, Map<String, Object?> input) {
     final fields = _inputs[name];
     if (fields == null) {
-      throw CommandFailure('unknown_tool', 'Ferramenta indisponÃ­vel: $name');
+      throw CommandFailure('unknown_tool', 'Ferramenta indisponível: $name');
     }
     if (input.keys.any((key) => !fields.containsKey(key))) {
       throw const CommandFailure('invalid_input', 'Argumento desconhecido.');
@@ -267,7 +267,7 @@ class PresentationTools {
         _ => false,
       };
       if (!valid) {
-        throw CommandFailure('invalid_input', 'Campo ${entry.key} invÃ¡lido.');
+        throw CommandFailure('invalid_input', 'Campo ${entry.key} inválido.');
       }
     }
   }

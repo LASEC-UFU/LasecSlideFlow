@@ -43,7 +43,7 @@ class _PresentationAgentPanelState extends State<PresentationAgentPanel> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'Use um serviÃ§o compatÃ­vel com OpenAI. No navegador, prefira seu gateway autenticado. A credencial fica somente nesta sessÃ£o.',
+                  'Use um serviço compatível com OpenAI. No navegador, prefira seu gateway autenticado. A credencial fica somente nesta sessão.',
                 ),
                 TextField(
                   controller: endpoint,
@@ -54,7 +54,7 @@ class _PresentationAgentPanelState extends State<PresentationAgentPanel> {
                 TextField(
                   controller: model,
                   decoration: const InputDecoration(
-                    labelText: 'Modelo disponÃ­vel na sua conta',
+                    labelText: 'Modelo disponível na sua conta',
                   ),
                 ),
                 TextField(
@@ -120,9 +120,9 @@ class _PresentationAgentPanelState extends State<PresentationAgentPanel> {
     if (agent == null) {
       return Column(
         children: [
-          const Text('Agente de apresentaÃ§Ãµes'),
+          const Text('Agente de apresentações'),
           const Text(
-            'Edite slides, camadas, notas e sequÃªncia por linguagem natural.',
+            'Edite slides, camadas, notas e sequência por linguagem natural.',
           ),
           FilledButton(
             onPressed: _configure,
@@ -139,7 +139,7 @@ class _PresentationAgentPanelState extends State<PresentationAgentPanel> {
             children: [
               Expanded(
                 child: Text(
-                  'Agente Â· $_model',
+                  'Agente · $_model',
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -175,7 +175,7 @@ class _PresentationAgentPanelState extends State<PresentationAgentPanel> {
             minLines: 2,
             maxLines: 5,
             decoration: const InputDecoration(
-              hintText: 'O que deseja mudar na apresentaÃ§Ã£o?',
+              hintText: 'O que deseja mudar na apresentação?',
             ),
           ),
           Row(

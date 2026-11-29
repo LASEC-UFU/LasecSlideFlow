@@ -29,14 +29,14 @@ class PresentationProjectCodec {
     try {
       final data = jsonDecode(text) as Map<String, dynamic>;
       if (data['schemaVersion'] != schemaVersion) {
-        throw const FormatException('VersÃ£o de projeto nÃ£o suportada.');
+        throw const FormatException('Versão de projeto não suportada.');
       }
       final source = decodeNative(data['source']) as PresentationData;
       if (!source.slideWidthEmu.isFinite ||
           source.slideWidthEmu <= 0 ||
           !source.slideHeightEmu.isFinite ||
           source.slideHeightEmu <= 0) {
-        throw const FormatException('DimensÃµes invÃ¡lidas.');
+        throw const FormatException('Dimensões inválidas.');
       }
       final ids = <String>{};
       String id(Object? value) {
@@ -57,7 +57,7 @@ class PresentationProjectCodec {
             !v.isFinite ||
             (min != null && v < min) ||
             (max != null && v > max)) {
-          throw FormatException('Valor invÃ¡lido: $key');
+          throw FormatException('Valor inválido: $key');
         }
         return v.toDouble();
       }
@@ -97,8 +97,7 @@ class PresentationProjectCodec {
         for (final cue in slide.animations) {
           id(cue.id);
           if (!layerIds.contains(cue.elementId)) {
-            throw const FormatException(
-                'AnimaÃ§Ã£o referencia camada ausente.');
+            throw const FormatException('Animação referencia camada ausente.');
           }
         }
       }
@@ -106,7 +105,7 @@ class PresentationProjectCodec {
     } on FormatException {
       rethrow;
     } catch (_) {
-      throw const FormatException('Estrutura do projeto invÃ¡lida.');
+      throw const FormatException('Estrutura do projeto inválida.');
     }
   }
 }

@@ -7,6 +7,7 @@ import '../../widgets/slide_renderer.dart';
 import '../domain/presentation_document.dart';
 import '../domain/animation_cue.dart';
 import '../infrastructure/legacy_adapter.dart';
+import 'presenter_panel.dart';
 
 class DocumentCanvas extends StatelessWidget {
   final PresentationDocument document;
@@ -98,10 +99,14 @@ class _RevealClipper extends CustomClipper<Rect> {
 class DocumentPlayer extends StatefulWidget {
   final PresentationDocument document;
   final int initialSlide;
+
+  /// Abre direto no modo de exibição do apresentador.
+  final bool presenterMode;
   const DocumentPlayer({
     super.key,
     required this.document,
     this.initialSlide = 0,
+    this.presenterMode = false,
   });
   @override
   State<DocumentPlayer> createState() => _DocumentPlayerState();
@@ -112,19 +117,23 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     0,
     widget.document.slides.length - 1,
   );
+  late bool _presenter = widget.presenterMode;
   final _clock = Stopwatch();
-  final _total = Stopwatch();
   final _focus = FocusNode();
   final _clicks = <double>[];
   Timer? _timer;
-  bool _black = false, _notes = false;
+  Timer? _hideControls;
+  bool _black = false;
+  bool _controlsVisible = false;
   double get _time => _clock.elapsedMilliseconds / 1000;
   PresentationSlide get _slide => widget.document.slides[_index];
+  int _clickCount(PresentationSlide s) =>
+      s.animations.where((c) => c.trigger == AnimationTrigger.onClick).length;
+
   @override
   void initState() {
     super.initState();
     _clock.start();
-    _total.start();
     _timer = Timer.periodic(const Duration(milliseconds: 33), (_) {
       if (mounted) setState(() {});
     });
@@ -133,124 +142,203 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
   @override
   void dispose() {
     _timer?.cancel();
+    _hideControls?.cancel();
     _clock.stop();
-    _total.stop();
     _focus.dispose();
     super.dispose();
   }
 
   void _reset() {
     _clicks.clear();
-    _clock.reset();
+    _clock
+      ..reset()
+      ..start();
+  }
+
+  /// Próximo/anterior slide visível (o PowerPoint pula slides ocultos).
+  int? _visibleFrom(int start, int step) {
+    final slides = widget.document.slides;
+    for (var i = start; i >= 0 && i < slides.length; i += step) {
+      if (!slides[i].source.hidden) return i;
+    }
+    return null;
   }
 
   void _next() => setState(() {
-        final needed = _slide.animations
-            .where((c) => c.trigger == AnimationTrigger.onClick)
-            .length;
-        if (_clicks.length < needed) {
+        if (_clicks.length < _clickCount(_slide)) {
           _clicks.add(_time);
-        } else if (_index < widget.document.slides.length - 1) {
-          _index++;
-          _reset();
+        } else {
+          final next = _visibleFrom(_index + 1, 1);
+          if (next != null) {
+            _index = next;
+            _reset();
+          }
         }
       });
+
   void _previous() => setState(() {
         if (_clicks.isNotEmpty) {
           _clicks.removeLast();
-        } else if (_index > 0) {
-          _index--;
+        } else if (_visibleFrom(_index - 1, -1) != null) {
+          _index = _visibleFrom(_index - 1, -1)!;
           _reset();
+          // Ao voltar, mostra o slide anterior completo (como o PowerPoint).
+          for (var i = 0; i < _clickCount(_slide); i++) {
+            _clicks.add(-1000);
+          }
         }
       });
+
+  void _jump(int index) => setState(() {
+        _index = index.clamp(0, widget.document.slides.length - 1);
+        _reset();
+      });
+
+  void _exit() => Navigator.of(context).maybePop();
+
+  Widget _canvas(PresentationSlide slide, {bool complete = false}) => FittedBox(
+        fit: BoxFit.contain,
+        child: DocumentCanvas(
+          document: widget.document,
+          slide: slide,
+          time: complete ? 1e6 : _time,
+          clickTimes: complete
+              ? List<double>.filled(_clickCount(slide), 0)
+              : List<double>.of(_clicks),
+        ),
+      );
+
   @override
-  Widget build(BuildContext context) => KeyboardListener(
-        focusNode: _focus,
-        autofocus: true,
-        onKeyEvent: (e) {
-          if (e is! KeyDownEvent) return;
-          if (e.logicalKey == LogicalKeyboardKey.arrowRight ||
-              e.logicalKey == LogicalKeyboardKey.space) {
-            _next();
-          }
-          if (e.logicalKey == LogicalKeyboardKey.arrowLeft) _previous();
-          if (e.logicalKey == LogicalKeyboardKey.escape) Navigator.pop(context);
-          if (e.logicalKey == LogicalKeyboardKey.keyB) {
-            setState(() => _black = !_black);
-          }
-        },
-        child: Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            title: Text(
-              'Slide ${_index + 1}/${widget.document.slides.length} Â· '
-              '${_total.elapsed.inMinutes}:${(_total.elapsed.inSeconds % 60).toString().padLeft(2, '0')}',
-            ),
-            actions: [
-              IconButton(
-                tooltip: 'Notas do apresentador',
-                onPressed: () => setState(() => _notes = !_notes),
-                icon: const Icon(Icons.notes),
-              ),
-            ],
-          ),
-          body: Column(
+  Widget build(BuildContext context) {
+    final slides = widget.document.slides;
+    final p = widget.document.source;
+    if (_presenter) {
+      return PresenterPanel(
+        slideIndex: _index,
+        slideCount: slides.length,
+        animStep: _clicks.length,
+        animTotal: _clickCount(_slide),
+        aspectRatio: p.canvasWidth / p.canvasHeight,
+        currentSlide: _canvas(_slide),
+        nextSlide: _clicks.length < _clickCount(_slide)
+            ? _canvas(_slide, complete: true)
+            : _visibleFrom(_index + 1, 1) != null
+                ? _canvas(slides[_visibleFrom(_index + 1, 1)!], complete: true)
+                : null,
+        notes: _slide.notes,
+        blackScreen: _black,
+        onAdvance: _next,
+        onRetreat: _previous,
+        onJump: _jump,
+        onToggleBlack: () => setState(() => _black = !_black),
+        onSwap: () => setState(() => _presenter = false),
+        onExit: _exit,
+      );
+    }
+    return KeyboardListener(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: (e) {
+        if (e is! KeyDownEvent) return;
+        final k = e.logicalKey;
+        if (k == LogicalKeyboardKey.arrowRight ||
+            k == LogicalKeyboardKey.arrowDown ||
+            k == LogicalKeyboardKey.space ||
+            k == LogicalKeyboardKey.enter ||
+            k == LogicalKeyboardKey.pageDown ||
+            k == LogicalKeyboardKey.keyN) {
+          _next();
+        } else if (k == LogicalKeyboardKey.arrowLeft ||
+            k == LogicalKeyboardKey.arrowUp ||
+            k == LogicalKeyboardKey.pageUp ||
+            k == LogicalKeyboardKey.backspace ||
+            k == LogicalKeyboardKey.keyP) {
+          _previous();
+        } else if (k == LogicalKeyboardKey.home) {
+          _jump(0);
+        } else if (k == LogicalKeyboardKey.end) {
+          _jump(slides.length - 1);
+        } else if (k == LogicalKeyboardKey.escape) {
+          _exit();
+        } else if (k == LogicalKeyboardKey.keyB ||
+            k == LogicalKeyboardKey.period) {
+          setState(() => _black = !_black);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: MouseRegion(
+          onHover: (_) {
+            if (!_controlsVisible) setState(() => _controlsVisible = true);
+            _hideControls?.cancel();
+            _hideControls = Timer(const Duration(seconds: 3), () {
+              if (mounted) setState(() => _controlsVisible = false);
+            });
+          },
+          child: Stack(
             children: [
-              Expanded(
-                child: _black
-                    ? const SizedBox.expand()
-                    : Center(
-                        child: FittedBox(
-                          child: DocumentCanvas(
-                            document: widget.document,
-                            slide: _slide,
-                            time: _time,
-                            clickTimes: _clicks,
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _next,
+                  onSecondaryTap: _previous,
+                  child: _black
+                      ? const SizedBox.expand()
+                      : Center(child: _canvas(_slide)),
+                ),
+              ),
+              Positioned(
+                left: 16,
+                bottom: 16,
+                child: AnimatedOpacity(
+                  opacity: _controlsVisible ? 1 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC1E1E1E),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _ctrl(Icons.chevron_left, 'Anterior', _previous),
+                        _ctrl(Icons.chevron_right, 'Próximo', _next),
+                        _ctrl(
+                          Icons.co_present_outlined,
+                          'Modo de exibição do apresentador',
+                          () => setState(() => _presenter = true),
+                        ),
+                        _ctrl(
+                          _black ? Icons.visibility : Icons.visibility_off,
+                          'Tela preta (B)',
+                          () => setState(() => _black = !_black),
+                        ),
+                        _ctrl(Icons.close, 'Encerrar (Esc)', _exit),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4, right: 14),
+                          child: Text(
+                            '${_index + 1} / ${slides.length}',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
-                      ),
-              ),
-              if (_notes)
-                Container(
-                  color: Theme.of(context).colorScheme.surface,
-                  padding: const EdgeInsets.all(16),
-                  height: 160,
-                  width: double.infinity,
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      _slide.notes.isEmpty ? '(sem notas)' : _slide.notes,
+                      ],
                     ),
                   ),
                 ),
-              Wrap(
-                spacing: 12,
-                children: [
-                  TextButton(onPressed: _previous, child: const Text('Voltar')),
-                  TextButton(
-                    onPressed: () => setState(_reset),
-                    child: const Text('Reiniciar slide'),
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() {
-                      if (_clock.isRunning) {
-                        _clock.stop();
-                        _total.stop();
-                      } else {
-                        _clock.start();
-                        _total.start();
-                      }
-                    }),
-                    child: Text(_clock.isRunning ? 'Pausar' : 'Continuar'),
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() => _black = !_black),
-                    child: const Text('Tela preta'),
-                  ),
-                  FilledButton(onPressed: _next, child: const Text('AvanÃ§ar')),
-                ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _ctrl(IconData icon, String tip, VoidCallback onTap) => IconButton(
+        tooltip: tip,
+        icon: Icon(icon, color: Colors.white, size: 20),
+        onPressed: onTap,
       );
 }

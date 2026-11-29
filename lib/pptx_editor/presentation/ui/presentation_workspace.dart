@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import '../../models/pptx_models.dart';
+import '../../platform/font_registry.dart';
 import '../application/presentation_command_bus.dart';
 import '../domain/presentation_document.dart';
 import '../infrastructure/native_codec.dart';
@@ -51,14 +52,15 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace> {
             : PresentationPackage().decode(base64Decode(saved));
       }
     } catch (e) {
-      _loadError = 'NÃ£o foi possÃ­vel recuperar o rascunho: $e';
+      _loadError = 'Não foi possível recuperar o rascunho: $e';
       // Keep the unreadable original intact for recovery/export inspection.
       store = LocalPresentationProjectStore(
         'presentation-project-v1-$hash-recovery-${DateTime.now().microsecondsSinceEpoch}',
       );
       _loadError =
-          '$_loadError O original foi preservado; esta sessÃ£o usa outro rascunho.';
+          '$_loadError O original foi preservado; esta sessão usa outro rascunho.';
     }
+    await PresentationFonts.ensureLoaded(document.source);
     if (!mounted) return;
     final bus = PresentationCommandBus(document);
     setState(() {

@@ -56,12 +56,14 @@ class PresentationLayer {
         ShapeElement() => text.isEmpty ? 'shape' : 'text',
         ImageElement() => 'image',
         TableElement() => 'table',
+        ChartElement() => 'chart',
       };
   String get label => switch (content) {
         ShapeElement() => text.isEmpty ? 'Forma' : text,
         ImageElement(:final altText) =>
           altText?.isNotEmpty == true ? altText! : 'Imagem',
         TableElement() => 'Tabela',
+        ChartElement() => 'Gráfico',
       };
 
   Map<String, Object?> describe() => {
@@ -124,7 +126,7 @@ class PresentationDocument {
         source.slideWidthEmu <= 0 ||
         !source.slideHeightEmu.isFinite ||
         source.slideHeightEmu <= 0) {
-      throw ArgumentError('DimensÃµes da apresentaÃ§Ã£o invÃ¡lidas.');
+      throw ArgumentError('Dimensões da apresentação inválidas.');
     }
     return PresentationDocument(
       source: source,

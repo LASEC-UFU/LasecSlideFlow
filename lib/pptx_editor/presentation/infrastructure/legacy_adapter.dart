@@ -12,50 +12,18 @@ SlideElement materializeLayer(
   final scale = p.slideWidthEmu / p.canvasWidth;
   final x = layer.x * scale, y = layer.y * scale;
   final w = layer.width * scale, h = layer.height * scale;
-  return switch (e) {
-    ShapeElement() => ShapeElement(
-        xEmu: x,
-        yEmu: y,
-        cxEmu: w,
-        cyEmu: h,
-        zOrder: z,
-        rotationDeg: layer.rotation,
-        shapeId: e.shapeId,
-        commandText: e.commandText,
-        presetGeometry: e.presetGeometry,
-        fill: e.fill,
-        outline: e.outline,
-        paragraphs: paragraphs ?? e.paragraphs,
-        bodyProps: e.bodyProps,
-        adjValue: e.adjValue,
-        altText: e.altText,
-        placeholderType: e.placeholderType,
-      ),
-    ImageElement() => ImageElement(
-        xEmu: x,
-        yEmu: y,
-        cxEmu: w,
-        cyEmu: h,
-        zOrder: z,
-        rotationDeg: layer.rotation,
-        shapeId: e.shapeId,
-        commandText: e.commandText,
-        imageBytes: e.imageBytes,
-        mimeType: e.mimeType,
-        altText: e.altText,
-      ),
-    TableElement() => TableElement(
-        xEmu: x,
-        yEmu: y,
-        cxEmu: w,
-        cyEmu: h,
-        zOrder: z,
-        shapeId: e.shapeId,
-        commandText: e.commandText,
-        rows: e.rows,
-        colWidthsEmu: e.colWidthsEmu,
-      ),
-  };
+  final framed = e.copyWith(
+    xEmu: x,
+    yEmu: y,
+    cxEmu: w,
+    cyEmu: h,
+    zOrder: z,
+    rotationDeg: layer.rotation,
+  );
+  if (paragraphs != null && framed is ShapeElement) {
+    return framed.copyWith(paragraphs: paragraphs);
+  }
+  return framed;
 }
 
 ShapeElement replaceLayerText(
@@ -65,7 +33,7 @@ ShapeElement replaceLayerText(
 ) {
   final shape = layer.content;
   if (shape is! ShapeElement) {
-    throw ArgumentError('Esta camada nÃ£o possui texto editÃ¡vel.');
+    throw ArgumentError('Esta camada não possui texto editável.');
   }
   final first = shape.paragraphs.firstOrNull;
   final style = first?.runs.firstOrNull?.props ?? RunProperties.empty;
