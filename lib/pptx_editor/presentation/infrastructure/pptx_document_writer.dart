@@ -85,6 +85,9 @@ class PptxDocumentWriter {
         _applyGeometry(node, layer, document.source);
         _applyContent(node, layer.content);
       }
+      if (tree != null) {
+        _applyLayerOrder(tree, slide.layers);
+      }
       replacements[path] = Uint8List.fromList(
         utf8.encode(xml.toXmlString(pretty: false)),
       );
@@ -240,6 +243,30 @@ class PptxDocumentWriter {
       if (props.any((prop) => prop.getAttribute('id') == '$id')) return picture;
     }
     return null;
+  }
+
+  void _applyLayerOrder(XmlElement tree, List<PresentationLayer> layers) {
+    final wanted = <XmlElement>[];
+    for (final layer in layers) {
+      final id = layer.content.shapeId;
+      if (id <= 0) continue;
+      final node = tree.children.whereType<XmlElement>().firstWhere(
+            (element) =>
+                {'sp', 'pic', 'cxnSp', 'graphicFrame'}
+                    .contains(element.name.local) &&
+                _descendants(element, 'cNvPr')
+                    .any((prop) => prop.getAttribute('id') == '$id'),
+            orElse: () => XmlElement(XmlName('missing')),
+          );
+      if (node.name.local != 'missing') wanted.add(node);
+    }
+    if (wanted.length < 2) return;
+    for (final node in wanted) {
+      node.remove();
+    }
+    for (final node in wanted) {
+      tree.children.add(node);
+    }
   }
 
   int _nextShapeId(XmlDocument document) {
