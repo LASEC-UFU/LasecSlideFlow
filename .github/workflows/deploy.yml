@@ -1,4 +1,4 @@
-name: Deploy MoodleQuiz Live
+name: Deploy LasecSlideFlow
 
 on:
   push:

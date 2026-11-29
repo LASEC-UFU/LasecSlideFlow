@@ -1,6 +1,6 @@
 /// Configurações globais – sem dependência de Moodle ou internet.
 class AppConfig {
-  static const String appName = 'Quiz Presencial';
+  static const String appName = 'LasecSlideFlow';
   static const String version = '2.0.0';
 
   /// Porta do servidor HTTP local do professor (Wi-Fi em sala).

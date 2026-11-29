@@ -1,13 +1,13 @@
-# Especificação Funcional — moodle_quiz_dep
+# Especificação Funcional — LasecSlideFlow
 
 > Documento gerado para validação por IA externa.  
-> Descreve todas as funcionalidades, fluxos, regras de navegação e arquitetura do pacote Flutter `moodle_quiz_dep`.
+> Descreve todas as funcionalidades, fluxos, regras de navegação e arquitetura do pacote Flutter `lasec_slide_flow`.
 
 ---
 
 ## 1. Visão Geral
 
-`moodle_quiz_dep` é um pacote Flutter que implementa um sistema de quiz presencial com suporte a integração Moodle. Ele é projetado para ser **embarcado em outros aplicativos Flutter ou apresentações HTML**, expondo uma API pública (`QuizCore` / `buildQuizAppWithDependencies`) que permite instanciar telas de quiz com dependências externas.
+`lasec_slide_flow` é um pacote Flutter que implementa um sistema de quiz presencial com suporte a integração Moodle. Ele é projetado para ser **embarcado em outros aplicativos Flutter ou apresentações HTML**, expondo uma API pública (`QuizCore` / `buildQuizAppWithDependencies`) que permite instanciar telas de quiz com dependências externas.
 
 O pacote opera em dois contextos de deployment completamente independentes, chamados **"duas portas"**:
 

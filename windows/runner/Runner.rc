@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "geptposto" "\0"
+            VALUE "FileDescription", "LasecSlideFlow" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "geptposto" "\0"
+            VALUE "InternalName", "LasecSlideFlow" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2023 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "geptposto.exe" "\0"
-            VALUE "ProductName", "geptposto" "\0"
+            VALUE "OriginalFilename", "LasecSlideFlow.exe" "\0"
+            VALUE "ProductName", "LasecSlideFlow" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

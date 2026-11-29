@@ -45,7 +45,7 @@ class MoodleQuiz extends Equatable {
   /// reviewcorrectness & 0x10000 != 0 significa que está habilitado.
   bool get showsCorrectnessOnAttempt => (reviewCorrectness & 0x10000) != 0;
 
-  /// Quiz está totalmente compatível com o MoodleQuiz Live.
+  /// Quiz está totalmente compatível com o LasecSlideFlow.
   bool get isCompatible => isImmediateFeedback && showsCorrectnessOnAttempt;
 
   /// Retorna mensagens de incompatibilidade (vazio se compatível).

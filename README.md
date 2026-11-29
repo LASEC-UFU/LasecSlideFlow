@@ -1,4 +1,8 @@
-# MoodleQuiz Live
+# LasecSlideFlow
+
+Nome do pacote Dart: `lasec_slide_flow`. Para consumir a API pública, use
+`import 'package:lasec_slide_flow/lasec_slide_flow.dart';`.
+No checkout local, a dependência do editor aponta para `../LasecSlideFlow`.
 
 > Quiz interativo em tempo real integrado ao Moodle — professor lança questões ao vivo e os alunos respondem pelo celular ou computador.
 
@@ -6,7 +10,7 @@
 
 ## O que é isso?
 
-O **MoodleQuiz Live** é um aplicativo web que transforma qualquer Quiz do Moodle em uma atividade ao vivo, estilo *Kahoot*, totalmente integrado com a sua plataforma Moodle existente.
+O **LasecSlideFlow** é um aplicativo web que transforma qualquer Quiz do Moodle em uma atividade ao vivo, estilo *Kahoot*, totalmente integrado com a sua plataforma Moodle existente.
 
 **Para o professor:**
 - Escolhe um quiz já cadastrado no Moodle

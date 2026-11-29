@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:moodle_quiz_dep/core/utils/moodle_html_parser.dart';
-import 'package:moodle_quiz_dep/domain/entities/question_entity.dart';
-import 'package:moodle_quiz_dep/presentation/widgets/question_engine_widget.dart';
+import 'package:lasec_slide_flow/core/utils/moodle_html_parser.dart';
+import 'package:lasec_slide_flow/domain/entities/question_entity.dart';
+import 'package:lasec_slide_flow/presentation/widgets/question_engine_widget.dart';
 
 void main() {
   setUpAll(() {

@@ -1,4 +1,4 @@
-name: moodle_quiz_dep
+name: lasec_slide_flow
 description: Quiz presencial offline – sem Moodle ou serviços de nuvem. Servidor HTTP local para sincronização em sala.
 publish_to: 'none'
 version: 2.0.0+1

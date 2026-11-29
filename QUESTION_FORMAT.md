@@ -258,7 +258,7 @@ Estrutura de `dd`:
 ## Como serializar/deserializar no Dart
 
 ```dart
-import 'package:moodle_quiz_dep/core/utils/question_serializer.dart';
+import 'package:lasec_slide_flow/core/utils/question_serializer.dart';
 
 // QuestionEntity → Map (para passar via API ou JSON embutido em slide)
 final map = QuestionSerializer.toJson(question);

@@ -1,6 +1,6 @@
 {
-  "name": "MoodleQuiz Live",
-  "short_name": "MoodleQuiz",
+  "name": "LasecSlideFlow",
+  "short_name": "LasecSlideFlow",
   "start_url": ".",
   "display": "standalone",
   "background_color": "#0D0D2B",
