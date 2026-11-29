@@ -24,6 +24,7 @@ class PptxDocumentWriter {
   }) {
     final source = ZipDecoder().decodeBytes(original, verify: true);
     final replacements = <String, Uint8List>{};
+    final additions = <String, Uint8List>{};
     for (final slide in document.slides) {
       final slideIndex = slide.source.index + 1;
       final path = 'ppt/slides/slide$slideIndex.xml';
@@ -40,6 +41,15 @@ class PptxDocumentWriter {
       );
       final tree = _descendants(xml, 'spTree').firstOrNull;
       var nextShapeId = _nextShapeId(xml);
+      final relPath = 'ppt/slides/_rels/slide$slideIndex.xml.rels';
+      final relFile =
+          source.files.where((f) => f.isFile && f.name == relPath).firstOrNull;
+      final rels = relFile == null
+          ? XmlDocument.parse(
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+          : XmlDocument.parse(
+              utf8.decode(relFile.content as List<int>, allowMalformed: true));
+      var nextRelationId = _nextRelationId(rels);
       for (final layer in slide.layers) {
         final id = layer.content.shapeId;
         if (id <= 0) {
@@ -54,6 +64,19 @@ class PptxDocumentWriter {
                 document.source,
               ),
             );
+          } else if (tree != null && layer.content is ImageElement) {
+            final image = layer.content as ImageElement;
+            final bytes = image.imageBytes;
+            if (bytes != null && bytes.isNotEmpty) {
+              final extension = _imageExtension(image.mimeType);
+              final mediaPath = _nextMediaPath(source, additions, extension);
+              final relationId = 'rId${nextRelationId++}';
+              additions[mediaPath] = bytes;
+              rels.rootElement.children.add(_relationship(
+                  relationId, '../media/${mediaPath.split('/').last}'));
+              tree.children.add(_newPicture(
+                  layer, image, nextShapeId++, relationId, document.source));
+            }
           }
           continue;
         }
@@ -65,6 +88,8 @@ class PptxDocumentWriter {
       replacements[path] = Uint8List.fromList(
         utf8.encode(xml.toXmlString(pretty: false)),
       );
+      replacements[relPath] =
+          Uint8List.fromList(utf8.encode(rels.toXmlString(pretty: false)));
     }
 
     final output = Archive();
@@ -73,7 +98,52 @@ class PptxDocumentWriter {
           Uint8List.fromList(file.content as List<int>);
       output.addFile(ArchiveFile(file.name, bytes.length, bytes));
     }
+    for (final entry in replacements.entries) {
+      if (source.files.any((file) => file.isFile && file.name == entry.key)) {
+        continue;
+      }
+      output.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
+    }
+    for (final entry in additions.entries) {
+      output.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
+    }
     return Uint8List.fromList(ZipEncoder().encodeBytes(output));
+  }
+
+  int _nextRelationId(XmlDocument rels) {
+    var maximum = 0;
+    for (final relation in _descendants(rels, 'Relationship')) {
+      final id = relation.getAttribute('Id') ?? '';
+      maximum = math.max(
+          maximum, int.tryParse(id.replaceFirst(RegExp(r'^rId'), '')) ?? 0);
+    }
+    return maximum + 1;
+  }
+
+  String _nextMediaPath(
+      Archive source, Map<String, Uint8List> additions, String extension) {
+    var n = 1;
+    while (source.files.any((f) => f.name == 'ppt/media/image$n.$extension') ||
+        additions.containsKey('ppt/media/image$n.$extension')) {
+      n++;
+    }
+    return 'ppt/media/image$n.$extension';
+  }
+
+  String _imageExtension(String? mimeType) => switch (mimeType?.toLowerCase()) {
+        'image/jpeg' || 'image/jpg' => 'jpeg',
+        'image/gif' => 'gif',
+        'image/bmp' => 'bmp',
+        'image/tiff' => 'tiff',
+        _ => 'png',
+      };
+
+  XmlElement _relationship(String id, String target) {
+    final doc = XmlDocument.parse(
+        '<Relationship xmlns="http://schemas.openxmlformats.org/package/2006/relationships" Id="$id" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="$target"/>');
+    final element = doc.rootElement;
+    element.remove();
+    return element;
   }
 
   XmlElement? _shape(XmlDocument document, int id) {
@@ -130,6 +200,30 @@ class PptxDocumentWriter {
 <p:nvSpPr><p:cNvPr id="$id" name="SlideFlow shape $id"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
 <p:spPr><a:xfrm$rotation><a:off x="${(layer.x * scale).round()}" y="${(layer.y * scale).round()}"/><a:ext cx="${(layer.width * scale).round()}" cy="${(layer.height * scale).round()}"/></a:xfrm><a:prstGeom prst="$geometry"><a:avLst/></a:prstGeom>$fill$line</p:spPr>
 <p:txBody><a:bodyPr/><a:lstStyle/>$paragraphs</p:txBody></p:sp>''';
+    final fragment = XmlDocument.parse(xml);
+    final element = fragment.rootElement;
+    element.remove();
+    return element;
+  }
+
+  XmlElement _newPicture(
+    PresentationLayer layer,
+    ImageElement image,
+    int id,
+    String relationId,
+    PresentationData source,
+  ) {
+    final scale = source.slideWidthEmu / source.canvasWidth * _emuPerCanvasPx;
+    final rotation = layer.rotation.abs() < 0.001
+        ? ''
+        : ' rot="${(layer.rotation * 60000).round()}"';
+    final description =
+        image.altText == null ? '' : ' descr="${_escape(image.altText!)}"';
+    final xml =
+        '''<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<p:nvPicPr><p:cNvPr id="$id" name="SlideFlow image $id"$description/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+<p:blipFill><a:blip r:embed="$relationId"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+<p:spPr><a:xfrm$rotation><a:off x="${(layer.x * scale).round()}" y="${(layer.y * scale).round()}"/><a:ext cx="${(layer.width * scale).round()}" cy="${(layer.height * scale).round()}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>''';
     final fragment = XmlDocument.parse(xml);
     final element = fragment.rootElement;
     element.remove();

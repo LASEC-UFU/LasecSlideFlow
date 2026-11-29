@@ -171,6 +171,64 @@ void main() {
             .getAttribute('prst'),
         'roundRect');
   });
+
+  test('writes a new image as media, relationship and native picture', () {
+    final original = _pptx();
+    const existing = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 1,
+      cyEmu: 1,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [existing])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final document = PresentationDocument(
+      source: source,
+      slides: [
+        PresentationSlide(id: 's', source: source.slides.single, layers: [
+          const PresentationLayer(
+              id: 'old', content: existing, x: 0, y: 0, width: 1, height: 1),
+          PresentationLayer(
+            id: 'image',
+            x: 10,
+            y: 20,
+            width: 200,
+            height: 100,
+            content: ImageElement(
+                xEmu: 0,
+                yEmu: 0,
+                cxEmu: 1,
+                cyEmu: 1,
+                zOrder: 1,
+                imageBytes: Uint8List.fromList(const [137, 80, 78, 71]),
+                mimeType: 'image/png'),
+          ),
+        ])
+      ],
+    );
+    final zip = ZipDecoder().decodeBytes(
+        PptxDocumentWriter().write(original: original, document: document),
+        verify: true);
+    expect(zip.files.any((f) => f.name == 'ppt/media/image1.png'), isTrue);
+    final rels = utf8.decode(zip.files
+        .singleWhere((f) => f.name == 'ppt/slides/_rels/slide1.xml.rels')
+        .content as List<int>);
+    expect(rels, contains('../media/image1.png'));
+    final slide = utf8.decode(zip.files
+        .singleWhere((f) => f.name == 'ppt/slides/slide1.xml')
+        .content as List<int>);
+    expect(slide, contains('p:pic'));
+  });
 }
 
 Uint8List _pptx() {
