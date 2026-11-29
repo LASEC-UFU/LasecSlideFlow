@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../models/pptx_models.dart';
 import '../../widgets/slide_renderer.dart';
 import '../domain/presentation_document.dart';
+import '../domain/presentation_session.dart';
 import '../domain/animation_cue.dart';
 import '../infrastructure/legacy_adapter.dart';
 import 'presenter_panel.dart';
@@ -102,17 +103,20 @@ class DocumentPlayer extends StatefulWidget {
 
   /// Abre direto no modo de exibição do apresentador.
   final bool presenterMode;
+  final PresentationSession? session;
   const DocumentPlayer({
     super.key,
     required this.document,
     this.initialSlide = 0,
     this.presenterMode = false,
+    this.session,
   });
   @override
   State<DocumentPlayer> createState() => _DocumentPlayerState();
 }
 
 class _DocumentPlayerState extends State<DocumentPlayer> {
+  late final PresentationSession _session;
   late int _index = widget.initialSlide.clamp(
     0,
     widget.document.slides.length - 1,
@@ -133,6 +137,11 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
   @override
   void initState() {
     super.initState();
+    _session = widget.session ??
+        PresentationSession(widget.document, initialSlide: widget.initialSlide);
+    _index = _session.slideIndex;
+    _black = _session.blackout;
+    _session.addListener(_onSessionChanged);
     _clock.start();
     _timer = Timer.periodic(const Duration(milliseconds: 33), (_) {
       if (mounted) setState(() {});
@@ -141,11 +150,26 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
 
   @override
   void dispose() {
+    _session.removeListener(_onSessionChanged);
+    if (widget.session == null) _session.dispose();
     _timer?.cancel();
     _hideControls?.cancel();
     _clock.stop();
     _focus.dispose();
     super.dispose();
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    setState(() {
+      final changedSlide = _index != _session.slideIndex;
+      _index = _session.slideIndex;
+      _black = _session.blackout;
+      if (changedSlide) _reset();
+      _clicks
+        ..clear()
+        ..addAll(List<double>.filled(_session.animationStep, -1000));
+    });
   }
 
   void _reset() {
@@ -164,35 +188,11 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     return null;
   }
 
-  void _next() => setState(() {
-        if (_clicks.length < _clickCount(_slide)) {
-          _clicks.add(_time);
-        } else {
-          final next = _visibleFrom(_index + 1, 1);
-          if (next != null) {
-            _index = next;
-            _reset();
-          }
-        }
-      });
+  void _next() => _session.advance();
 
-  void _previous() => setState(() {
-        if (_clicks.isNotEmpty) {
-          _clicks.removeLast();
-        } else if (_visibleFrom(_index - 1, -1) != null) {
-          _index = _visibleFrom(_index - 1, -1)!;
-          _reset();
-          // Ao voltar, mostra o slide anterior completo (como o PowerPoint).
-          for (var i = 0; i < _clickCount(_slide); i++) {
-            _clicks.add(-1000);
-          }
-        }
-      });
+  void _previous() => _session.retreat();
 
-  void _jump(int index) => setState(() {
-        _index = index.clamp(0, widget.document.slides.length - 1);
-        _reset();
-      });
+  void _jump(int index) => _session.jumpTo(index);
 
   void _exit() => Navigator.of(context).maybePop();
 
@@ -230,7 +230,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         onAdvance: _next,
         onRetreat: _previous,
         onJump: _jump,
-        onToggleBlack: () => setState(() => _black = !_black),
+        onToggleBlack: _session.toggleBlackout,
         onSwap: () => setState(() => _presenter = false),
         onExit: _exit,
       );
@@ -262,7 +262,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
           _exit();
         } else if (k == LogicalKeyboardKey.keyB ||
             k == LogicalKeyboardKey.period) {
-          setState(() => _black = !_black);
+          _session.toggleBlackout();
         }
       },
       child: Scaffold(
@@ -311,7 +311,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
                         _ctrl(
                           _black ? Icons.visibility : Icons.visibility_off,
                           'Tela preta (B)',
-                          () => setState(() => _black = !_black),
+                          _session.toggleBlackout,
                         ),
                         _ctrl(Icons.close, 'Encerrar (Esc)', _exit),
                         Padding(
