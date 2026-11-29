@@ -29,6 +29,7 @@ dependencies:
   file_picker: ^8.3.7
   image: ^4.2.0
   flutter_svg: ^2.0.17
+  desktop_multi_window: ^0.3.1
   # Servidor HTTP local (professor) + cliente HTTP (alunos via Wi-Fi)
   http: ^1.2.2
   crypto: ^3.0.7
