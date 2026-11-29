@@ -92,6 +92,23 @@ class PptxDocumentWriter {
           Uint8List.fromList(utf8.encode(rels.toXmlString(pretty: false)));
     }
 
+    if (additions.isNotEmpty) {
+      final contentTypes = source.files
+          .where((file) => file.isFile && file.name == '[Content_Types].xml')
+          .firstOrNull;
+      if (contentTypes != null) {
+        final xml = XmlDocument.parse(
+          utf8.decode(contentTypes.content as List<int>, allowMalformed: true),
+        );
+        for (final path in additions.keys) {
+          _ensureImageContentType(xml, path);
+        }
+        replacements['[Content_Types].xml'] = Uint8List.fromList(
+          utf8.encode(xml.toXmlString(pretty: false)),
+        );
+      }
+    }
+
     final output = Archive();
     for (final file in source.files.where((file) => file.isFile)) {
       final bytes = replacements[file.name] ??
@@ -137,6 +154,30 @@ class PptxDocumentWriter {
         'image/tiff' => 'tiff',
         _ => 'png',
       };
+
+  void _ensureImageContentType(XmlDocument xml, String path) {
+    final extension = path.split('.').last.toLowerCase();
+    if (_descendants(xml, 'Default').any(
+      (node) => node.getAttribute('Extension')?.toLowerCase() == extension,
+    )) {
+      return;
+    }
+    const types = {
+      'png': 'image/png',
+      'jpeg': 'image/jpeg',
+      'gif': 'image/gif',
+      'bmp': 'image/bmp',
+      'tiff': 'image/tiff',
+    };
+    final type = types[extension];
+    if (type == null) return;
+    final fragment = XmlDocument.parse(
+      '<Default xmlns="http://schemas.openxmlformats.org/package/2006/content-types" Extension="$extension" ContentType="$type"/>',
+    );
+    final element = fragment.rootElement;
+    element.remove();
+    xml.rootElement.children.add(element);
+  }
 
   XmlElement _relationship(String id, String target) {
     final doc = XmlDocument.parse(

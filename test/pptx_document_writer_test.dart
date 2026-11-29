@@ -228,6 +228,11 @@ void main() {
         .singleWhere((f) => f.name == 'ppt/slides/slide1.xml')
         .content as List<int>);
     expect(slide, contains('p:pic'));
+    final contentTypes = utf8.decode(zip.files
+        .singleWhere((f) => f.name == '[Content_Types].xml')
+        .content as List<int>);
+    expect(contentTypes, contains('Extension="png"'));
+    expect(contentTypes, contains('ContentType="image/png"'));
   });
 }
 
