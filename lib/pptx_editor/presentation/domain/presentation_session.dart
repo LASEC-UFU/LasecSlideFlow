@@ -24,6 +24,30 @@ class PresentationSession extends ChangeNotifier {
       .where((cue) => cue.trigger == AnimationTrigger.onClick)
       .length;
 
+  Map<String, Object> toWireState() => {
+        'slideIndex': _slideIndex,
+        'animationStep': _animationStep,
+        'blackout': _blackout,
+      };
+
+  void applyWireState(Map<Object?, Object?> state) {
+    final index = state['slideIndex'];
+    final step = state['animationStep'];
+    final blackout = state['blackout'];
+    if (index is! int || step is! int || blackout is! bool) {
+      return;
+    }
+    final nextIndex = index.clamp(0, document.slides.length - 1);
+    final nextStep = step.clamp(0, _clickCount(document.slides[nextIndex]));
+    if (_slideIndex == nextIndex &&
+        _animationStep == nextStep &&
+        _blackout == blackout) return;
+    _slideIndex = nextIndex;
+    _animationStep = nextStep;
+    _blackout = blackout;
+    notifyListeners();
+  }
+
   void advance() {
     if (_animationStep < animationTotal) {
       _animationStep++;

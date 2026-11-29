@@ -38,5 +38,8 @@ void main() {
     expect(session.animationStep, 0);
     session.toggleBlackout();
     expect(session.blackout, isTrue);
+    final mirror = PresentationSession(document);
+    mirror.applyWireState(session.toWireState());
+    expect(mirror.toWireState(), session.toWireState());
   });
 }
