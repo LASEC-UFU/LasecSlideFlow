@@ -28,6 +28,10 @@
 .pub-cache/
 .pub/
 /build/
+/windows/installer/harvested.wxs
+/windows/installer/obj/
+*.msi
+*.msi.sha256
 
 # Android related
 **/android/**/gradle-wrapper.jar

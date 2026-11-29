@@ -4,7 +4,13 @@ import 'package:google_fonts/google_fonts.dart';
 // ── Extensão de contexto ──────────────────────────────────────────────────────
 
 extension AppColorsContext on BuildContext {
-  AppColors get appColors => Theme.of(this).extension<AppColors>()!;
+  /// Widgets embedded by another Flutter app can use the quiz UI without
+  /// having to reproduce LasecSlideFlow's ThemeExtension setup.
+  AppColors get appColors =>
+      Theme.of(this).extension<AppColors>() ??
+      (Theme.of(this).brightness == Brightness.dark
+          ? AppColors.dark
+          : AppColors.light);
 }
 
 // ── AppColors: paleta dependente do tema ──────────────────────────────────────
@@ -272,8 +278,8 @@ abstract class AppTheme {
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-              color: primary.withValues(alpha: 0.35), width: 1.5),
+          borderSide:
+              BorderSide(color: primary.withValues(alpha: 0.35), width: 1.5),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),

@@ -1,0 +1,168 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'windows_update_service.dart';
+
+class WindowsUpdatePrompt extends StatefulWidget {
+  const WindowsUpdatePrompt({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<WindowsUpdatePrompt> createState() => _WindowsUpdatePromptState();
+}
+
+class _WindowsUpdatePromptState extends State<WindowsUpdatePrompt> {
+  final _updates = WindowsUpdateService();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkForUpdate());
+    });
+  }
+
+  Future<void> _checkForUpdate() async {
+    final release = await _updates.findUpdate();
+    if (!mounted || release == null) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.system_update_alt_rounded, size: 34),
+        title: Text('Nova versão ${release.version} disponível'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'O LasecSlideFlow será fechado durante a instalação e '
+                  'reaberto ao final.',
+                ),
+                if (release.notes.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text('Novidades',
+                      style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 6),
+                  SelectableText(release.notes),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Agora não'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(context, true),
+            icon: const Icon(Icons.download_rounded),
+            label: const Text('Atualizar'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true && mounted) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) =>
+            _UpdateDownloadDialog(release: release, updates: _updates),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _UpdateDownloadDialog extends StatefulWidget {
+  const _UpdateDownloadDialog({required this.release, required this.updates});
+
+  final WindowsUpdateRelease release;
+  final WindowsUpdateService updates;
+
+  @override
+  State<_UpdateDownloadDialog> createState() => _UpdateDownloadDialogState();
+}
+
+class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
+  var _received = 0;
+  var _total = 0;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _downloadAndInstall());
+  }
+
+  Future<void> _downloadAndInstall() async {
+    setState(() => _error = null);
+    try {
+      await widget.updates.downloadAndInstall(
+        widget.release,
+        onProgress: (received, total) {
+          if (mounted) {
+            setState(() {
+              _received = received;
+              _total = total;
+            });
+          }
+        },
+      );
+      await SystemNavigator.pop();
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = _total > 0 ? (_received / _total).clamp(0.0, 1.0) : null;
+    return AlertDialog(
+      icon: Icon(
+          _error == null ? Icons.downloading_rounded : Icons.error_outline),
+      title: Text(_error == null
+          ? 'Baixando ${widget.release.version}'
+          : 'Falha na atualização'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_error ??
+                'O instalador será aberto assim que o download terminar.'),
+            if (_error == null) ...[
+              const SizedBox(height: 18),
+              LinearProgressIndicator(value: progress),
+              const SizedBox(height: 8),
+              Text(_total > 0
+                  ? '${(_received / 1048576).toStringAsFixed(1)} MB de ${(_total / 1048576).toStringAsFixed(1)} MB'
+                  : '${(_received / 1048576).toStringAsFixed(1)} MB baixados'),
+            ],
+          ],
+        ),
+      ),
+      actions: _error == null
+          ? null
+          : [
+              TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Fechar')),
+              FilledButton.icon(
+                onPressed: _downloadAndInstall,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Tentar novamente'),
+              ),
+            ],
+    );
+  }
+}

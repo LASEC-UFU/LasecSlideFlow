@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- UpgradeCode identifies the LasecSlideFlow product family: never change it. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="LasecSlideFlow" Language="1046" Version="$(var.ProductVersion)" Manufacturer="LASEC UFU" UpgradeCode="{D9C7E253-8B2A-48CA-AC73-1D9A0F5B634E}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" Description="LasecSlideFlow for Windows" />
+    <MajorUpgrade DowngradeErrorMessage="Uma versão mais recente do LasecSlideFlow já está instalada." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon" SourceFile="$(var.AppExe)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/LASEC-UFU/LasecSlideFlow/releases" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="LasecSlideFlow" /></Directory>
+      <Directory Id="ProgramMenuFolder"><Directory Id="AppMenuFolder" Name="LasecSlideFlow" /></Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
+    </Directory>
+    <DirectoryRef Id="AppMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="{CA2DE196-47B6-41CD-917E-6DC969C99777}">
+        <Shortcut Id="StartMenuEntry" Name="LasecSlideFlow" Description="Quiz interativo LASEC UFU" Target="[INSTALLFOLDER]LasecSlideFlow.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\LASEC-UFU\LasecSlideFlow" Name="StartMenuInstalled" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="{BC7D130B-77A1-4BFC-9A3F-374E514A4F08}">
+        <Shortcut Id="DesktopEntry" Name="LasecSlideFlow" Description="Quiz interativo LASEC UFU" Target="[INSTALLFOLDER]LasecSlideFlow.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\LASEC-UFU\LasecSlideFlow" Name="DesktopInstalled" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Complete" Title="LasecSlideFlow" Level="1">
+      <ComponentGroupRef Id="HarvestedFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="windows\installer\License.rtf" />
+  </Product>
+</Wix>

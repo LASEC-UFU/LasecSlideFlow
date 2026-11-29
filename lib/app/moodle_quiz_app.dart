@@ -8,6 +8,7 @@ import '../core/services/quiz_state_service.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/theme_notifier.dart';
 import '../core/utils/quiz_nav_notifier.dart';
+import '../core/update/windows_update_prompt.dart';
 import '../domain/entities/app_settings_entity.dart';
 import '../domain/entities/local_quiz_entity.dart';
 import '../domain/entities/question_entity.dart';
@@ -237,6 +238,9 @@ class _MaterialShellState extends State<_MaterialShell> {
       darkTheme: AppTheme.dark,
       themeMode: quizThemeModeNotifier.value,
       routerConfig: _router,
+      builder: (context, child) => WindowsUpdatePrompt(
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

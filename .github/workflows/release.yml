@@ -1,0 +1,113 @@
+name: Build Windows MSI and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão/tag (por exemplo: v2.0.1)'
+        required: true
+        type: string
+      notes:
+        description: 'Notas da release (opcional)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      base_version: ${{ steps.version.outputs.base_version }}
+      wix_version: ${{ steps.version.outputs.wix_version }}
+      msi_name: ${{ steps.version.outputs.msi_name }}
+    steps:
+      - id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.version || github.ref_name }}"
+          base="${tag#v}"
+          base="${base#V}"
+          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "A tag deve ter formato vX.Y.Z; recebida: $tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "base_version=$base" >> "$GITHUB_OUTPUT"
+          echo "wix_version=$base.0" >> "$GITHUB_OUTPUT"
+          echo "msi_name=LasecSlideFlow-$base-windows.msi" >> "$GITHUB_OUTPUT"
+
+  build-windows-msi:
+    runs-on: windows-latest
+    needs: prepare
+    env:
+      MSI_NAME: ${{ needs.prepare.outputs.msi_name }}
+      WIX_VERSION: ${{ needs.prepare.outputs.wix_version }}
+      BUILD_VERSION: ${{ needs.prepare.outputs.base_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.41.9'
+          cache: true
+      - name: Instalar dependências
+        run: flutter pub get
+      - name: Testar
+        run: flutter test
+      - name: Compilar Windows
+        run: flutter build windows --release --build-name "$env:BUILD_VERSION"
+      - name: Instalar WiX Toolset 3
+        shell: powershell
+        run: choco install wixtoolset -y --no-progress
+      - name: Gerar e compilar o MSI
+        shell: powershell
+        run: |
+          $wix = Get-ChildItem 'C:\Program Files (x86)' -Filter 'WiX Toolset v3.*' -Directory |
+            Sort-Object Name -Descending | Select-Object -First 1
+          if ($null -eq $wix) { throw 'WiX Toolset 3 não foi instalado.' }
+          $wixBin = Join-Path $wix.FullName 'bin'
+          $buildDir = (Resolve-Path 'build\windows\x64\runner\Release').Path
+          $appExe = Join-Path $buildDir 'LasecSlideFlow.exe'
+          if (-not (Test-Path $appExe)) { throw "Executável não encontrado: $appExe" }
+          & "$wixBin\heat.exe" dir $buildDir -nologo -srd -scom -sreg -cg HarvestedFiles -dr INSTALLFOLDER -var var.BuildDir -ag -out 'windows\installer\harvested.wxs'
+          if ($LASTEXITCODE -ne 0) { throw 'heat.exe falhou' }
+          New-Item -ItemType Directory -Force -Path 'windows\installer\obj' | Out-Null
+          & "$wixBin\candle.exe" -nologo -arch x64 "-dProductVersion=$env:WIX_VERSION" "-dBuildDir=$buildDir" "-dAppExe=$appExe" 'windows\installer\product.wxs' 'windows\installer\harvested.wxs' -out 'windows\installer\obj\'
+          if ($LASTEXITCODE -ne 0) { throw 'candle.exe falhou' }
+          & "$wixBin\light.exe" -nologo -ext WixUIExtension 'windows\installer\obj\product.wixobj' 'windows\installer\obj\harvested.wixobj' -out $env:MSI_NAME
+          if ($LASTEXITCODE -ne 0) { throw 'light.exe falhou' }
+          (Get-FileHash $env:MSI_NAME -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline "$env:MSI_NAME.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi
+          path: |
+            ${{ env.MSI_NAME }}
+            ${{ env.MSI_NAME }}.sha256
+          if-no-files-found: error
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [prepare, build-windows-msi]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-msi
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: LasecSlideFlow ${{ needs.prepare.outputs.tag }}
+          body: ${{ inputs.notes }}
+          generate_release_notes: ${{ inputs.notes == '' }}
+          target_commitish: ${{ github.sha }}
+          files: |
+            ${{ needs.prepare.outputs.msi_name }}
+            ${{ needs.prepare.outputs.msi_name }}.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

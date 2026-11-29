@@ -4,6 +4,14 @@ Nome do pacote Dart: `lasec_slide_flow`. Para consumir a API pública, use
 `import 'package:lasec_slide_flow/lasec_slide_flow.dart';`.
 No checkout local, a dependência do editor aponta para `../LasecSlideFlow`.
 
+## Windows
+
+Baixe o arquivo `LasecSlideFlow-X.Y.Z-windows.msi` na página de
+[releases](https://github.com/LASEC-UFU/LasecSlideFlow/releases). Após a
+instalação, o aplicativo consulta a última release publicada ao iniciar. Quando
+uma versão nova estiver disponível, ele baixa o MSI oficial, fecha, instala a
+atualização e abre novamente o LasecSlideFlow.
+
 > Quiz interativo em tempo real integrado ao Moodle — professor lança questões ao vivo e os alunos respondem pelo celular ou computador.
 
 ---
