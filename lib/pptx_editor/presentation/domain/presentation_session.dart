@@ -41,7 +41,9 @@ class PresentationSession extends ChangeNotifier {
     final nextStep = step.clamp(0, _clickCount(document.slides[nextIndex]));
     if (_slideIndex == nextIndex &&
         _animationStep == nextStep &&
-        _blackout == blackout) return;
+        _blackout == blackout) {
+      return;
+    }
     _slideIndex = nextIndex;
     _animationStep = nextStep;
     _blackout = blackout;
