@@ -30,8 +30,8 @@ class QuizRuntimeConfig {
     this.operationMode = QuizOperationMode.offline,
     this.navigationMode = QuestionNavigationMode.list,
     this.settings = const AppSettingsEntity(
-      teacherPassword: '',
-      studentPassword: '',
+      teacherPassword: AppSettingsEntity.defaultTeacherPassword,
+      studentPassword: AppSettingsEntity.defaultStudentPassword,
     ),
     this.students = const [],
     this.quizzes = const [],
@@ -62,8 +62,8 @@ class QuizRuntimeConfig {
       navigationMode: navigationMode,
       settings: settings ??
           const AppSettingsEntity(
-            teacherPassword: '',
-            studentPassword: '',
+            teacherPassword: AppSettingsEntity.defaultTeacherPassword,
+            studentPassword: AppSettingsEntity.defaultStudentPassword,
           ),
       students: students,
       quizzes: quizzes,
@@ -107,10 +107,14 @@ class QuizRuntimeConfig {
       map['question_time_options']?.toString() ?? '',
     );
     final settings = AppSettingsEntity(
-      teacherPassword: map['teacher_password']?.toString() ?? '',
-      studentPassword: map['student_password']?.toString() ??
-          map['default_student_password']?.toString() ??
-          '',
+      teacherPassword: _passwordOrDefault(
+        map['teacher_password'],
+        AppSettingsEntity.defaultTeacherPassword,
+      ),
+      studentPassword: _passwordOrDefault(
+        map['student_password'] ?? map['default_student_password'],
+        AppSettingsEntity.defaultStudentPassword,
+      ),
       quizTitle: title == null || title.isEmpty ? 'Quiz Presencial' : title,
       defaultDurationSeconds: defaultDuration,
       durationOptions: durationOptions,
@@ -141,6 +145,11 @@ class QuizRuntimeConfig {
       slideDisplayIndex:
           int.tryParse(map['slide_display_index']?.toString() ?? '') ?? 0,
     );
+  }
+
+  static String _passwordOrDefault(Object? value, String fallback) {
+    final password = value?.toString().trim() ?? '';
+    return password.isEmpty ? fallback : password;
   }
 
   QuizRuntimeConfig copyWith({

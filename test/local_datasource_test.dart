@@ -10,6 +10,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('uses the documented default passwords when settings are absent',
+      () async {
+    final settings = await LocalDatasource().loadSettings();
+    expect(settings.teacherPassword, AppSettingsEntity.defaultTeacherPassword);
+    expect(settings.studentPassword, AppSettingsEntity.defaultStudentPassword);
+  });
+
   test('persists quiz data in the namespaced Gestor-compatible key-value store',
       () async {
     final store = LocalDatasource();

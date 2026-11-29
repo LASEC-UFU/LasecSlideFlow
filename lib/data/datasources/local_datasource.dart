@@ -91,16 +91,21 @@ class LocalDatasource {
         .map((item) => item.toInt())
         .toList();
     return AppSettingsEntity(
-      teacherPassword:
-          '${settings['teacherPassword'] ?? AppSettingsEntity.defaultTeacherPassword}',
-      studentPassword:
-          '${settings['studentPassword'] ?? AppSettingsEntity.defaultStudentPassword}',
+      teacherPassword: _password(settings['teacherPassword'],
+          AppSettingsEntity.defaultTeacherPassword),
+      studentPassword: _password(settings['studentPassword'],
+          AppSettingsEntity.defaultStudentPassword),
       quizTitle: '${settings['quizTitle'] ?? 'Quiz Presencial'}',
       defaultDurationSeconds:
           (settings['defaultDurationSeconds'] as num?)?.toInt() ?? 30,
       durationOptions:
           options.isEmpty ? const [15, 20, 30, 45, 60, 90, 120] : options,
     );
+  }
+
+  String _password(Object? value, String fallback) {
+    final password = value?.toString().trim() ?? '';
+    return password.isEmpty ? fallback : password;
   }
 
   Future<void> saveSettings(AppSettingsEntity value) async {
