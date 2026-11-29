@@ -234,6 +234,48 @@ void main() {
     expect(contentTypes, contains('Extension="png"'));
     expect(contentTypes, contains('ContentType="image/png"'));
   });
+
+  test('writes edited presenter notes back to the native notes slide', () {
+    final original = _pptx();
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 1,
+      cyEmu: 1,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape], notes: 'Original')
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final document = PresentationDocument(
+      source: source,
+      slides: [
+        PresentationSlide(
+            id: 's',
+            source: source.slides.single,
+            layers: const [
+              PresentationLayer(
+                  id: 'shape', content: shape, x: 0, y: 0, width: 1, height: 1),
+            ],
+            notes: 'Notas alteradas')
+      ],
+    );
+    final zip = ZipDecoder().decodeBytes(
+        PptxDocumentWriter().write(original: original, document: document),
+        verify: true);
+    final notes = utf8.decode(zip.files
+        .singleWhere((f) => f.name == 'ppt/notesSlides/notesSlide1.xml')
+        .content as List<int>);
+    expect(notes, contains('Notas alteradas'));
+  });
 }
 
 Uint8List _pptx() {
@@ -261,6 +303,18 @@ Uint8List _pptx() {
   ));
   final bytes = utf8.encode(slide);
   archive.addFile(ArchiveFile('ppt/slides/slide1.xml', bytes.length, bytes));
+  const rels =
+      '''<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
+</Relationships>''';
+  final relBytes = utf8.encode(rels);
+  archive.addFile(ArchiveFile(
+      'ppt/slides/_rels/slide1.xml.rels', relBytes.length, relBytes));
+  const notes =
+      '''<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Original</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>''';
+  final notesBytes = utf8.encode(notes);
+  archive.addFile(ArchiveFile(
+      'ppt/notesSlides/notesSlide1.xml', notesBytes.length, notesBytes));
   const extra = [1, 2, 3];
   archive.addFile(ArchiveFile('ppt/media/kept.bin', extra.length, extra));
   return Uint8List.fromList(ZipEncoder().encodeBytes(archive));

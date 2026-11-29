@@ -90,6 +90,21 @@ class PptxDocumentWriter {
       );
       replacements[relPath] =
           Uint8List.fromList(utf8.encode(rels.toXmlString(pretty: false)));
+      final notesPath = _notesPath(rels, relPath);
+      if (notesPath != null) {
+        final notesFile = source.files
+            .where((file) => file.isFile && file.name == notesPath)
+            .firstOrNull;
+        if (notesFile != null) {
+          final notes = XmlDocument.parse(
+            utf8.decode(notesFile.content as List<int>, allowMalformed: true),
+          );
+          _writeNotes(notes, slide.notes);
+          replacements[notesPath] = Uint8List.fromList(
+            utf8.encode(notes.toXmlString(pretty: false)),
+          );
+        }
+      }
     }
 
     if (additions.isNotEmpty) {
@@ -135,6 +150,34 @@ class PptxDocumentWriter {
           maximum, int.tryParse(id.replaceFirst(RegExp(r'^rId'), '')) ?? 0);
     }
     return maximum + 1;
+  }
+
+  String? _notesPath(XmlDocument rels, String relPath) {
+    final relation = _descendants(rels, 'Relationship').firstWhere(
+      (node) => (node.getAttribute('Type') ?? '').endsWith('/notesSlide'),
+      orElse: () => XmlElement(XmlName('missing')),
+    );
+    final target = relation.getAttribute('Target');
+    if (target == null || target.isEmpty) return null;
+    final folder = relPath.substring(0, relPath.lastIndexOf('/_rels/'));
+    final segments = <String>[...folder.split('/')];
+    for (final segment in target.split('/')) {
+      if (segment == '..') {
+        if (segments.isNotEmpty) segments.removeLast();
+      } else if (segment.isNotEmpty && segment != '.') {
+        segments.add(segment);
+      }
+    }
+    return segments.join('/');
+  }
+
+  void _writeNotes(XmlDocument xml, String text) {
+    final nodes = _descendants(xml, 't');
+    if (nodes.isEmpty) return;
+    nodes.first.innerText = text;
+    for (final node in nodes.skip(1)) {
+      node.innerText = '';
+    }
   }
 
   String _nextMediaPath(
