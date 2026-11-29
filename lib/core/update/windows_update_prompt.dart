@@ -6,9 +6,17 @@ import 'package:flutter/services.dart';
 import 'windows_update_service.dart';
 
 class WindowsUpdatePrompt extends StatefulWidget {
-  const WindowsUpdatePrompt({super.key, required this.child});
+  const WindowsUpdatePrompt({
+    super.key,
+    required this.child,
+    required this.navigatorKey,
+  });
 
   final Widget child;
+
+  /// O aviso fica acima do Navigator (no `builder` do MaterialApp), então os
+  /// diálogos precisam do contexto do Navigator raiz.
+  final GlobalKey<NavigatorState> navigatorKey;
 
   @override
   State<WindowsUpdatePrompt> createState() => _WindowsUpdatePromptState();
@@ -28,8 +36,10 @@ class _WindowsUpdatePromptState extends State<WindowsUpdatePrompt> {
   Future<void> _checkForUpdate() async {
     final release = await _updates.findUpdate();
     if (!mounted || release == null) return;
+    final dialogContext = await _navigatorContext();
+    if (dialogContext == null || !dialogContext.mounted) return;
     final accepted = await showDialog<bool>(
-      context: context,
+      context: dialogContext,
       builder: (context) => AlertDialog(
         icon: const Icon(Icons.system_update_alt_rounded, size: 34),
         title: Text('Nova versão ${release.version} disponível'),
@@ -68,14 +78,30 @@ class _WindowsUpdatePromptState extends State<WindowsUpdatePrompt> {
         ],
       ),
     );
-    if (accepted == true && mounted) {
+    final downloadContext = widget.navigatorKey.currentContext;
+    if (accepted == true &&
+        mounted &&
+        downloadContext != null &&
+        downloadContext.mounted) {
       await showDialog<void>(
-        context: context,
+        context: downloadContext,
         barrierDismissible: false,
         builder: (_) =>
             _UpdateDownloadDialog(release: release, updates: _updates),
       );
     }
+  }
+
+  /// Aguarda o Navigator raiz existir (a primeira rota pode ainda estar
+  /// sendo montada, ex.: redirecionamento de login).
+  Future<BuildContext?> _navigatorContext() async {
+    for (var i = 0; i < 50; i++) {
+      final ctx = widget.navigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) return ctx;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (!mounted) return null;
+    }
+    return null;
   }
 
   @override

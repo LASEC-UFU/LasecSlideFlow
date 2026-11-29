@@ -13,6 +13,10 @@ import '../../presentation/pages/professor/ranking_page.dart';
 import '../../presentation/pages/student/student_lobby_page.dart';
 
 class AppRouter {
+  /// Navigator raiz: usado para diálogos abertos fora das rotas (ex.: aviso
+  /// de atualização, que fica acima do Navigator no `builder` do app).
+  static final rootNavigatorKey = GlobalKey<NavigatorState>();
+
   static const String login = '/login';
   static const String professorSetup = '/professor/setup';
   static const String professorQuiz = '/professor/quiz';
@@ -25,6 +29,7 @@ class AppRouter {
 
   static GoRouter build(BuildContext context) {
     return GoRouter(
+      navigatorKey: rootNavigatorKey,
       initialLocation: login,
       redirect: (context, state) {
         final auth = context.read<AuthController>();

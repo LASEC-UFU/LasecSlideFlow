@@ -239,6 +239,7 @@ class _MaterialShellState extends State<_MaterialShell> {
       themeMode: quizThemeModeNotifier.value,
       routerConfig: _router,
       builder: (context, child) => WindowsUpdatePrompt(
+        navigatorKey: AppRouter.rootNavigatorKey,
         child: child ?? const SizedBox.shrink(),
       ),
     );
