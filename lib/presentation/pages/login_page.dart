@@ -195,6 +195,7 @@ class _LoginPageState extends State<LoginPage> {
                                 setState(() => _obscurePass = !_obscurePass),
                           ),
                         ),
+                        onChanged: (_) => setState(() {}),
                         onFieldSubmitted: (_) => _login(),
                       ),
 
@@ -237,21 +238,16 @@ class _LoginPageState extends State<LoginPage> {
                       // ── Divisor ───────────────────────────────────────────
                       Row(
                         children: [
-                          Expanded(
-                              child:
-                                  Divider(color: colors.textSecondary)),
+                          Expanded(child: Divider(color: colors.textSecondary)),
                           Padding(
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                             child: Text('ou',
                                 style: TextStyle(
                                     color: colors.textSecondary
                                         .withValues(alpha: 0.6),
                                     fontSize: 12)),
                           ),
-                          Expanded(
-                              child:
-                                  Divider(color: colors.textSecondary)),
+                          Expanded(child: Divider(color: colors.textSecondary)),
                         ],
                       ),
 
@@ -262,8 +258,7 @@ class _LoginPageState extends State<LoginPage> {
                         width: double.infinity,
                         height: 48,
                         child: OutlinedButton.icon(
-                          icon: const Icon(Icons.visibility_outlined,
-                              size: 18),
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
                           label: const Text('Entrar como Convidado',
                               style: TextStyle(fontSize: 14)),
                           style: OutlinedButton.styleFrom(
@@ -359,8 +354,7 @@ class _ErrorBox extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(message,
-                style:
-                    const TextStyle(color: AppTheme.danger, fontSize: 13)),
+                style: const TextStyle(color: AppTheme.danger, fontSize: 13)),
           ),
         ],
       ),

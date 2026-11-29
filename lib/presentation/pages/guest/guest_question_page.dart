@@ -156,6 +156,12 @@ class _NoQuestionCard extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(color: colors.textSecondary, fontSize: 14),
           ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: () => context.go(AppRouter.login),
+            icon: const Icon(Icons.login_rounded),
+            label: const Text('Voltar ao login'),
+          ),
         ],
       ),
     );
