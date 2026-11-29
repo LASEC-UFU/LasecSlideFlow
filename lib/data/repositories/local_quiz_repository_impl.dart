@@ -13,7 +13,8 @@ import '../../domain/entities/score_entity.dart';
 import '../../domain/entities/student_entity.dart';
 import '../../domain/repositories/i_quiz_runtime_repository.dart';
 
-/// Repositório local de quiz – SQLite como fonte de verdade, sem rede externa.
+/// Repositório local de quiz – SharedPreferences como fonte de verdade,
+/// compatível com o modelo de banco do Gestor-UFU.
 /// Usado pelo [ProfessorController] e pelo [StudentController].
 class LocalQuizRepository implements IQuizRuntimeRepository {
   final LocalDatasource _db;

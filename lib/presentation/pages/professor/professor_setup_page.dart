@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/services/file_import_service.dart';
+import '../../../core/services/slideflow_shared_folder_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/responsive.dart';
 import '../../../domain/entities/app_settings_entity.dart';
@@ -94,8 +95,11 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
       }
       if (mounted) {
         if (widget.showAllFields) {
-          if (context.canPop()) { context.pop(); }
-          else { context.go(AppRouter.professor); }
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go(AppRouter.professor);
+          }
         } else {
           context.go(AppRouter.login);
         }
@@ -188,6 +192,73 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
 
   void _removeStudent(int index) => setState(() => _students.removeAt(index));
 
+  Future<void> _configureSharedFolder() async {
+    final folder = TextEditingController(
+        text: SlideFlowSharedFolderService.instance.folder ?? '');
+    final password = TextEditingController();
+    var useExisting = true;
+    final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+            builder: (context, setDialogState) => AlertDialog(
+                  title: const Text('Pasta compartilhada do SlideFlow'),
+                  content: SizedBox(
+                      width: 430,
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Text(
+                            'Esta pasta é exclusiva do SlideFlow. Ela não mistura dados com o Gestor-UFU.'),
+                        const SizedBox(height: 12),
+                        TextField(
+                            controller: folder,
+                            decoration: const InputDecoration(
+                                labelText:
+                                    'Caminho da pasta (OneDrive, rede ou disco)')),
+                        const SizedBox(height: 12),
+                        TextField(
+                            controller: password,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                                labelText:
+                                    'Senha da pasta (mínimo 8 caracteres)')),
+                        CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: useExisting,
+                            onChanged: (value) => setDialogState(
+                                () => useExisting = value ?? true),
+                            title: const Text(
+                                'Usar os dados que já estão na pasta'),
+                            subtitle: const Text(
+                                'Desmarque apenas para publicar os dados desta máquina.')),
+                      ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialogContext, false),
+                        child: const Text('Cancelar')),
+                    ElevatedButton(
+                        onPressed: () => Navigator.pop(dialogContext, true),
+                        child: const Text('Conectar'))
+                  ],
+                )));
+    if (accepted != true || !mounted) return;
+    try {
+      await SlideFlowSharedFolderService.instance.connect(
+          folder: folder.text.trim(),
+          password: password.text,
+          useExistingData: useExisting);
+      if (!mounted) return;
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Pasta compartilhada conectada com segurança.')));
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      folder.dispose();
+      password.dispose();
+    }
+  }
+
   @override
   void dispose() {
     _teacherPassCtrl.dispose();
@@ -222,10 +293,9 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
                                 icon: const Icon(
                                     Icons.arrow_back_ios_new_rounded,
                                     color: AppTheme.textSecondary),
-                                onPressed: () => context.go(
-                                    widget.showAllFields
-                                        ? AppRouter.professor
-                                        : AppRouter.login),
+                                onPressed: () => context.go(widget.showAllFields
+                                    ? AppRouter.professor
+                                    : AppRouter.login),
                               ),
                               const SizedBox(width: 8),
                               Expanded(
@@ -245,14 +315,12 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
                           Consumer<AuthController>(
                             builder: (context, auth, _) {
                               final force = widget.showAllFields;
-                              final needsTitle =
-                                  force || auth.needsQuizTitle;
+                              final needsTitle = force || auth.needsQuizTitle;
                               final needsTeacherPass =
                                   force || auth.needsTeacherPassword;
                               final needsStudentPass =
                                   force || auth.needsStudentPassword;
-                              final needsStudents =
-                                  force || auth.needsStudents;
+                              final needsStudents = force || auth.needsStudents;
 
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -428,6 +496,18 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
                               );
                             },
                           ),
+
+                          if (widget.showAllFields) ...[
+                            const SizedBox(height: 16),
+                            OutlinedButton.icon(
+                              onPressed: _configureSharedFolder,
+                              icon: const Icon(Icons.folder_shared_outlined),
+                              label: Text(SlideFlowSharedFolderService
+                                      .instance.isConnected
+                                  ? 'Pasta compartilhada conectada'
+                                  : 'Conectar pasta compartilhada'),
+                            ),
+                          ],
 
                           if (_error != null)
                             Container(

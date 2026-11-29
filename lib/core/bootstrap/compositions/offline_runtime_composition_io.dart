@@ -4,14 +4,14 @@ import '../../../data/repositories/local_auth_repository_impl.dart';
 import '../../../data/repositories/local_quiz_repository_impl.dart';
 import '../../../domain/services/quiz_sync_server.dart';
 import '../../config/quiz_runtime_config.dart';
-import '../../database/app_database.dart';
+import '../../services/slideflow_shared_folder_service.dart';
 import 'runtime_composition.dart';
 
 Future<RuntimeComposition> buildOfflineRuntimeComposition(
   QuizRuntimeConfig config,
 ) async {
-  final db = AppDatabase.instance;
-  final datasource = LocalDatasource(db);
+  final datasource = LocalDatasource();
+  await SlideFlowSharedFolderService.instance.initialize(datasource);
   await seedOfflineConfigData(config, datasource);
 
   QuizSyncServer syncServer;

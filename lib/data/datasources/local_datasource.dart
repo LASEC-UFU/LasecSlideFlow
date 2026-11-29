@@ -1,8 +1,7 @@
 import 'dart:convert';
 
-import 'package:sqflite/sqflite.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/database/app_database.dart';
 import '../../core/utils/question_serializer.dart';
 import '../../domain/entities/answer_record_entity.dart';
 import '../../domain/entities/app_settings_entity.dart';
@@ -13,385 +12,415 @@ import '../../domain/entities/quiz_state_entity.dart';
 import '../../domain/entities/score_entity.dart';
 import '../../domain/entities/student_entity.dart';
 
-/// Acesso a todos os dados persistidos no SQLite.
-/// Único ponto que conhece o esquema do banco.
+/// Dados locais no formato chave-valor usado pelo Gestor-UFU.
+///
+/// Tudo fica em um documento versionado e namespaced. Isso remove a
+/// dependência de SQLite e permite sincronizar esta chave sem colidir com os
+/// módulos do Gestor-UFU.
 class LocalDatasource {
-  final AppDatabase _db;
-  LocalDatasource(this._db);
+  static const storageKey = 'lasec_slide_flow.runtime.v1';
+  static const _schemaVersion = 1;
 
-  // ── Settings ──────────────────────────────────────────────────────────────
+  Future<Map<String, dynamic>> _read() async {
+    final raw = (await SharedPreferences.getInstance()).getString(storageKey);
+    if (raw == null || raw.isEmpty) return _empty();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map || decoded['version'] != _schemaVersion) {
+        return _empty();
+      }
+      return Map<String, dynamic>.from(decoded);
+    } on Object {
+      return _empty();
+    }
+  }
 
-  Future<AppSettingsEntity> loadSettings() async {
-    final db = await _db.database;
-    final rows = await db.query('settings');
-    final map = {
-      for (final r in rows) r['key'] as String: r['value'] as String
-    };
-    final rawOptions = map['duration_options'] ?? '';
-    final options = rawOptions.isEmpty
-        ? <int>[15, 20, 30, 45, 60, 90, 120]
-        : rawOptions
-            .split(',')
-            .map((s) => int.tryParse(s.trim()))
-            .whereType<int>()
-            .toList();
-    return AppSettingsEntity(
-      teacherPassword: map['teacher_password'] ??
-          AppSettingsEntity.defaultTeacherPassword,
-      studentPassword: map['student_password'] ??
-          AppSettingsEntity.defaultStudentPassword,
-      quizTitle: map['quiz_title'] ?? 'Quiz Presencial',
-      defaultDurationSeconds: int.tryParse(map['default_duration'] ?? '') ?? 30,
-      durationOptions:
-          options.isEmpty ? [15, 20, 30, 45, 60, 90, 120] : options,
+  Future<void> _write(Map<String, dynamic> document) async {
+    await (await SharedPreferences.getInstance()).setString(
+      storageKey,
+      jsonEncode(document),
     );
   }
 
-  Future<void> saveSettings(AppSettingsEntity s) async {
-    final db = await _db.database;
-    final batch = db.batch();
-    void upsert(String k, String v) => batch.insert(
-          'settings',
-          {'key': k, 'value': v},
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-    upsert('teacher_password', s.teacherPassword);
-    upsert('student_password', s.studentPassword);
-    upsert('quiz_title', s.quizTitle);
-    upsert('default_duration', s.defaultDurationSeconds.toString());
-    upsert('duration_options', s.durationOptions.join(','));
-    await batch.commit(noResult: true);
+  /// Retrato bruto usado apenas pelo cofre de pasta compartilhada.
+  Future<String> exportDocument() async =>
+      (await SharedPreferences.getInstance()).getString(storageKey) ??
+      jsonEncode(_empty());
+
+  /// Substitui o retrato local por outro que já passou pela validação do cofre.
+  Future<void> importDocument(String raw) async {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map || decoded['version'] != _schemaVersion) {
+      throw const FormatException('Banco compartilhado do SlideFlow inválido.');
+    }
+    await (await SharedPreferences.getInstance()).setString(storageKey, raw);
   }
 
-  // ── Session (usuário logado) ───────────────────────────────────────────────
+  Map<String, dynamic> _empty() => {
+        'version': _schemaVersion,
+        'settings': <String, dynamic>{},
+        'students': <dynamic>[],
+        'quizzes': <dynamic>[],
+        'sessions': <dynamic>[],
+        'answers': <dynamic>[],
+        'nextIds': {'student': 1, 'quiz': 1, 'session': 1, 'answer': 1},
+      };
+
+  Map<String, dynamic> _map(Object? value) =>
+      value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
+
+  List<Map<String, dynamic>> _maps(Object? value) => value is List
+      ? value
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList()
+      : <Map<String, dynamic>>[];
+
+  int _nextId(Map<String, dynamic> state, String type) {
+    final ids = _map(state['nextIds']);
+    final id = (ids[type] as num?)?.toInt() ?? 1;
+    ids[type] = id + 1;
+    state['nextIds'] = ids;
+    return id;
+  }
+
+  Future<AppSettingsEntity> loadSettings() async {
+    final settings = _map((await _read())['settings']);
+    final options = (settings['durationOptions'] as List? ?? const [])
+        .whereType<num>()
+        .map((item) => item.toInt())
+        .toList();
+    return AppSettingsEntity(
+      teacherPassword:
+          '${settings['teacherPassword'] ?? AppSettingsEntity.defaultTeacherPassword}',
+      studentPassword:
+          '${settings['studentPassword'] ?? AppSettingsEntity.defaultStudentPassword}',
+      quizTitle: '${settings['quizTitle'] ?? 'Quiz Presencial'}',
+      defaultDurationSeconds:
+          (settings['defaultDurationSeconds'] as num?)?.toInt() ?? 30,
+      durationOptions:
+          options.isEmpty ? const [15, 20, 30, 45, 60, 90, 120] : options,
+    );
+  }
+
+  Future<void> saveSettings(AppSettingsEntity value) async {
+    final document = await _read();
+    document['settings'] = {
+      'teacherPassword': value.teacherPassword,
+      'studentPassword': value.studentPassword,
+      'quizTitle': value.quizTitle,
+      'defaultDurationSeconds': value.defaultDurationSeconds,
+      'durationOptions': value.durationOptions,
+    };
+    await _write(document);
+  }
 
   Future<void> saveSession(LocalUserEntity user) async {
-    final db = await _db.database;
-    final batch = db.batch();
-    void upsert(String k, String v) => batch.insert(
-          'settings',
-          {'key': k, 'value': v},
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-    upsert('session_id', user.id.toString());
-    upsert('session_name', user.name);
-    upsert('session_is_teacher', user.isTeacher ? '1' : '0');
-    await batch.commit(noResult: true);
+    final document = await _read();
+    document['session'] = {
+      'id': user.id,
+      'name': user.name,
+      'isTeacher': user.isTeacher,
+    };
+    await _write(document);
   }
 
   Future<LocalUserEntity?> loadSession() async {
-    final db = await _db.database;
-    final rows = await db.query(
-      'settings',
-      where: "key IN ('session_id','session_name','session_is_teacher')",
-    );
-    final map = {
-      for (final r in rows) r['key'] as String: r['value'] as String
-    };
-    final id = int.tryParse(map['session_id'] ?? '');
-    final name = map['session_name'];
-    if (id == null || name == null) return null;
+    final value = _map((await _read())['session']);
+    final id = (value['id'] as num?)?.toInt();
+    final name = value['name'] as String?;
+    if (id == null || name == null || name.isEmpty) return null;
     return LocalUserEntity(
       id: id,
       name: name,
-      isTeacher: map['session_is_teacher'] == '1',
+      isTeacher: value['isTeacher'] == true,
     );
   }
 
   Future<void> clearSession() async {
-    final db = await _db.database;
-    await db.delete(
-      'settings',
-      where: "key IN ('session_id','session_name','session_is_teacher')",
-    );
+    final document = await _read();
+    document.remove('session');
+    await _write(document);
   }
 
-  // ── Students ──────────────────────────────────────────────────────────────
-
   Future<List<StudentEntity>> loadStudents() async {
-    final db = await _db.database;
-    final rows = await db.query('students', orderBy: 'name ASC');
-    return rows
+    final students = _maps((await _read())['students'])
         .map(
-            (r) => StudentEntity(id: r['id'] as int, name: r['name'] as String))
+          (value) => StudentEntity(
+            id: (value['id'] as num).toInt(),
+            name: '${value['name']}',
+          ),
+        )
         .toList();
+    students.sort((a, b) => a.name.compareTo(b.name));
+    return students;
   }
 
   Future<StudentEntity?> getStudentByName(String name) async {
-    final db = await _db.database;
-    final rows =
-        await db.query('students', where: 'name = ?', whereArgs: [name.trim()]);
-    if (rows.isEmpty) return null;
-    return StudentEntity(
-        id: rows.first['id'] as int, name: rows.first['name'] as String);
+    final target = name.trim().toLowerCase();
+    for (final student in await loadStudents()) {
+      if (student.name.trim().toLowerCase() == target) return student;
+    }
+    return null;
   }
 
   Future<void> replaceStudentList(List<String> names) async {
-    final db = await _db.database;
-    final batch = db.batch();
-    batch.delete('students');
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (final name in names) {
-      if (name.trim().isEmpty) continue;
-      batch.insert(
-        'students',
-        {'name': name.trim(), 'created_at': now},
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
+    final document = await _read();
+    final seen = <String>{};
+    final students = <Map<String, dynamic>>[];
+    for (final raw in names) {
+      final name = raw.trim();
+      if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+      students.add({'id': _nextId(document, 'student'), 'name': name});
     }
-    await batch.commit(noResult: true);
+    document['students'] = students;
+    await _write(document);
   }
 
-  // ── Quizzes ───────────────────────────────────────────────────────────────
-
   Future<List<LocalQuizEntity>> loadQuizzes() async {
-    final db = await _db.database;
-    final rows = await db.query('quizzes', orderBy: 'created_at DESC');
-    return rows
-        .map((r) =>
-            LocalQuizEntity(id: r['id'] as int, name: r['name'] as String))
+    final quizzes = _maps((await _read())['quizzes'])
+        .map(
+          (value) => LocalQuizEntity(
+            id: (value['id'] as num).toInt(),
+            name: '${value['name']}',
+          ),
+        )
         .toList();
+    quizzes.sort((a, b) => b.id.compareTo(a.id));
+    return quizzes;
   }
 
   Future<LocalQuizEntity> saveQuiz(
-      String name, List<QuestionEntity> questions) async {
-    final db = await _db.database;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final quizId =
-        await db.insert('quizzes', {'name': name, 'created_at': now});
-    final batch = db.batch();
-    for (final q in questions) {
-      batch.insert('questions', {
-        'quiz_id': quizId,
-        'slot': q.slot,
-        'type': q.type,
-        'data': _encodeQuestion(q),
-      });
-    }
-    await batch.commit(noResult: true);
-    return LocalQuizEntity(id: quizId, name: name, questions: questions);
+    String name,
+    List<QuestionEntity> questions,
+  ) async {
+    final document = await _read();
+    final id = _nextId(document, 'quiz');
+    final quizzes = _maps(document['quizzes']);
+    quizzes.add({
+      'id': id,
+      'name': name,
+      'questions': questions.map(QuestionSerializer.encode).toList(),
+    });
+    document['quizzes'] = quizzes;
+    await _write(document);
+    return LocalQuizEntity(id: id, name: name, questions: questions);
   }
 
   Future<LocalQuizEntity?> loadQuizWithQuestions(int quizId) async {
-    final db = await _db.database;
-    final quizRows =
-        await db.query('quizzes', where: 'id = ?', whereArgs: [quizId]);
-    if (quizRows.isEmpty) return null;
-    final name = quizRows.first['name'] as String;
-    final qRows = await db.query(
-      'questions',
-      where: 'quiz_id = ?',
-      whereArgs: [quizId],
-      orderBy: 'slot ASC',
-    );
-    final questions = qRows.map(_decodeQuestion).toList();
-    return LocalQuizEntity(id: quizId, name: name, questions: questions);
+    for (final quiz in _maps((await _read())['quizzes'])) {
+      if ((quiz['id'] as num?)?.toInt() != quizId) continue;
+      final questions = (quiz['questions'] as List? ?? const [])
+          .whereType<String>()
+          .map(QuestionSerializer.decode)
+          .toList();
+      return LocalQuizEntity(
+        id: quizId,
+        name: '${quiz['name']}',
+        questions: questions,
+      );
+    }
+    return null;
   }
 
   Future<void> deleteQuiz(int quizId) async {
-    final db = await _db.database;
-    await db.delete('questions', where: 'quiz_id = ?', whereArgs: [quizId]);
-    await db.delete('quizzes', where: 'id = ?', whereArgs: [quizId]);
+    final document = await _read();
+    document['quizzes'] = _maps(document['quizzes'])
+        .where((value) => (value['id'] as num?)?.toInt() != quizId)
+        .toList();
+    document['sessions'] = _maps(document['sessions'])
+        .where((value) => (value['quizId'] as num?)?.toInt() != quizId)
+        .toList();
+    await _write(document);
   }
-
-  // ── Quiz Session ──────────────────────────────────────────────────────────
 
   Future<int> createSession(int quizId, String quizTitle) async {
-    final db = await _db.database;
-    return db.insert('quiz_sessions', {
-      'quiz_id': quizId,
-      'status': 'waiting',
-      'current_slot': 0,
-      'current_page': -1,
-      'total_pages': 0,
-      'duration_seconds': 30,
-      'start_on_first_response': 1,
-      'timer_started': 0,
-      'started_at': null,
-      'ends_at': null,
-      'round_id': '',
-      'quiz_title': quizTitle,
+    final document = await _read();
+    final id = _nextId(document, 'session');
+    final sessions = _maps(document['sessions']);
+    sessions.add({
+      'id': id,
+      'quizId': quizId,
+      'state': _stateToMap(
+        QuizStateEntity(
+          status: QuizStatus.waiting,
+          quizId: quizId,
+          quizTitle: quizTitle,
+        ),
+      ),
     });
+    document['sessions'] = sessions;
+    await _write(document);
+    return id;
   }
 
-  Future<void> updateSession(int sessionId, QuizStateEntity state) async {
-    final db = await _db.database;
-    await db.update(
-      'quiz_sessions',
-      {
-        'status': state.status.name,
-        'current_slot': state.currentSlot,
-        'current_page': state.currentPage,
-        'total_pages': state.totalPages,
-        'duration_seconds': state.durationSeconds,
-        'start_on_first_response': state.startOnFirstResponse ? 1 : 0,
-        'timer_started': state.timerStarted ? 1 : 0,
-        'started_at': state.startedAt?.millisecondsSinceEpoch,
-        'ends_at': state.endsAt?.millisecondsSinceEpoch,
-        'round_id': state.roundId,
-        'quiz_title': state.quizTitle,
-      },
-      where: 'id = ?',
-      whereArgs: [sessionId],
+  Future<void> updateSession(int sessionId, QuizStateEntity value) async {
+    final document = await _read();
+    final sessions = _maps(document['sessions']);
+    final index = sessions.indexWhere(
+      (item) => (item['id'] as num?)?.toInt() == sessionId,
     );
+    if (index < 0) return;
+    sessions[index]['state'] = _stateToMap(value);
+    document['sessions'] = sessions;
+    await _write(document);
   }
 
   Future<QuizStateEntity?> getSessionState(int sessionId) async {
-    final db = await _db.database;
-    final rows = await db.query(
-      'quiz_sessions',
-      where: 'id = ?',
-      whereArgs: [sessionId],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return _rowToState(rows.first);
+    for (final session in _maps((await _read())['sessions'])) {
+      if ((session['id'] as num?)?.toInt() == sessionId) {
+        return _stateFromMap(_map(session['state']));
+      }
+    }
+    return null;
   }
 
   Future<int?> getLatestSessionId(int quizId) async {
-    final db = await _db.database;
-    final rows = await db.query(
-      'quiz_sessions',
-      where: 'quiz_id = ?',
-      whereArgs: [quizId],
-      orderBy: 'id DESC',
-      limit: 1,
-      columns: ['id'],
-    );
-    return rows.isEmpty ? null : rows.first['id'] as int;
+    var latest = 0;
+    for (final session in _maps((await _read())['sessions'])) {
+      if ((session['quizId'] as num?)?.toInt() != quizId) continue;
+      latest = latest < (session['id'] as num).toInt()
+          ? (session['id'] as num).toInt()
+          : latest;
+    }
+    return latest == 0 ? null : latest;
   }
 
   Future<QuizStateEntity?> loadLatestSession(int quizId) async {
-    final db = await _db.database;
-    final rows = await db.query(
-      'quiz_sessions',
-      where: 'quiz_id = ?',
-      whereArgs: [quizId],
-      orderBy: 'id DESC',
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return _rowToState(rows.first);
+    final id = await getLatestSessionId(quizId);
+    return id == null ? null : getSessionState(id);
   }
-
-  QuizStateEntity _rowToState(Map<String, dynamic> r) {
-    final startedMs = r['started_at'] as int?;
-    final endsMs = r['ends_at'] as int?;
-    return QuizStateEntity(
-      status: _parseStatus(r['status'] as String? ?? 'waiting'),
-      currentSlot: r['current_slot'] as int? ?? 0,
-      currentPage: r['current_page'] as int? ?? -1,
-      totalPages: r['total_pages'] as int? ?? 0,
-      quizId: r['quiz_id'] as int? ?? 0,
-      courseId: 0,
-      quizTitle: r['quiz_title'] as String? ?? '',
-      roundId: r['round_id'] as String? ?? '',
-      durationSeconds: r['duration_seconds'] as int? ?? 30,
-      startOnFirstResponse: (r['start_on_first_response'] as int? ?? 1) == 1,
-      timerStarted: (r['timer_started'] as int? ?? 0) == 1,
-      startedAt: startedMs != null
-          ? DateTime.fromMillisecondsSinceEpoch(startedMs)
-          : null,
-      endsAt:
-          endsMs != null ? DateTime.fromMillisecondsSinceEpoch(endsMs) : null,
-    );
-  }
-
-  static QuizStatus _parseStatus(String s) => switch (s) {
-        'active' => QuizStatus.active,
-        'closed' => QuizStatus.closed,
-        'finished' => QuizStatus.finished,
-        _ => QuizStatus.waiting,
-      };
-
-  // ── Answers ───────────────────────────────────────────────────────────────
 
   Future<void> saveAnswer(AnswerRecordEntity answer) async {
-    final db = await _db.database;
-    await db.insert(
-      'answers',
-      {
-        'session_id': answer.sessionId,
-        'student_id': answer.studentId,
-        'question_slot': answer.questionSlot,
-        'round_id': answer.roundId,
-        'answer_data': jsonEncode(answer.answerData),
-        'is_correct': answer.isCorrect ? 1 : 0,
-        'score': answer.score,
-        'answered_at': answer.answeredAt.millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+    final document = await _read();
+    final answers = _maps(document['answers']);
+    answers.removeWhere(
+      (item) =>
+          (item['sessionId'] as num?)?.toInt() == answer.sessionId &&
+          (item['studentId'] as num?)?.toInt() == answer.studentId &&
+          (item['questionSlot'] as num?)?.toInt() == answer.questionSlot &&
+          item['roundId'] == answer.roundId,
     );
+    answers.add({
+      'id': _nextId(document, 'answer'),
+      'sessionId': answer.sessionId,
+      'studentId': answer.studentId,
+      'studentName': answer.studentName,
+      'questionSlot': answer.questionSlot,
+      'roundId': answer.roundId,
+      'answerData': answer.answerData,
+      'isCorrect': answer.isCorrect,
+      'score': answer.score,
+      'answeredAt': answer.answeredAt.toUtc().toIso8601String(),
+    });
+    document['answers'] = answers;
+    await _write(document);
   }
 
   Future<bool> hasStudentAnswered(
-      int sessionId, int studentId, int questionSlot, String roundId) async {
-    final db = await _db.database;
-    final rows = await db.query(
-      'answers',
-      where: 'session_id=? AND student_id=? AND question_slot=? AND round_id=?',
-      whereArgs: [sessionId, studentId, questionSlot, roundId],
-      limit: 1,
+    int sessionId,
+    int studentId,
+    int questionSlot,
+    String roundId,
+  ) async {
+    return _maps((await _read())['answers']).any(
+      (item) =>
+          (item['sessionId'] as num?)?.toInt() == sessionId &&
+          (item['studentId'] as num?)?.toInt() == studentId &&
+          (item['questionSlot'] as num?)?.toInt() == questionSlot &&
+          item['roundId'] == roundId,
     );
-    return rows.isNotEmpty;
   }
 
   Future<List<ScoreEntity>> loadScores(int sessionId) async {
-    final db = await _db.database;
-    final rows = await db.rawQuery('''
-      SELECT
-        s.id                                                      AS student_id,
-        s.name                                                    AS student_name,
-        SUM(a.score)                                              AS total_score,
-        SUM(a.is_correct)                                         AS correct_count,
-        COUNT(a.id)                                               AS total_answered,
-        GROUP_CONCAT(a.question_slot || ':' || a.round_id, '|')  AS pages_info
-      FROM answers a
-      JOIN students s ON s.id = a.student_id
-      WHERE a.session_id = ?
-      GROUP BY s.id
-      ORDER BY total_score DESC
-    ''', [sessionId]);
-
-    final result = <ScoreEntity>[];
-    for (var i = 0; i < rows.length; i++) {
-      final r = rows[i];
-      final pagesInfo = r['pages_info'] as String? ?? '';
-      final answeredPages = <int>[];
-      final answeredPageRounds = <int, String>{};
-      for (final part in pagesInfo.split('|')) {
-        final idx = part.indexOf(':');
-        if (idx > 0) {
-          final slot = int.tryParse(part.substring(0, idx));
-          if (slot != null) {
-            answeredPages.add(slot);
-            answeredPageRounds[slot] = part.substring(idx + 1);
-          }
-        }
-      }
-      result.add(ScoreEntity(
-        studentId: (r['student_id'] as int).toString(),
-        studentName: r['student_name'] as String,
-        score: (r['total_score'] as num?)?.toInt() ?? 0,
-        correctCount: (r['correct_count'] as num?)?.toInt() ?? 0,
-        totalAnswered: (r['total_answered'] as num?)?.toInt() ?? 0,
-        rank: i + 1,
-        answeredPages: answeredPages,
-        answeredPageRounds: answeredPageRounds,
-      ));
+    final totals = <int, Map<String, dynamic>>{};
+    for (final answer in _maps((await _read())['answers'])) {
+      if ((answer['sessionId'] as num?)?.toInt() != sessionId) continue;
+      final studentId = (answer['studentId'] as num?)?.toInt() ?? 0;
+      final total = totals.putIfAbsent(
+        studentId,
+        () => {
+          'name': '${answer['studentName'] ?? 'Aluno'}',
+          'score': 0,
+          'correct': 0,
+          'pages': <int>[],
+          'rounds': <int, String>{},
+        },
+      );
+      total['score'] =
+          (total['score'] as int) + ((answer['score'] as num?)?.toInt() ?? 0);
+      total['correct'] =
+          (total['correct'] as int) + (answer['isCorrect'] == true ? 1 : 0);
+      final page = (answer['questionSlot'] as num?)?.toInt() ?? 0;
+      (total['pages'] as List<int>).add(page);
+      (total['rounds'] as Map<int, String>)[page] =
+          '${answer['roundId'] ?? ''}';
     }
-    return result;
+    final entries = totals.entries.toList()
+      ..sort((a, b) =>
+          (b.value['score'] as int).compareTo(a.value['score'] as int));
+    return [
+      for (var index = 0; index < entries.length; index++)
+        ScoreEntity(
+          studentId: '${entries[index].key}',
+          studentName: entries[index].value['name'] as String,
+          score: entries[index].value['score'] as int,
+          correctCount: entries[index].value['correct'] as int,
+          totalAnswered: (entries[index].value['pages'] as List<int>).length,
+          rank: index + 1,
+          answeredPages: entries[index].value['pages'] as List<int>,
+          answeredPageRounds:
+              entries[index].value['rounds'] as Map<int, String>,
+        ),
+    ];
   }
 
   Future<void> deleteSessionAnswers(int sessionId) async {
-    final db = await _db.database;
-    await db.delete('answers', where: 'session_id=?', whereArgs: [sessionId]);
+    final document = await _read();
+    document['answers'] = _maps(document['answers'])
+        .where((item) => (item['sessionId'] as num?)?.toInt() != sessionId)
+        .toList();
+    await _write(document);
   }
 
-  // ── Question serialization ────────────────────────────────────────────────
+  Map<String, dynamic> _stateToMap(QuizStateEntity value) => {
+        'status': value.status.name,
+        'currentPage': value.currentPage,
+        'currentSlot': value.currentSlot,
+        'totalPages': value.totalPages,
+        'quizId': value.quizId,
+        'courseId': value.courseId,
+        'quizTitle': value.quizTitle,
+        'roundId': value.roundId,
+        'durationSeconds': value.durationSeconds,
+        'startOnFirstResponse': value.startOnFirstResponse,
+        'timerStarted': value.timerStarted,
+        'startedAt': value.startedAt?.toUtc().toIso8601String(),
+        'endsAt': value.endsAt?.toUtc().toIso8601String(),
+      };
 
-  String _encodeQuestion(QuestionEntity q) => QuestionSerializer.encode(q);
-
-  QuestionEntity _decodeQuestion(Map<String, dynamic> row) =>
-      QuestionSerializer.decode(row['data'] as String);
+  QuizStateEntity _stateFromMap(Map<String, dynamic> value) => QuizStateEntity(
+        status: switch ('${value['status']}') {
+          'active' => QuizStatus.active,
+          'closed' => QuizStatus.closed,
+          'finished' => QuizStatus.finished,
+          _ => QuizStatus.waiting,
+        },
+        currentPage: (value['currentPage'] as num?)?.toInt() ?? -1,
+        currentSlot: (value['currentSlot'] as num?)?.toInt() ?? 0,
+        totalPages: (value['totalPages'] as num?)?.toInt() ?? 0,
+        quizId: (value['quizId'] as num?)?.toInt() ?? 0,
+        courseId: (value['courseId'] as num?)?.toInt() ?? 0,
+        quizTitle: '${value['quizTitle'] ?? 'Quiz'}',
+        roundId: '${value['roundId'] ?? ''}',
+        durationSeconds: (value['durationSeconds'] as num?)?.toInt() ?? 30,
+        startOnFirstResponse: value['startOnFirstResponse'] == true,
+        timerStarted: value['timerStarted'] == true,
+        startedAt: value['startedAt'] is String
+            ? DateTime.tryParse(value['startedAt'] as String)
+            : null,
+        endsAt: value['endsAt'] is String
+            ? DateTime.tryParse(value['endsAt'] as String)
+            : null,
+      );
 }
