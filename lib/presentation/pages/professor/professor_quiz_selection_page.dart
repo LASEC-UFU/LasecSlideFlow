@@ -239,6 +239,13 @@ class _ProfessorQuizSelectionPageState
                               ),
                             ),
                             IconButton(
+                              icon: const Icon(Icons.slideshow_rounded,
+                                  color: AppTheme.textSecondary),
+                              tooltip: 'Abrir e editar PowerPoint',
+                              onPressed: () =>
+                                  context.push(AppRouter.pptxEditor),
+                            ),
+                            IconButton(
                               icon: const Icon(Icons.settings_outlined,
                                   color: AppTheme.textSecondary),
                               tooltip: 'Configurações',
@@ -282,6 +289,22 @@ class _ProfessorQuizSelectionPageState
                             ),
                           ),
                         ),
+
+                      Padding(
+                        padding: Responsive.horizontalPadding(context)
+                            .add(const EdgeInsets.only(top: 10)),
+                        child: OutlinedButton.icon(
+                          onPressed: () => context.push(AppRouter.pptxEditor),
+                          icon: const Icon(Icons.slideshow_rounded),
+                          label: const Text('Abrir apresentação (.pptx)'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 52),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
 
                       // ── Erro ────────────────────────────────────────────
                       if (prof.error != null)

@@ -8,6 +8,7 @@ import '../../presentation/pages/login_page.dart';
 import '../../presentation/pages/professor/professor_home_page.dart';
 import '../../presentation/pages/professor/professor_quiz_selection_page.dart';
 import '../../presentation/pages/professor/professor_setup_page.dart';
+import '../../presentation/pages/professor/pptx_editor_page.dart';
 import '../../presentation/pages/professor/ranking_page.dart';
 import '../../presentation/pages/student/student_lobby_page.dart';
 
@@ -18,6 +19,7 @@ class AppRouter {
   static const String professor = '/professor';
   static const String professorHome = '/professor';
   static const String professorRank = '/professor/rank';
+  static const String pptxEditor = '/professor/pptx-editor';
   static const String studentLobby = '/student/lobby';
   static const String guestQuestion = '/guest/question';
 
@@ -83,12 +85,12 @@ class AppRouter {
         GoRoute(
             path: professorSetup,
             builder: (_, state) => ProfessorSetupPage(
-                  showAllFields:
-                      state.uri.queryParameters.containsKey('force'),
+                  showAllFields: state.uri.queryParameters.containsKey('force'),
                 )),
         GoRoute(
             path: professorQuiz,
             builder: (_, __) => const ProfessorQuizSelectionPage()),
+        GoRoute(path: pptxEditor, builder: (_, __) => const PptxEditorPage()),
         GoRoute(
           path: professor,
           builder: (_, __) => const ProfessorHomePage(),
