@@ -76,6 +76,20 @@ class _ProfessorQuizSelectionPageState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await _fileImportService.pickTextFile(
+                    allowedExtensions: const ['xml'],
+                    dialogTitle: 'Escolher XML Moodle',
+                  );
+                  if (picked == null || !ctx.mounted) return;
+                  nameCtrl.text = picked.fileName;
+                  xmlCtrl.text = picked.content;
+                },
+                icon: const Icon(Icons.folder_open_rounded),
+                label: const Text('Escolher arquivo XML'),
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: nameCtrl,
                 style: TextStyle(color: ctx.appColors.textPrimary),
@@ -374,8 +388,8 @@ class _QuizCard extends StatelessWidget {
                 fontWeight: FontWeight.w700)),
         subtitle: Text(
           '${quiz.totalQuestions} questão(ões)',
-          style: TextStyle(
-              color: context.appColors.textSecondary, fontSize: 12),
+          style:
+              TextStyle(color: context.appColors.textSecondary, fontSize: 12),
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,

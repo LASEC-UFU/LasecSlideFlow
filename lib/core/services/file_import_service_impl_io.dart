@@ -1,17 +1,30 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+
 import 'file_import_service.dart';
 
 class IoFileImportService implements FileImportService {
   @override
-  bool get supportsNativePicker => false;
+  bool get supportsNativePicker => true;
 
   @override
   Future<ImportedTextFile?> pickTextFile({
     required List<String> allowedExtensions,
     String? dialogTitle,
   }) async {
-    return null;
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: allowedExtensions,
+      dialogTitle: dialogTitle,
+      withData: false,
+    );
+    if (result == null || result.files.isEmpty) return null;
+    final picked = result.files.first;
+    final path = picked.path;
+    if (path == null || path.isEmpty) return null;
+    final content = await File(path).readAsString();
+    return ImportedTextFile(fileName: picked.name, content: content);
   }
 
   @override

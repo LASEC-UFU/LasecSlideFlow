@@ -1,7 +1,7 @@
 name: lasec_slide_flow
 description: Quiz presencial offline – sem Moodle ou serviços de nuvem. Servidor HTTP local para sincronização em sala.
 publish_to: 'none'
-version: 2.0.5+6
+version: 2.0.6+7
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -26,6 +26,7 @@ dependencies:
   path: ^1.9.0
   cryptography: ^2.9.0
   flutter_secure_storage: ^10.3.4
+  file_picker: ^8.3.7
   # Servidor HTTP local (professor) + cliente HTTP (alunos via Wi-Fi)
   http: ^1.2.2
   crypto: ^3.0.7
