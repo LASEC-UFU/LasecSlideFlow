@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/material.dart' show Color;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/utils/pptx_quiz_marker.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_document_writer.dart';
@@ -76,6 +77,99 @@ void main() {
           .content,
       orderedEquals(const [1, 2, 3]),
     );
+  });
+
+  test('writes a new editable DrawingML text shape without flattening it', () {
+    final original = _pptx();
+    const originalShape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final created = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 1,
+      cyEmu: 1,
+      zOrder: 1,
+      presetGeometry: 'roundRect',
+      fill: SolidFill(Color(0xFF336699)),
+      paragraphs: [
+        TextParagraph(
+          runs: [
+            TextRun(
+                text: 'Novo texto',
+                props: RunProperties(fontSizePt: 24, bold: true))
+          ],
+          props: ParagraphProperties(),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [originalShape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final document = PresentationDocument(
+      source: source,
+      slides: [
+        PresentationSlide(
+          id: 'slide-0',
+          source: source.slides.single,
+          layers: [
+            PresentationLayer(
+                id: 'old',
+                content: originalShape,
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100),
+            PresentationLayer(
+                id: 'new',
+                content: created,
+                x: 200,
+                y: 100,
+                width: 300,
+                height: 120),
+          ],
+        ),
+      ],
+    );
+    final zip = ZipDecoder().decodeBytes(
+      PptxDocumentWriter().write(original: original, document: document),
+      verify: true,
+    );
+    final xml = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((f) => f.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final shapes = xml.descendants
+        .whereType<XmlElement>()
+        .where((e) => e.name.local == 'sp')
+        .toList();
+    expect(shapes, hasLength(2));
+    expect(
+        shapes.last.descendants
+            .whereType<XmlElement>()
+            .where((e) => e.name.local == 't')
+            .single
+            .innerText,
+        'Novo texto');
+    expect(
+        shapes.last.descendants
+            .whereType<XmlElement>()
+            .where((e) => e.name.local == 'prstGeom')
+            .single
+            .getAttribute('prst'),
+        'roundRect');
   });
 }
 
