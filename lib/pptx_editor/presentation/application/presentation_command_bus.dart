@@ -1146,34 +1146,7 @@ class PresentationCommandBus extends ChangeNotifier {
           if (e.content is! ShapeElement) {
             throw const CommandFailure('wrong_type', 'Selecione texto.');
           }
-          if (!a.keys.any((key) => key != 'slideId' && key != 'elementId')) {
-            throw const CommandFailure(
-                'invalid_input', 'Informe um estilo de texto.');
-          }
-          final changes = <String, Object?>{};
-          if (a.containsKey('fontSize')) {
-            changes['fontSizePt'] = _number(a, 'fontSize', min: 1, max: 400);
-          }
-          if (a.containsKey('color')) {
-            changes['color'] = _color(a, 'color').toARGB32();
-          }
-          for (final key in ['bold', 'italic', 'underline', 'strikethrough']) {
-            if (a.containsKey(key)) changes[key] = _bool(a, key);
-          }
-          if (a.containsKey('underline')) {
-            changes['underlineStyle'] = _bool(a, 'underline') ? 'sng' : 'none';
-          }
-          if (a.containsKey('strikethrough')) {
-            changes['doubleStrikethrough'] = false;
-          }
-          if (a.containsKey('fontFamily')) {
-            final family = _string(a, 'fontFamily').trim();
-            if (family.isEmpty) {
-              throw const CommandFailure(
-                  'invalid_input', 'Informe a família da fonte.');
-            }
-            changes['fontFamily'] = family;
-          }
+          final changes = _runStyleChanges(a);
           final map = Map<String, dynamic>.from(encodeNative(e.content) as Map);
           for (final paragraph in map['paragraphs'] as List) {
             for (final run in paragraph['runs'] as List) {
@@ -1562,6 +1535,7 @@ class PresentationCommandBus extends ChangeNotifier {
             ),
           );
         case 'table.updateCellRun':
+        case 'table.changeCellRunStyle':
         case 'table.fillEmptyCell':
         case 'table.setCellFill':
         case 'table.setCellFillAlpha':
@@ -1610,9 +1584,9 @@ class PresentationCommandBus extends ChangeNotifier {
             e = e.copyWith(content: table.copyWith(rows: rows));
             break;
           }
-          final value = _string(a, 'text', allowEmpty: true);
           final paragraphs = [...cell.paragraphs];
           if (c.name == 'table.fillEmptyCell') {
+            final value = _string(a, 'text', allowEmpty: true);
             if (paragraphs.any((paragraph) => paragraph.runs.isNotEmpty)) {
               throw const CommandFailure('invalid_input',
                   'A célula já contém texto; edite o trecho existente.');
@@ -1637,7 +1611,21 @@ class PresentationCommandBus extends ChangeNotifier {
             }
             final paragraph = paragraphs[paragraphIndex];
             final runs = [...paragraph.runs];
-            runs[runIndex] = TextRun(text: value, props: runs[runIndex].props);
+            final previous = runs[runIndex];
+            if (c.name == 'table.changeCellRunStyle') {
+              final props = Map<String, dynamic>.from(
+                  encodeNative(previous.props) as Map);
+              props.addAll(_runStyleChanges(a));
+              runs[runIndex] = TextRun(
+                text: previous.text,
+                props: decodeNative(props) as RunProperties,
+              );
+            } else {
+              runs[runIndex] = TextRun(
+                text: _string(a, 'text', allowEmpty: true),
+                props: previous.props,
+              );
+            }
             paragraphs[paragraphIndex] = TextParagraph(
                 runs: runs,
                 props: paragraph.props,
@@ -1892,6 +1880,47 @@ class PresentationCommandBus extends ChangeNotifier {
       );
     }
     return Color(0xff000000 | int.parse(value.substring(1), radix: 16));
+  }
+
+  Map<String, Object?> _runStyleChanges(Map<String, Object?> args) {
+    const keys = {
+      'fontSize',
+      'color',
+      'fontFamily',
+      'bold',
+      'italic',
+      'underline',
+      'strikethrough',
+    };
+    if (!args.keys.any(keys.contains)) {
+      throw const CommandFailure(
+          'invalid_input', 'Informe um estilo de texto.');
+    }
+    final changes = <String, Object?>{};
+    if (args.containsKey('fontSize')) {
+      changes['fontSizePt'] = _number(args, 'fontSize', min: 1, max: 400);
+    }
+    if (args.containsKey('color')) {
+      changes['color'] = _color(args, 'color').toARGB32();
+    }
+    for (final key in ['bold', 'italic', 'underline', 'strikethrough']) {
+      if (args.containsKey(key)) changes[key] = _bool(args, key);
+    }
+    if (args.containsKey('underline')) {
+      changes['underlineStyle'] = _bool(args, 'underline') ? 'sng' : 'none';
+    }
+    if (args.containsKey('strikethrough')) {
+      changes['doubleStrikethrough'] = false;
+    }
+    if (args.containsKey('fontFamily')) {
+      final family = _string(args, 'fontFamily').trim();
+      if (family.isEmpty) {
+        throw const CommandFailure(
+            'invalid_input', 'Informe a família da fonte.');
+      }
+      changes['fontFamily'] = family;
+    }
+    return changes;
   }
 
   String _string(

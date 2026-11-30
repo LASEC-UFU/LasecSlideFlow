@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart' show Color;
+
 import '../../models/pptx_models.dart';
 import 'animation_cue.dart';
 
@@ -140,6 +142,52 @@ class PresentationLayer {
                                     .paragraphs[p]
                                     .runs[r]
                                     .text,
+                                'fontSize': rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .props
+                                    .fontSizePt,
+                                'fontFamily': rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .props
+                                    .fontFamily,
+                                'color': switch (rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .props
+                                    .color) {
+                                  Color color =>
+                                    '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                                  _ => null,
+                                },
+                                'bold': rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .props
+                                    .bold,
+                                'italic': rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .props
+                                    .italic,
+                                'underline': rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .props
+                                    .underline,
+                                'strikethrough': rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .props
+                                    .strikethrough,
                               },
                           ],
                         },

@@ -273,6 +273,14 @@ class PresentationTools {
       'runIndex': 'integer',
       'text': 'string',
     },
+    'table.changeCellRunStyle': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'rowIndex': 'integer',
+      'cellIndex': 'integer',
+      'paragraphIndex': 'integer',
+      'runIndex': 'integer',
+    },
     'table.fillEmptyCell': {
       'slideId': 'string',
       'elementId': 'string',
@@ -396,6 +404,15 @@ class PresentationTools {
       'underline': 'boolean',
       'strikethrough': 'boolean',
       'fontFamily': 'string',
+    },
+    'table.changeCellRunStyle': {
+      'fontSize': 'number',
+      'color': 'string',
+      'fontFamily': 'string',
+      'bold': 'boolean',
+      'italic': 'boolean',
+      'underline': 'boolean',
+      'strikethrough': 'boolean',
     },
     'text.setLayout': {
       'horizontal': 'string',

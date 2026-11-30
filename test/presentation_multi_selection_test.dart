@@ -159,6 +159,22 @@ void main() {
         .cells
         .single;
     expect((filledCell.fill as SolidFill).color.toARGB32(), 0xff123456);
+    final style = find.byKey(
+        ValueKey('${bus.currentSlide!.layers.single.id}-cell-0-0-p0-r0-style'));
+    await tester.ensureVisible(style);
+    await tester.tap(style);
+    await tester.pumpAndSettle();
+    final bold = find.descendant(of: style, matching: find.text('Negrito'));
+    await tester.ensureVisible(bold);
+    await tester.tap(bold);
+    await tester.pumpAndSettle();
+    final styledCell = (bus.currentSlide!.layers.single.content as TableElement)
+        .rows
+        .single
+        .cells
+        .single;
+    expect(styledCell.paragraphs.single.runs.single.props.bold, false);
+    expect(styledCell.paragraphs.single.runs.single.text, 'Atualizado');
   });
   testWidgets('paragraph panel edits only the chosen paragraph',
       (tester) async {

@@ -60,6 +60,9 @@ principal. O gravador usa `gridSpan`, `rowSpan`, `hMerge` e `vMerge` em cada
 `a:tc`, preservando o texto das células cobertas para recuperá-lo ao separar.
 O teste reabre a tabela após cada uma das três gravações e confere a grade e
 o conteúdo de todas as células.
+O painel e o agente formatam cada trecho de texto de uma célula com fonte,
+tamanho, cor, negrito, itálico, sublinhado e tachado. O gravador altera o
+`a:rPr` correspondente sem reconstruir a tabela nem os trechos vizinhos.
 
 Grupos importados agora mantêm o ID nativo de cada filho e os IDs ancestrais
 separados. Texto e geometria dos filhos podem ser gravados no `p:grpSp` sem

@@ -2590,6 +2590,22 @@ class PptxDocumentWriter {
           body.children.add(paragraph);
           continue;
         }
+        if (_patchRuns(body, oldParagraphs, nextParagraphs)) {
+          continue;
+        }
+        for (var p = 0;
+            p < oldParagraphs.length && p < nextParagraphs.length;
+            p++) {
+          final oldRuns = oldParagraphs[p].runs;
+          final nextRuns = nextParagraphs[p].runs;
+          for (var r = 0; r < oldRuns.length && r < nextRuns.length; r++) {
+            if (jsonEncode(_runStyleWithoutHyperlink(oldRuns[r].props)) !=
+                jsonEncode(_runStyleWithoutHyperlink(nextRuns[r].props))) {
+              throw UnsupportedError(
+                  'O estilo deste trecho da tabela não pode ser gravado sem alterar o conteúdo nativo.');
+            }
+          }
+        }
         final xmlParagraphs = body.children
             .whereType<XmlElement>()
             .where((element) => element.localName == 'p')

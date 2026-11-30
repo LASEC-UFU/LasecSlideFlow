@@ -2917,6 +2917,88 @@ class _PresentationEditorState extends State<PresentationEditor> {
     });
   }
 
+  Widget _tableRunStyleFields(
+      PresentationLayer layer, int row, int cell, int paragraph, int run) {
+    final props = (layer.content as TableElement)
+        .rows[row]
+        .cells[cell]
+        .paragraphs[paragraph]
+        .runs[run]
+        .props;
+    void apply(Map<String, Object?> style) => _call(
+          'table.changeCellRunStyle',
+          {
+            ..._target(layer),
+            'rowIndex': row,
+            'cellIndex': cell,
+            'paragraphIndex': paragraph,
+            'runIndex': run,
+            ...style,
+          },
+        );
+    final color = props.color == null
+        ? '#000000'
+        : '#${(props.color!.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0')}';
+    return ExpansionTile(
+      key: ValueKey('${layer.id}-cell-$row-$cell-p$paragraph-r$run-style'),
+      title: Text('Formatar L${row + 1} C${cell + 1}, trecho ${run + 1}'),
+      children: [
+        _number(
+          layer,
+          'L${row + 1} C${cell + 1}, tamanho da fonte (pt)',
+          props.fontSizePt ?? 18,
+          (size) => apply({'fontSize': size}),
+        ),
+        TextFormField(
+          key: ValueKey(
+              '${layer.id}-cell-$row-$cell-family-${props.fontFamily}'),
+          initialValue: props.fontFamily ?? '',
+          enabled: !layer.locked,
+          decoration: const InputDecoration(labelText: 'Família da fonte'),
+          onFieldSubmitted: (value) => apply({'fontFamily': value}),
+        ),
+        TextFormField(
+          key: ValueKey('${layer.id}-cell-$row-$cell-color-$color'),
+          initialValue: color,
+          enabled: !layer.locked,
+          decoration:
+              const InputDecoration(labelText: 'Cor do texto (#RRGGBB)'),
+          onFieldSubmitted: (value) => apply({'color': value}),
+        ),
+        Wrap(
+          spacing: 6,
+          children: [
+            FilterChip(
+              label: const Text('Negrito'),
+              selected: props.bold,
+              onSelected:
+                  layer.locked ? null : (value) => apply({'bold': value}),
+            ),
+            FilterChip(
+              label: const Text('Itálico'),
+              selected: props.italic,
+              onSelected:
+                  layer.locked ? null : (value) => apply({'italic': value}),
+            ),
+            FilterChip(
+              label: const Text('Sublinhado'),
+              selected: props.underline,
+              onSelected:
+                  layer.locked ? null : (value) => apply({'underline': value}),
+            ),
+            FilterChip(
+              label: const Text('Tachado'),
+              selected: props.strikethrough,
+              onSelected: layer.locked
+                  ? null
+                  : (value) => apply({'strikethrough': value}),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _tableCellFields(PresentationLayer layer) {
     final table = layer.content as TableElement;
     final canRestructure = !table.rows.any((row) => row.cells.any((cell) =>
@@ -3078,21 +3160,26 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   for (var r = 0;
                       r < table.rows[row].cells[cell].paragraphs[p].runs.length;
                       r++)
-                    EditorTextField(
-                      key: ValueKey('${layer.id}-cell-$row-$cell-p$p-r$r'),
-                      value: table
-                          .rows[row].cells[cell].paragraphs[p].runs[r].text,
-                      enabled: !layer.locked,
-                      label:
-                          'L${row + 1} C${cell + 1}, parágrafo ${p + 1}, trecho ${r + 1}',
-                      onApply: (text) => _call('table.updateCellRun', {
-                        ..._target(layer),
-                        'rowIndex': row,
-                        'cellIndex': cell,
-                        'paragraphIndex': p,
-                        'runIndex': r,
-                        'text': text,
-                      }),
+                    Column(
+                      children: [
+                        EditorTextField(
+                          key: ValueKey('${layer.id}-cell-$row-$cell-p$p-r$r'),
+                          value: table
+                              .rows[row].cells[cell].paragraphs[p].runs[r].text,
+                          enabled: !layer.locked,
+                          label:
+                              'L${row + 1} C${cell + 1}, parágrafo ${p + 1}, trecho ${r + 1}',
+                          onApply: (text) => _call('table.updateCellRun', {
+                            ..._target(layer),
+                            'rowIndex': row,
+                            'cellIndex': cell,
+                            'paragraphIndex': p,
+                            'runIndex': r,
+                            'text': text,
+                          }),
+                        ),
+                        _tableRunStyleFields(layer, row, cell, p, r),
+                      ],
                     ),
       ],
     );

@@ -880,9 +880,25 @@ void main() {
           'text': 'Nova',
         })['ok'],
         true);
+    expect(
+        tools.call('table.changeCellRunStyle', {
+          ...target,
+          'rowIndex': 0,
+          'cellIndex': 0,
+          'paragraphIndex': 0,
+          'runIndex': 1,
+          'fontSize': 24,
+          'fontFamily': 'Aptos',
+          'color': '#123456',
+          'bold': true,
+          'underline': true,
+        })['ok'],
+        true);
     final cells =
         bus.currentSlide!.layers.single.describe()['tableCells'] as List;
     expect(cells[0]['paragraphs'][0]['runs'][1]['text'], ' três');
+    expect(cells[0]['paragraphs'][0]['runs'][1]['fontSize'], 24);
+    expect(cells[0]['paragraphs'][0]['runs'][1]['color'], '#123456');
     final output =
         PptxDocumentWriter().write(original: original, document: bus.document);
     final written = XmlDocument.parse(utf8.decode(ZipDecoder()
@@ -897,6 +913,20 @@ void main() {
     expect(nativeCells, hasLength(2));
     expect(nativeCells[0].innerText, contains('Um três'));
     expect(nativeCells[1].innerText, contains('Nova'));
+    final styledRun = nativeCells[0]
+        .descendants
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'r')
+        .last;
+    final styledProperties = styledRun.children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'rPr');
+    expect(styledProperties.getAttribute('sz'), '2400');
+    expect(styledProperties.getAttribute('b'), '1');
+    expect(styledProperties.getAttribute('i'), '1');
+    expect(styledProperties.getAttribute('u'), 'sng');
+    expect(styledProperties.toXmlString(), contains('val="123456"'));
+    expect(styledProperties.toXmlString(), contains('typeface="Aptos"'));
     expect(
         nativeCells[0].descendants.whereType<XmlElement>().any((element) =>
             element.name.local == 'rPr' && element.getAttribute('i') == '1'),
@@ -911,6 +941,14 @@ void main() {
         reopened.slides.single.elements.whereType<TableElement>().single;
     expect(reopenedTable.rows.single.cells[0].paragraphs.single.runs.last.text,
         ' três');
+    final reopenedProps =
+        reopenedTable.rows.single.cells[0].paragraphs.single.runs.last.props;
+    expect(reopenedProps.fontSizePt, 24);
+    expect(reopenedProps.color?.toARGB32(), 0xff123456);
+    expect(reopenedProps.fontFamily, 'Aptos');
+    expect(reopenedProps.bold, true);
+    expect(reopenedProps.italic, true);
+    expect(reopenedProps.underline, true);
     expect(
         reopenedTable.rows.single.cells[1].paragraphs.single.runs.single.text,
         'Nova');
