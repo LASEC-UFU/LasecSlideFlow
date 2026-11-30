@@ -189,6 +189,10 @@ descritos logo abaixo; os itens não corrigidos continuam como requisitos.
 - A área de transferência interna agora oferece copiar, recortar e colar no mesmo slide ou entre slides da apresentação por botões, Ctrl+C/X/V ou agente. Recorte e colagem entram no histórico como operações atômicas; imagens importadas copiadas foram exportadas e reabertas como `p:pic` com a mídia original. A colagem entre slides copia o nó OOXML nativo e remapeia as relações de mídia e outros recursos; imagem e texto formatado foram exportados e reabertos em PPTX real.
 - Cada parágrafo agora permite editar espaçamentos, recuos, nível de lista, marcador de caractere e numeração pelo painel ou pelo agente. O escritor atualiza `a:pPr` sem reconstruir runs, hyperlinks ou campos; um PPTX real foi reaberto com essas propriedades. Marcadores de imagem importados são preservados enquanto sua formatação não for substituída; a criação de novos marcadores de imagem ainda não está implementada.
 - O painel de texto e o agente agora ajustam alinhamento horizontal e vertical, quebra de linha e margens internas. O escritor altera `a:pPr/@algn` e `a:bodyPr` diretamente, preservando hyperlinks e campos nativos. Um PPTX real foi salvo e reaberto com essas propriedades.
+- A orientação do texto dentro da forma também pode ser alterada entre
+  horizontal, vertical 90° e vertical 270° pelo painel e por `text.setLayout`.
+  A alteração grava `a:bodyPr/@vert` sem girar a forma; a exportação e a
+  reabertura foram verificadas em PPTX real.
 - A seleção múltipla pode ser feita com Shift/Ctrl+clique ou por área de arraste no canvas. O movimento dos objetos desbloqueados preserva as distâncias entre eles, mantém os bloqueados no lugar e entra no histórico como uma única operação. O agente usa `element.selectMany` e `element.moveSelection` sobre o mesmo barramento.
 - O recorte de imagens agora pode ser ajustado por quatro porcentagens no
   painel ou por `image.setCrop` ao agente. O gravador atualiza `a:srcRect`

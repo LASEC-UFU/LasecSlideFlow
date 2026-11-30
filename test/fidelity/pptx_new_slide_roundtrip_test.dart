@@ -303,6 +303,7 @@ void main() {
           'elementId': layer.id,
           'horizontal': 'right',
           'vertical': 'middle',
+          'orientation': 'vert270',
           'wrap': false,
           'marginLeftPt': 3,
           'marginTopPt': 2,
@@ -319,6 +320,7 @@ void main() {
     expect(edited.paragraphs.every((p) => p.props.alignment == TextAlign.right),
         true);
     expect(edited.bodyProps.vertAlign, VerticalAlignment.middle);
+    expect(edited.bodyProps.vert, 'vert270');
     expect(edited.bodyProps.wordWrap, false);
     expect(edited.bodyProps.insetLeftEmu, 38100);
     expect(edited.bodyProps.insetTopEmu, 25400);

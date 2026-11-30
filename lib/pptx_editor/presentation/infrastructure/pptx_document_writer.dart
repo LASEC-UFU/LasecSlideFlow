@@ -1416,7 +1416,7 @@ class PptxDocumentWriter {
       VerticalAlignment.middle => 'ctr',
       VerticalAlignment.bottom => 'b',
     };
-    return '<a:bodyPr anchor="$anchor" wrap="${props.wordWrap ? 'square' : 'none'}" '
+    return '<a:bodyPr anchor="$anchor" vert="${_escape(props.vert)}" wrap="${props.wordWrap ? 'square' : 'none'}" '
         'lIns="${props.insetLeftEmu.round()}" '
         'rIns="${props.insetRightEmu.round()}" '
         'tIns="${props.insetTopEmu.round()}" '
@@ -2674,6 +2674,7 @@ class PptxDocumentWriter {
     final before = original is ShapeElement ? original : null;
     if (before != null &&
         content.bodyProps.vertAlign == before.bodyProps.vertAlign &&
+        content.bodyProps.vert == before.bodyProps.vert &&
         content.bodyProps.wordWrap == before.bodyProps.wordWrap &&
         content.bodyProps.insetLeftEmu == before.bodyProps.insetLeftEmu &&
         content.bodyProps.insetRightEmu == before.bodyProps.insetRightEmu &&
@@ -2708,6 +2709,9 @@ class PptxDocumentWriter {
             VerticalAlignment.middle => 'ctr',
             VerticalAlignment.bottom => 'b',
           });
+    }
+    if (previous == null || props.vert != previous.vert) {
+      bodyPr.setAttribute('vert', props.vert);
     }
     if (previous == null || props.wordWrap != previous.wordWrap) {
       bodyPr.setAttribute('wrap', props.wordWrap ? 'square' : 'none');

@@ -1162,6 +1162,14 @@ class PresentationCommandBus extends ChangeNotifier {
             }
             body['vertAlign'] = vertical;
           }
+          if (a.containsKey('orientation')) {
+            final orientation = _string(a, 'orientation');
+            if (!const {'horz', 'vert', 'vert270'}.contains(orientation)) {
+              throw const CommandFailure(
+                  'invalid_input', 'Orientação do texto inválida.');
+            }
+            body['vert'] = orientation;
+          }
           if (a.containsKey('wrap')) {
             body['wordWrap'] = _bool(a, 'wrap');
           }

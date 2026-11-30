@@ -173,6 +173,7 @@ class PresentationLayer {
         'textLayout': switch (content) {
           ShapeElement(:final bodyProps) => {
               'vertical': bodyProps.vertAlign.name,
+              'orientation': bodyProps.vert,
               'wrap': bodyProps.wordWrap,
               'marginLeftPt': bodyProps.insetLeftEmu / 12700,
               'marginRightPt': bodyProps.insetRightEmu / 12700,

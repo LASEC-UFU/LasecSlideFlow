@@ -3046,6 +3046,23 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   if (value != null) apply('vertical', value);
                 },
         ),
+        DropdownButtonFormField<String>(
+          key: ValueKey('${layer.id}-orientation-${body.vert}'),
+          initialValue: const {'horz', 'vert', 'vert270'}.contains(body.vert)
+              ? body.vert
+              : null,
+          decoration: const InputDecoration(labelText: 'Orientação do texto'),
+          items: const [
+            DropdownMenuItem(value: 'horz', child: Text('Horizontal')),
+            DropdownMenuItem(value: 'vert', child: Text('Vertical 90°')),
+            DropdownMenuItem(value: 'vert270', child: Text('Vertical 270°')),
+          ],
+          onChanged: layer.locked
+              ? null
+              : (value) {
+                  if (value != null) apply('orientation', value);
+                },
+        ),
         SwitchListTile(
           title: const Text('Quebrar texto na caixa'),
           value: body.wordWrap,

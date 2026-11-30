@@ -1765,7 +1765,7 @@ void main() {
           props: ParagraphProperties(),
         ),
       ],
-      bodyProps: TextBodyProperties(),
+      bodyProps: TextBodyProperties(vert: 'vert'),
     );
     final source = PresentationData(
       slides: const [
@@ -1841,6 +1841,9 @@ void main() {
             element.getAttribute('Id') == relationId);
     expect(relation.getAttribute('Target'), 'https://example.org/a?x=1&y=2');
     expect(relation.getAttribute('TargetMode'), 'External');
+    expect(shapes.last.descendants.whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'bodyPr')
+        .getAttribute('vert'), 'vert');
   });
 
   test('writes a new image as media, relationship and native picture', () {

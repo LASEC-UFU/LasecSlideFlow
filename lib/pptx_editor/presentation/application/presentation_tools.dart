@@ -343,6 +343,7 @@ class PresentationTools {
     'text.setLayout': {
       'horizontal': 'string',
       'vertical': 'string',
+      'orientation': 'string',
       'wrap': 'boolean',
       'marginLeftPt': 'number',
       'marginRightPt': 'number',
