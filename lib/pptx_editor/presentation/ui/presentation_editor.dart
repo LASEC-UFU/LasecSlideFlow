@@ -2337,6 +2337,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   .paragraphs
                   .any((paragraph) => paragraph.runs.isNotEmpty))
             _richTextFields(e),
+          if (e.content is TableElement) _tableCellFields(e),
           if (e.content is ShapeElement &&
               (e.content as ShapeElement).paragraphs.isNotEmpty)
             _textStyle(e),
@@ -2560,6 +2561,60 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 ),
               ],
             ),
+      ],
+    );
+  }
+
+  Widget _tableCellFields(PresentationLayer layer) {
+    final table = layer.content as TableElement;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text('Texto das células da tabela'),
+        ),
+        for (var row = 0; row < table.rows.length; row++)
+          for (var cell = 0; cell < table.rows[row].cells.length; cell++)
+            if (!table.rows[row].cells[cell].hMerge &&
+                !table.rows[row].cells[cell].vMerge)
+              if (table.rows[row].cells[cell].paragraphs
+                  .every((paragraph) => paragraph.runs.isEmpty))
+                EditorTextField(
+                  key: ValueKey('${layer.id}-cell-$row-$cell-empty'),
+                  value: '',
+                  enabled: !layer.locked,
+                  label: 'Linha ${row + 1}, célula ${cell + 1}',
+                  onApply: (text) => _call('table.fillEmptyCell', {
+                    ..._target(layer),
+                    'rowIndex': row,
+                    'cellIndex': cell,
+                    'text': text,
+                  }),
+                )
+              else
+                for (var p = 0;
+                    p < table.rows[row].cells[cell].paragraphs.length;
+                    p++)
+                  for (var r = 0;
+                      r < table.rows[row].cells[cell].paragraphs[p].runs.length;
+                      r++)
+                    EditorTextField(
+                      key: ValueKey('${layer.id}-cell-$row-$cell-p$p-r$r'),
+                      value: table
+                          .rows[row].cells[cell].paragraphs[p].runs[r].text,
+                      enabled: !layer.locked,
+                      label:
+                          'L${row + 1} C${cell + 1}, parágrafo ${p + 1}, trecho ${r + 1}',
+                      onApply: (text) => _call('table.updateCellRun', {
+                        ..._target(layer),
+                        'rowIndex': row,
+                        'cellIndex': cell,
+                        'paragraphIndex': p,
+                        'runIndex': r,
+                        'text': text,
+                      }),
+                    ),
       ],
     );
   }

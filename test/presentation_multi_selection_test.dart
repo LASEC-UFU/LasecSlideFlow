@@ -7,6 +7,70 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/presentation_editor.dart';
 
 void main() {
+  testWidgets('table cell panel edits a native text run', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const table = TableElement(
+      xEmu: 100,
+      yEmu: 100,
+      cxEmu: 400,
+      cyEmu: 160,
+      zOrder: 0,
+      shapeId: 7,
+      rows: [
+        SlideTableRow(heightEmu: 160, cells: [
+          SlideTableCell(paragraphs: [
+            TextParagraph(
+              runs: [
+                TextRun(text: 'Original', props: RunProperties(bold: true))
+              ],
+              props: ParagraphProperties(),
+            )
+          ]),
+        ])
+      ],
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [table])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    await tester.pumpWidget(MaterialApp(home: PresentationEditor(bus: bus)));
+    bus.selectElements([bus.currentSlide!.layers.single.id]);
+    await tester.pumpAndSettle();
+    final field = find.byKey(
+        ValueKey('${bus.currentSlide!.layers.single.id}-cell-0-0-p0-r0'));
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.descendant(of: field, matching: find.byType(TextField)),
+        'Atualizado');
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<TextButton>(
+                find.descendant(of: field, matching: find.byType(TextButton)))
+            .onPressed,
+        isNotNull);
+    await tester
+        .tap(find.descendant(of: field, matching: find.text('Aplicar texto')));
+    await tester.pumpAndSettle();
+    expect(bus.history.length, 1);
+    final cell = (bus.currentSlide!.layers.single.content as TableElement)
+        .rows
+        .single
+        .cells
+        .single;
+    expect(cell.paragraphs.single.runs.single.text, 'Atualizado');
+    expect(cell.paragraphs.single.runs.single.props.bold, true);
+  });
   testWidgets('paragraph panel edits only the chosen paragraph',
       (tester) async {
     tester.view.physicalSize = const Size(1600, 900);

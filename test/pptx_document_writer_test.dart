@@ -7,11 +7,124 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/utils/pptx_quiz_marker.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_document_writer.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_output_validator.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_tools.dart';
+import 'package:lasec_slide_flow/pptx_editor/parsers/pptx_parser.dart';
 import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
 import 'package:xml/xml.dart';
 
 void main() {
+  test('edits native table runs and fills an empty cell without flattening',
+      () {
+    final base = _pptx();
+    final slidePath = 'ppt/slides/slide1.xml';
+    final slideSource = utf8.decode(ZipDecoder()
+        .decodeBytes(base)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>);
+    const nativeTable =
+        '''<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="7" name="Tabela"/></p:nvGraphicFramePr><p:xfrm><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="200"/><a:gridCol w="200"/></a:tblGrid><a:tr h="100"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr b="1"/><a:t>Um</a:t></a:r><a:r><a:rPr i="1"/><a:t xml:space="preserve"> dois</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill></a:tcPr></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>''';
+    final slide = slideSource.replaceFirst(
+        RegExp(r'<p:sp>.*?</p:sp>', dotAll: true), nativeTable);
+    final original = _replacePart(base, slidePath, slide);
+    const table = TableElement(
+      xEmu: 1,
+      yEmu: 2,
+      cxEmu: 3,
+      cyEmu: 4,
+      zOrder: 0,
+      shapeId: 7,
+      rows: [
+        SlideTableRow(heightEmu: 100, cells: [
+          SlideTableCell(paragraphs: [
+            TextParagraph(
+              runs: [
+                TextRun(text: 'Um', props: RunProperties(bold: true)),
+                TextRun(text: ' dois', props: RunProperties(italic: true)),
+              ],
+              props: ParagraphProperties(),
+            )
+          ]),
+          SlideTableCell(paragraphs: [
+            TextParagraph(
+              runs: [],
+              props: ParagraphProperties(),
+            )
+          ]),
+        ])
+      ],
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [table])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final target = {
+      'slideId': bus.currentSlideId!,
+      'elementId': bus.currentSlide!.layers.single.id,
+    };
+    expect(
+        tools.call('table.updateCellRun', {
+          ...target,
+          'rowIndex': 0,
+          'cellIndex': 0,
+          'paragraphIndex': 0,
+          'runIndex': 1,
+          'text': ' três',
+        })['ok'],
+        true);
+    expect(
+        tools.call('table.fillEmptyCell', {
+          ...target,
+          'rowIndex': 0,
+          'cellIndex': 1,
+          'text': 'Nova',
+        })['ok'],
+        true);
+    final cells =
+        bus.currentSlide!.layers.single.describe()['tableCells'] as List;
+    expect(cells[0]['paragraphs'][0]['runs'][1]['text'], ' três');
+    final output =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final written = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(output)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>));
+    final nativeCells = written.descendants
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'tc')
+        .toList();
+    expect(nativeCells, hasLength(2));
+    expect(nativeCells[0].innerText, contains('Um três'));
+    expect(nativeCells[1].innerText, contains('Nova'));
+    expect(
+        nativeCells[0].descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'rPr' && element.getAttribute('i') == '1'),
+        true);
+    expect(
+        nativeCells[0].descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'srgbClr' &&
+            element.getAttribute('val') == 'ABCDEF'),
+        true);
+    final reopened = PptxParser().parse(output);
+    final reopenedTable =
+        reopened.slides.single.elements.whereType<TableElement>().single;
+    expect(reopenedTable.rows.single.cells[0].paragraphs.single.runs.last.text,
+        ' três');
+    expect(
+        reopenedTable.rows.single.cells[1].paragraphs.single.runs.single.text,
+        'Nova');
+  });
   test('validates slide manifest and XML before PPTX export', () {
     final validator = PptxOutputValidator();
     expect(

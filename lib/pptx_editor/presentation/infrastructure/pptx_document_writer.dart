@@ -122,6 +122,7 @@ class PptxDocumentWriter {
             }
           }
           _applyContent(clone, layer.content, originalContent: originalContent);
+          _applyTableContent(clone, layer.content, originalContent);
           nextRelationId = _applyRunHyperlinks(
               clone, layer.content, originalContent, rels, nextRelationId);
           _applyTextLayout(clone, layer.content, originalContent);
@@ -220,6 +221,7 @@ class PptxDocumentWriter {
           }
         }
         _applyContent(node, layer.content, originalContent: originalContent);
+        _applyTableContent(node, layer.content, originalContent);
         nextRelationId = _applyRunHyperlinks(
             node, layer.content, originalContent, rels, nextRelationId);
         _applyTextLayout(node, layer.content, originalContent);
@@ -1763,6 +1765,119 @@ class PptxDocumentWriter {
       final element = fragment.rootElement.childElements.single;
       element.remove();
       body.children.add(element);
+    }
+  }
+
+  void _applyTableContent(
+      XmlElement node, SlideElement content, SlideElement? original) {
+    if (content is! TableElement || original is! TableElement) return;
+    final table = _descendants(node, 'tbl').firstOrNull;
+    if (table == null) {
+      throw const FormatException('Tabela nativa ausente no PPTX.');
+    }
+    final xmlRows = table.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'tr')
+        .toList();
+    if (original.rows.length != content.rows.length ||
+        xmlRows.length != content.rows.length) {
+      throw const FormatException('Estrutura de linhas da tabela divergente.');
+    }
+    for (var row = 0; row < content.rows.length; row++) {
+      final xmlCells = xmlRows[row]
+          .children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'tc')
+          .toList();
+      final oldCells = original.rows[row].cells;
+      final nextCells = content.rows[row].cells;
+      if (oldCells.length != nextCells.length ||
+          xmlCells.length != nextCells.length) {
+        throw const FormatException(
+            'Estrutura de células da tabela divergente.');
+      }
+      for (var cell = 0; cell < nextCells.length; cell++) {
+        final oldParagraphs = oldCells[cell].paragraphs;
+        final nextParagraphs = nextCells[cell].paragraphs;
+        final oldEmpty = oldParagraphs.every((p) => p.runs.isEmpty);
+        final addedToEmpty = oldEmpty &&
+            nextParagraphs.length == 1 &&
+            nextParagraphs.single.runs.length == 1;
+        var body = xmlCells[cell]
+            .children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'txBody')
+            .firstOrNull;
+        if (body == null && addedToEmpty) {
+          body = XmlDocument.parse(
+                  '<a:txBody xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:bodyPr/><a:lstStyle/></a:txBody>')
+              .rootElement;
+          body.remove();
+          xmlCells[cell].children.insert(0, body);
+        }
+        if (body == null) {
+          if (nextParagraphs.any((p) => p.runs.isNotEmpty)) {
+            throw const FormatException('Texto nativo da célula ausente.');
+          }
+          continue;
+        }
+        if (addedToEmpty) {
+          for (final paragraph in body.children
+              .whereType<XmlElement>()
+              .where((element) => element.localName == 'p')
+              .toList()) {
+            paragraph.remove();
+          }
+          final fragment = XmlDocument.parse(
+              '<root xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${_paragraphXml(nextParagraphs.single)}</root>');
+          final paragraph = fragment.rootElement.childElements.single;
+          paragraph.remove();
+          body.children.add(paragraph);
+          continue;
+        }
+        final xmlParagraphs = body.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'p')
+            .toList();
+        if (oldParagraphs.length != nextParagraphs.length ||
+            xmlParagraphs.length != nextParagraphs.length) {
+          throw const FormatException('Parágrafos da célula divergentes.');
+        }
+        for (var p = 0; p < nextParagraphs.length; p++) {
+          final oldRuns = oldParagraphs[p].runs;
+          final nextRuns = nextParagraphs[p].runs;
+          if (oldRuns.length != nextRuns.length) {
+            throw const FormatException('Trechos da célula divergentes.');
+          }
+          final xmlRuns = xmlParagraphs[p]
+              .children
+              .whereType<XmlElement>()
+              .where((element) =>
+                  const {'r', 'fld', 'br'}.contains(element.localName))
+              .toList();
+          if (xmlRuns.length < nextRuns.length) {
+            throw const FormatException('Trechos nativos da célula ausentes.');
+          }
+          for (var run = 0; run < nextRuns.length; run++) {
+            if (oldRuns[run].text == nextRuns[run].text) continue;
+            final textNode = xmlRuns[run]
+                .children
+                .whereType<XmlElement>()
+                .where((element) => element.localName == 't')
+                .firstOrNull;
+            if (textNode == null || textNode.innerText != oldRuns[run].text) {
+              throw const FormatException('Texto nativo da célula divergente.');
+            }
+            textNode.children
+              ..clear()
+              ..add(XmlText(nextRuns[run].text));
+            if (nextRuns[run].text.startsWith(' ') ||
+                nextRuns[run].text.endsWith(' ')) {
+              textNode.setAttribute('xml:space', 'preserve');
+            }
+          }
+        }
+      }
     }
   }
 

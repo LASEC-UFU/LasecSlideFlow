@@ -35,6 +35,17 @@ A seleção múltipla permite alinhar por borda ou centro e distribuir objetos n
 dois eixos. A interface e o agente usam os mesmos comandos, com uma única etapa
 de undo. A exportação conserva os objetos nativos e altera apenas sua geometria.
 
+O texto de trechos em células de tabelas importadas pode ser alterado sem
+reconstruir a tabela. Células vazias podem receber texto. O round-trip de um
+PPTX com dois tipos de célula confirma que estilos e preenchimento vizinhos
+permanecem nativos.
+
+Grupos importados exigem refatoração antes da edição fiel: o parser atualmente
+achata os filhos em camadas e atribui a todos o ID do grupo. O gravador não
+localiza esses filhos pelo ID e uma alteração no canvas pode não aparecer no
+PPTX exportado. Agrupar, desagrupar e editar filhos com geometria de grupo
+permanecem pendentes.
+
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.
 - Seleção, arraste, redimensionamento, rotação, camadas, bloqueio,

@@ -1001,6 +1001,67 @@ class PresentationCommandBus extends ChangeNotifier {
             endProps: paragraph.endProps,
           );
           e = e.copyWith(content: shape.copyWith(paragraphs: paragraphs));
+        case 'table.updateCellRun':
+        case 'table.fillEmptyCell':
+          if (e.content is! TableElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma tabela.');
+          }
+          final table = e.content as TableElement;
+          final rowIndex = a['rowIndex'];
+          final cellIndex = a['cellIndex'];
+          if (rowIndex is! int ||
+              rowIndex < 0 ||
+              rowIndex >= table.rows.length ||
+              cellIndex is! int ||
+              cellIndex < 0 ||
+              cellIndex >= table.rows[rowIndex].cells.length) {
+            throw const CommandFailure('invalid_input', 'Célula inválida.');
+          }
+          final rows = [...table.rows];
+          final row = rows[rowIndex];
+          final cells = [...row.cells];
+          final cell = cells[cellIndex];
+          if (cell.hMerge || cell.vMerge) {
+            throw const CommandFailure(
+                'invalid_input', 'Edite a célula principal da mesclagem.');
+          }
+          final value = _string(a, 'text', allowEmpty: true);
+          final paragraphs = [...cell.paragraphs];
+          if (c.name == 'table.fillEmptyCell') {
+            if (paragraphs.any((paragraph) => paragraph.runs.isNotEmpty)) {
+              throw const CommandFailure('invalid_input',
+                  'A célula já contém texto; edite o trecho existente.');
+            }
+            paragraphs
+              ..clear()
+              ..add(TextParagraph(
+                runs: [TextRun(text: value, props: RunProperties.empty)],
+                props: const ParagraphProperties(),
+              ));
+          } else {
+            final paragraphIndex = a['paragraphIndex'];
+            final runIndex = a['runIndex'];
+            if (paragraphIndex is! int ||
+                paragraphIndex < 0 ||
+                paragraphIndex >= paragraphs.length ||
+                runIndex is! int ||
+                runIndex < 0 ||
+                runIndex >= paragraphs[paragraphIndex].runs.length) {
+              throw const CommandFailure(
+                  'invalid_input', 'Trecho da célula inválido.');
+            }
+            final paragraph = paragraphs[paragraphIndex];
+            final runs = [...paragraph.runs];
+            runs[runIndex] = TextRun(text: value, props: runs[runIndex].props);
+            paragraphs[paragraphIndex] = TextParagraph(
+                runs: runs,
+                props: paragraph.props,
+                endProps: paragraph.endProps);
+          }
+          cells[cellIndex] = cell.copyWith(paragraphs: paragraphs);
+          rows[rowIndex] =
+              SlideTableRow(cells: cells, heightEmu: row.heightEmu);
+          e = e.copyWith(content: table.copyWith(rows: rows));
         case 'text.setHyperlink':
           if (e.content is! ShapeElement) {
             throw const CommandFailure(

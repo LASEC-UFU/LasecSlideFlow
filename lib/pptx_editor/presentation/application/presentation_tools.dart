@@ -203,6 +203,22 @@ class PresentationTools {
       'runIndex': 'integer',
       'url': 'string',
     },
+    'table.updateCellRun': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'rowIndex': 'integer',
+      'cellIndex': 'integer',
+      'paragraphIndex': 'integer',
+      'runIndex': 'integer',
+      'text': 'string',
+    },
+    'table.fillEmptyCell': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'rowIndex': 'integer',
+      'cellIndex': 'integer',
+      'text': 'string',
+    },
     'element.move': {
       'slideId': 'string',
       'elementId': 'string',

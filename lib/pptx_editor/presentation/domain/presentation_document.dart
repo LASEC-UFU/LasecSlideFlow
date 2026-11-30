@@ -86,6 +86,45 @@ class PresentationLayer {
         'locked': locked,
         'nativeSourceSlideIndex': nativeSourceSlideIndex,
         'text': text,
+        'tableCells': switch (content) {
+          TableElement(:final rows) => [
+              for (var row = 0; row < rows.length; row++)
+                for (var cell = 0; cell < rows[row].cells.length; cell++)
+                  {
+                    'rowIndex': row,
+                    'cellIndex': cell,
+                    'hMerge': rows[row].cells[cell].hMerge,
+                    'vMerge': rows[row].cells[cell].vMerge,
+                    'paragraphs': [
+                      for (var p = 0;
+                          p < rows[row].cells[cell].paragraphs.length;
+                          p++)
+                        {
+                          'index': p,
+                          'runs': [
+                            for (var r = 0;
+                                r <
+                                    rows[row]
+                                        .cells[cell]
+                                        .paragraphs[p]
+                                        .runs
+                                        .length;
+                                r++)
+                              {
+                                'index': r,
+                                'text': rows[row]
+                                    .cells[cell]
+                                    .paragraphs[p]
+                                    .runs[r]
+                                    .text,
+                              },
+                          ],
+                        },
+                    ],
+                  },
+            ],
+          _ => null,
+        },
         'paragraphs': switch (content) {
           ShapeElement(:final paragraphs) => [
               for (var p = 0; p < paragraphs.length; p++)

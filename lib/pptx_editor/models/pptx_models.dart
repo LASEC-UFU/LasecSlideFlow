@@ -505,6 +505,7 @@ class TableElement extends SlideElement {
     bool? hidden,
     String? commandText,
     bool clearCommandText = false,
+    List<SlideTableRow>? rows,
   }) =>
       TableElement(
         xEmu: xEmu ?? this.xEmu,
@@ -518,7 +519,7 @@ class TableElement extends SlideElement {
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
         effects: effects,
-        rows: rows,
+        rows: rows ?? this.rows,
         colWidthsEmu: colWidthsEmu,
       );
 }
@@ -577,6 +578,27 @@ class SlideTableCell {
     this.anchor = VerticalAlignment.top,
     this.vert,
   });
+
+  SlideTableCell copyWith({List<TextParagraph>? paragraphs}) => SlideTableCell(
+        paragraphs: paragraphs ?? this.paragraphs,
+        fill: fill,
+        gridSpan: gridSpan,
+        rowSpan: rowSpan,
+        hMerge: hMerge,
+        vMerge: vMerge,
+        borderLeft: borderLeft,
+        borderRight: borderRight,
+        borderTop: borderTop,
+        borderBottom: borderBottom,
+        borderDiagDown: borderDiagDown,
+        borderDiagUp: borderDiagUp,
+        marginLeftEmu: marginLeftEmu,
+        marginRightEmu: marginRightEmu,
+        marginTopEmu: marginTopEmu,
+        marginBottomEmu: marginBottomEmu,
+        anchor: anchor,
+        vert: vert,
+      );
 }
 
 /// Gráfico (p:graphicFrame com c:chart)
