@@ -1852,8 +1852,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               onSelected: (mode) =>
                   _call('element.alignSelection', {'mode': mode}),
               itemBuilder: (_) => const [
-                PopupMenuItem(
-                    value: 'left', child: Text('Alinhar Ã  esquerda')),
+                PopupMenuItem(value: 'left', child: Text('Alinhar à esquerda')),
                 PopupMenuItem(
                     value: 'center', child: Text('Centralizar na horizontal')),
                 PopupMenuItem(
@@ -3231,7 +3230,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                           ..._target(layer),
                           'index': column + 1,
                         }),
-                child: const Text('Inserir coluna Ã  direita'),
+                child: const Text('Inserir coluna à direita'),
               ),
               TextButton(
                 onPressed: layer.locked ||
@@ -3602,7 +3601,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       for (var index = 0; index < paragraphs.length; index++)
         ExpansionTile(
           key: ValueKey('${layer.id}-paragraph-$index'),
-          title: Text('ParÃ¡grafo ${index + 1}'),
+          title: Text('Parágrafo ${index + 1}'),
           children: [
             Builder(builder: (context) {
               final props = paragraphs[index].props;
