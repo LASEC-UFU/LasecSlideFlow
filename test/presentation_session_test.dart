@@ -8,6 +8,25 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/ui/document_player.dar
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/presenter_panel.dart';
 
 void main() {
+  test('one imported group cue animates every member', () {
+    const cue = AnimationCue(
+      id: 'group-cue',
+      elementId: 'first',
+      targetGroupId: 8,
+      effect: AnimationEffect.appear,
+      duration: 0,
+    );
+    final decoded = AnimationCue.fromJson(cue.toJson());
+    expect(decoded.targetGroupId, 8);
+    expect(evaluateAnimations('first', [decoded], [1], 0).opacity, 0);
+    expect(
+        evaluateAnimations('second', [decoded], [1], 0, groupIds: [8]).opacity,
+        0);
+    expect(evaluateAnimations('outside', [decoded], [1], 0).opacity, 1);
+    expect(
+        evaluateAnimations('second', [decoded], [1], 1, groupIds: [8]).opacity,
+        1);
+  });
   testWidgets('swaps presenter and audience roles across paired windows',
       (tester) async {
     final source = PresentationData(

@@ -1815,10 +1815,12 @@ class PptxParser {
         zOrder++;
       }
     }
-    // Propaga o ID do grupo aos filhos: animações que referenciam o grupo
-    // (spTgt spid) encontram os elementos corretos.
+    // O ID do filho continua próprio para que a escrita encontre o nó nativo.
+    // A ancestralidade é separada para seleção e animações do grupo.
     if (groupId != 0) {
-      return result.map((el) => el.copyWith(shapeId: groupId)).toList();
+      return result
+          .map((el) => el.copyWith(groupIds: [...el.groupIds, groupId]))
+          .toList();
     }
     return result;
   }

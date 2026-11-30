@@ -9,12 +9,115 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_do
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_output_validator.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_tools.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/project_codec.dart';
 import 'package:lasec_slide_flow/pptx_editor/parsers/pptx_parser.dart';
 import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
 import 'package:xml/xml.dart';
 
 void main() {
+  test('edits a grouped child by its own native ID without flattening group',
+      () {
+    final base = _pptx();
+    const slidePath = 'ppt/slides/slide1.xml';
+    final slideSource = utf8.decode(ZipDecoder()
+        .decodeBytes(base)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>);
+    const group =
+        '''<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8" name="Grupo"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="10000" y="20000"/><a:ext cx="40000" cy="30000"/><a:chOff x="0" y="0"/><a:chExt cx="20000" cy="30000"/></a:xfrm></p:grpSpPr><p:sp><p:nvSpPr><p:cNvPr id="9" name="Filho A"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1000" y="2000"/><a:ext cx="3000" cy="4000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>Primeiro</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id="10" name="Filho B"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="7000" y="2000"/><a:ext cx="3000" cy="4000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>Segundo</a:t></a:r></a:p></p:txBody></p:sp></p:grpSp>''';
+    final original = _replacePart(
+        base,
+        slidePath,
+        slideSource.replaceFirst(
+            RegExp(r'<p:sp>.*?</p:sp>', dotAll: true), group));
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final layers = bus.currentSlide!.layers;
+    expect(layers.map((layer) => layer.content.shapeId), [9, 10]);
+    expect(layers.map((layer) => layer.content.groupIds), [
+      [8],
+      [8]
+    ]);
+    final project = PresentationProjectCodec().encode(bus.document);
+    final restored = PresentationProjectCodec().decode(project);
+    expect(restored.slides.single.layers.first.content.groupIds, [8]);
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('text.updateRun', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layers.first.id,
+          'paragraphIndex': 0,
+          'runIndex': 0,
+          'text': 'Editado',
+        })['ok'],
+        true);
+    final written =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final savedXml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(written)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>));
+    final nativeGroup = savedXml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSp');
+    final children = nativeGroup.children
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'sp')
+        .toList();
+    expect(children, hasLength(2));
+    expect(children.first.innerText, contains('Editado'));
+    expect(children.last.innerText, contains('Segundo'));
+    final childOffset = children.first.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'off');
+    expect(childOffset.getAttribute('x'), '1000');
+    final reopened = PptxParser().parse(written);
+    expect(reopened.slides.single.elements.first.shapeId, 9);
+    expect(
+        (reopened.slides.single.elements.first as ShapeElement)
+            .paragraphs
+            .single
+            .runs
+            .single
+            .text,
+        'Editado');
+    expect(
+        tools.call('element.move', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layers.first.id,
+          'x': layers.first.x + 20,
+          'y': layers.first.y,
+        })['ok'],
+        true);
+    final moved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final movedElements = PptxParser().parse(moved).slides.single.elements;
+    expect(
+        movedElements.first.xEmu,
+        closeTo(
+            source.slides.single.elements.first.xEmu +
+                20 * source.slideWidthEmu / source.canvasWidth,
+            2));
+    expect(movedElements.last.xEmu, source.slides.single.elements.last.xEmu);
+    expect(
+        tools.call('element.duplicate', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layers.first.id,
+        })['ok'],
+        true);
+    expect(bus.currentSlide!.layers[1].content.groupIds, isEmpty);
+    final duplicated =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final duplicateElements =
+        PptxParser().parse(duplicated).slides.single.elements;
+    expect(duplicateElements, hasLength(3));
+    expect(duplicateElements.where((e) => e.groupIds.isEmpty), hasLength(1));
+  });
   test('edits native table runs and fills an empty cell without flattening',
       () {
     final base = _pptx();

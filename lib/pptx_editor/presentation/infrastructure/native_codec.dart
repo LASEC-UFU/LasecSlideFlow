@@ -438,6 +438,7 @@ Map<String, Object?> _frame(SlideElement e) => {
       'flipH': e.flipH,
       'flipV': e.flipV,
       'shapeId': e.shapeId,
+      'groupIds': e.groupIds,
       'hidden': e.hidden,
       'commandText': e.commandText,
       'effects': e.effects,
@@ -468,6 +469,9 @@ List<double> _doubles(Object? v) => v == null
     : List<double>.unmodifiable(
         (v as List).map((e) => (e as num).toDouble()),
       );
+List<int> _ints(Object? v) => v == null
+    ? const []
+    : List<int>.unmodifiable((v as List).map((e) => (e as num).toInt()));
 List<double?> _nDoubles(Object? v) =>
     v == null ? const [] : List<double?>.unmodifiable((v as List).map(_dn));
 Map<String, double> _adj(Object? v) => v == null
@@ -552,6 +556,7 @@ Object decodeNative(Object? value) {
         flipH: _b(m['flipH']),
         flipV: _b(m['flipV']),
         shapeId: _i(m['shapeId'], 0),
+        groupIds: _ints(m['groupIds']),
         hidden: _b(m['hidden']),
         commandText: _s(m['commandText']),
         effects: _o<ShapeEffects>(m['effects']),
@@ -585,6 +590,7 @@ Object decodeNative(Object? value) {
         flipH: _b(m['flipH']),
         flipV: _b(m['flipV']),
         shapeId: _i(m['shapeId'], 0),
+        groupIds: _ints(m['groupIds']),
         hidden: _b(m['hidden']),
         commandText: _s(m['commandText']),
         effects: _o<ShapeEffects>(m['effects']),
@@ -607,6 +613,7 @@ Object decodeNative(Object? value) {
         zOrder: _i(m['zOrder'], 0),
         rotationDeg: _dn(m['rotationDeg']),
         shapeId: _i(m['shapeId'], 0),
+        groupIds: _ints(m['groupIds']),
         hidden: _b(m['hidden']),
         commandText: _s(m['commandText']),
         effects: _o<ShapeEffects>(m['effects']),
@@ -621,6 +628,7 @@ Object decodeNative(Object? value) {
         zOrder: _i(m['zOrder'], 0),
         rotationDeg: _dn(m['rotationDeg']),
         shapeId: _i(m['shapeId'], 0),
+        groupIds: _ints(m['groupIds']),
         hidden: _b(m['hidden']),
         commandText: _s(m['commandText']),
         effects: _o<ShapeEffects>(m['effects']),

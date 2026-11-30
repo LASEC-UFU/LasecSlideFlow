@@ -85,6 +85,7 @@ class PresentationLayer {
         'visible': visible,
         'locked': locked,
         'nativeSourceSlideIndex': nativeSourceSlideIndex,
+        'groupIds': content.groupIds,
         'text': text,
         'tableCells': switch (content) {
           TableElement(:final rows) => [
@@ -356,7 +357,9 @@ class PresentationDocument {
     final recognizedShapeIds = <int>{};
     for (final native in slide.nativeAnimations) {
       final index = slide.elements.indexWhere((element) =>
-          element.shapeId == native.shapeId && element.shapeId > 0);
+          (element.shapeId == native.shapeId ||
+              element.groupIds.contains(native.shapeId)) &&
+          native.shapeId > 0);
       if (index < 0) continue;
       final element = slide.elements[index];
       if (element is ShapeElement &&
@@ -373,8 +376,10 @@ class PresentationDocument {
       }
       cues.add(AnimationCue(
         id: 'slide-$slideIndex-cue-${cues.length}',
-        elementId: 'slide-$slideIndex-shape-${native.shapeId}-$index',
+        elementId: 'slide-$slideIndex-shape-${element.shapeId}-$index',
         timingId: native.timingId,
+        targetGroupId:
+            element.shapeId == native.shapeId ? null : native.shapeId,
         effect: AnimationEffect.values.byName(native.effect),
         trigger: AnimationTrigger.values.byName(native.trigger),
         duration: native.duration,
@@ -389,7 +394,9 @@ class PresentationDocument {
         final element = slide.elements[i];
         if (element.shapeId == 0 ||
             recognizedShapeIds.contains(element.shapeId) ||
-            !slide.animSteps[step].contains(element.shapeId)) {
+            element.groupIds.any(recognizedShapeIds.contains) ||
+            !slide.animSteps[step].contains(element.shapeId) &&
+                !element.groupIds.any(slide.animSteps[step].contains)) {
           continue;
         }
         if (element is ShapeElement &&

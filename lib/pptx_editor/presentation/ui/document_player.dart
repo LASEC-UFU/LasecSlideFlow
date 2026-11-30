@@ -51,7 +51,8 @@ class DocumentCanvas extends StatelessWidget {
 
   Widget _renderLayer(PresentationLayer layer, int index, List<double> starts) {
     final p = document.source;
-    final state = evaluateAnimations(layer.id, slide.animations, starts, time);
+    final state = evaluateAnimations(layer.id, slide.animations, starts, time,
+        groupIds: layer.content.groupIds);
     final visual = layer.copyWith(
       x: layer.x + state.offsetX,
       y: layer.y + layer.height * (1 - state.scale) / 2,

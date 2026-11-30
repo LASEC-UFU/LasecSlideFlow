@@ -40,11 +40,13 @@ reconstruir a tabela. Células vazias podem receber texto. O round-trip de um
 PPTX com dois tipos de célula confirma que estilos e preenchimento vizinhos
 permanecem nativos.
 
-Grupos importados exigem refatoração antes da edição fiel: o parser atualmente
-achata os filhos em camadas e atribui a todos o ID do grupo. O gravador não
-localiza esses filhos pelo ID e uma alteração no canvas pode não aparecer no
-PPTX exportado. Agrupar, desagrupar e editar filhos com geometria de grupo
-permanecem pendentes.
+Grupos importados agora mantêm o ID nativo de cada filho e os IDs ancestrais
+separados. Texto e geometria dos filhos podem ser gravados no `p:grpSp` sem
+desagrupar o PPTX; o gravador converte a posição visual para as coordenadas
+locais do grupo. Cópias e duplicações saem do grupo como objetos independentes.
+Uma animação importada que aponta para o ID do grupo afeta todos os membros na
+apresentação. Agrupar e desagrupar por comando ainda permanecem pendentes, assim
+como uma manipulação visual do grupo como uma unidade.
 
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.

@@ -177,7 +177,8 @@ class PptxDocumentWriter {
         }
         XmlElement? node = _shape(xml, id);
         if (node == null) continue;
-        if (!seenShapeIds.add(id)) {
+        final duplicateNativeNode = !seenShapeIds.add(id);
+        if (duplicateNativeNode) {
           final clone =
               XmlDocument.parse(node.toXmlString(pretty: false)).rootElement;
           clone.remove();
@@ -189,12 +190,13 @@ class PptxDocumentWriter {
         } else {
           assignedIds[layer.id] = id;
         }
-        _applyGeometry(node, layer, document.source);
-        _applyVisibility(node, layer);
         final originalContent = slide.source.elements
             .where((element) =>
                 element.shapeId == id && element.zOrder == layer.content.zOrder)
             .firstOrNull;
+        _applyGeometry(node, layer, document.source,
+            original: duplicateNativeNode ? null : originalContent);
+        _applyVisibility(node, layer);
         if (layer.content case ImageElement image) {
           final previous = originalContent is ImageElement
               ? originalContent
@@ -1043,10 +1045,19 @@ class PptxDocumentWriter {
       .replaceAll("'", '&apos;');
 
   void _applyGeometry(
-    XmlElement node,
-    PresentationLayer layer,
-    PresentationData source,
-  ) {
+      XmlElement node, PresentationLayer layer, PresentationData source,
+      {SlideElement? original}) {
+    if (original != null &&
+        layer.content.groupIds.isNotEmpty &&
+        (layer.x - source.emuToPx(original.xEmu)).abs() < 0.000001 &&
+        (layer.y - source.emuToPx(original.yEmu)).abs() < 0.000001 &&
+        (layer.width - source.emuToPx(original.cxEmu)).abs() < 0.000001 &&
+        (layer.height - source.emuToPx(original.cyEmu)).abs() < 0.000001 &&
+        (layer.rotation - (original.rotationDeg ?? 0)).abs() < 0.000001 &&
+        layer.content.flipH == original.flipH &&
+        layer.content.flipV == original.flipV) {
+      return;
+    }
     final scale = source.slideWidthEmu / source.canvasWidth * _emuPerCanvasPx;
     final transforms = _descendants(node, 'xfrm');
     final xfrm = transforms.isEmpty ? null : transforms.first;
@@ -1057,21 +1068,96 @@ class PptxDocumentWriter {
     final off = offsets.isEmpty ? null : offsets.first;
     final ext = extents.isEmpty ? null : extents.first;
     if (xfrm == null || off == null || ext == null) return;
-    off.setAttribute('x', '${(layer.x * scale).round()}');
-    off.setAttribute('y', '${(layer.y * scale).round()}');
-    ext.setAttribute('cx', '${(layer.width * scale).round()}');
-    ext.setAttribute('cy', '${(layer.height * scale).round()}');
-    if (layer.rotation.abs() < 0.001) {
+    var x = layer.x * scale, y = layer.y * scale;
+    var width = layer.width * scale, height = layer.height * scale;
+    var rotation = layer.rotation;
+    var flipH = layer.content.flipH, flipV = layer.content.flipV;
+    final groups = <XmlElement>[];
+    for (var ancestor = node.parentElement;
+        ancestor != null;
+        ancestor = ancestor.parentElement) {
+      if (ancestor.localName == 'grpSp') groups.add(ancestor);
+    }
+    double value(XmlElement? element, String name, double fallback) =>
+        double.tryParse(element?.getAttribute(name) ?? '') ?? fallback;
+    for (final group in groups.reversed) {
+      final properties = group.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'grpSpPr')
+          .firstOrNull;
+      final transform = properties?.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'xfrm')
+          .firstOrNull;
+      if (transform == null) {
+        throw UnsupportedError('Transformação de grupo ausente.');
+      }
+      XmlElement? child(String name) => transform.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == name)
+          .firstOrNull;
+      final groupOff = child('off'), groupExt = child('ext');
+      final groupX = value(groupOff, 'x', 0), groupY = value(groupOff, 'y', 0);
+      final groupWidth = value(groupExt, 'cx', 0);
+      final groupHeight = value(groupExt, 'cy', 0);
+      final childOff = child('chOff'), childExt = child('chExt');
+      final childX = value(childOff, 'x', groupX);
+      final childY = value(childOff, 'y', groupY);
+      final childWidth = value(childExt, 'cx', groupWidth);
+      final childHeight = value(childExt, 'cy', groupHeight);
+      if (groupWidth <= 0 ||
+          groupHeight <= 0 ||
+          childWidth <= 0 ||
+          childHeight <= 0) {
+        throw UnsupportedError('Dimensões de grupo inválidas.');
+      }
+      final scaleX = groupWidth / childWidth;
+      final scaleY = groupHeight / childHeight;
+      final groupCenterX = groupX + groupWidth / 2;
+      final groupCenterY = groupY + groupHeight / 2;
+      var centerX = x + width / 2;
+      var centerY = y + height / 2;
+      final groupRotation = value(transform, 'rot', 0) / 60000;
+      if (groupRotation != 0) {
+        final angle = -groupRotation * math.pi / 180;
+        final dx = centerX - groupCenterX;
+        final dy = centerY - groupCenterY;
+        centerX = groupCenterX + dx * math.cos(angle) - dy * math.sin(angle);
+        centerY = groupCenterY + dx * math.sin(angle) + dy * math.cos(angle);
+      }
+      rotation -= groupRotation;
+      if (transform.getAttribute('flipV') == '1') {
+        centerY = 2 * groupCenterY - centerY;
+        rotation = -rotation;
+        flipV = !flipV;
+      }
+      if (transform.getAttribute('flipH') == '1') {
+        centerX = 2 * groupCenterX - centerX;
+        rotation = -rotation;
+        flipH = !flipH;
+      }
+      width /= scaleX;
+      height /= scaleY;
+      centerX = childX + (centerX - groupX) / scaleX;
+      centerY = childY + (centerY - groupY) / scaleY;
+      x = centerX - width / 2;
+      y = centerY - height / 2;
+    }
+    off.setAttribute('x', '${x.round()}');
+    off.setAttribute('y', '${y.round()}');
+    ext.setAttribute('cx', '${width.round()}');
+    ext.setAttribute('cy', '${height.round()}');
+    if (rotation.abs() < 0.001) {
       xfrm.removeAttribute('rot');
     } else {
-      xfrm.setAttribute('rot', '${(layer.rotation * 60000).round()}');
+      xfrm.setAttribute('rot', '${(rotation * 60000).round()}');
     }
-    if (layer.content.flipH) {
+    if (flipH) {
       xfrm.setAttribute('flipH', '1');
     } else {
       xfrm.removeAttribute('flipH');
     }
-    if (layer.content.flipV) {
+    if (flipV) {
       xfrm.setAttribute('flipV', '1');
     } else {
       xfrm.removeAttribute('flipV');
@@ -1406,7 +1492,9 @@ class PptxDocumentWriter {
       if (target == null || targetId == null) {
         throw UnsupportedError('Alvo nativo da animação não encontrado.');
       }
-      target.setAttribute('spid', '$targetId');
+      if (current.elementId != original.elementId) {
+        target.setAttribute('spid', '$targetId');
+      }
       if (current.delay != original.delay) {
         final conditions = effectNode.children
             .whereType<XmlElement>()

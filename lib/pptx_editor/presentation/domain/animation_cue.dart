@@ -18,6 +18,7 @@ enum AnimationTrigger { onClick, withPrevious, afterPrevious, automatic }
 class AnimationCue {
   final String id, elementId;
   final int? timingId;
+  final int? targetGroupId;
   final AnimationEffect effect;
   final AnimationTrigger trigger;
   final double duration, delay, value;
@@ -26,6 +27,7 @@ class AnimationCue {
     required this.elementId,
     required this.effect,
     this.timingId,
+    this.targetGroupId,
     this.trigger = AnimationTrigger.onClick,
     this.duration = 0.5,
     this.delay = 0,
@@ -35,6 +37,7 @@ class AnimationCue {
         'id': id,
         'elementId': elementId,
         if (timingId != null) 'timingId': timingId,
+        if (targetGroupId != null) 'targetGroupId': targetGroupId,
         'effect': effect.name,
         'trigger': trigger.name,
         'duration': duration,
@@ -46,6 +49,7 @@ class AnimationCue {
       id: m['id'] as String,
       elementId: m['elementId'] as String,
       timingId: (m['timingId'] as num?)?.toInt(),
+      targetGroupId: (m['targetGroupId'] as num?)?.toInt(),
       effect: AnimationEffect.values.byName(m['effect'] as String),
       trigger: AnimationTrigger.values.byName(m['trigger'] as String),
       duration: (m['duration'] as num).toDouble(),
@@ -99,16 +103,16 @@ class AnimatedLayerState {
 }
 
 AnimatedLayerState evaluateAnimations(
-  String elementId,
-  List<AnimationCue> cues,
-  List<double> starts,
-  double time,
-) {
+    String elementId, List<AnimationCue> cues, List<double> starts, double time,
+    {List<int> groupIds = const []}) {
   double opacity = 1, offset = 0, scale = 1, reveal = 1;
   var applied = false;
   for (var i = 0; i < cues.length; i++) {
     final c = cues[i];
-    if (c.elementId != elementId) continue;
+    if (c.elementId != elementId &&
+        (c.targetGroupId == null || !groupIds.contains(c.targetGroupId))) {
+      continue;
+    }
     final before = time < starts[i];
     // A later entrance must not hide an earlier visible state.
     if (before && applied) continue;

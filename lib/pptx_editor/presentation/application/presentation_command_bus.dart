@@ -415,7 +415,7 @@ class PresentationCommandBus extends ChangeNotifier {
       }
 
       for (final snapshot in snapshots) {
-        var content = snapshot.content;
+        var content = snapshot.content.copyWith(groupIds: const []);
         if (content is ShapeElement && content.isConnector) {
           content = content.copyWith(
             startConnection: remap(content.startConnection),
@@ -1117,7 +1117,12 @@ class PresentationCommandBus extends ChangeNotifier {
         case 'element.duplicate':
           layers.insert(
             ei + 1,
-            e.copyWith(id: _id(d), x: e.x + 20, y: e.y + 20),
+            e.copyWith(
+              id: _id(d),
+              content: e.content.copyWith(groupIds: const []),
+              x: e.x + 20,
+              y: e.y + 20,
+            ),
           );
         case 'element.changeLayer':
           final index = a['index'];

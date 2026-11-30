@@ -204,6 +204,9 @@ sealed class SlideElement {
 
   /// ID do shape no OOXML (cNvPr/@id). Usado para mapeamento de animações.
   final int shapeId;
+
+  /// IDs dos grupos OOXML ancestrais, do mais interno para o mais externo.
+  final List<int> groupIds;
   final bool hidden;
   final String? commandText;
 
@@ -220,6 +223,7 @@ sealed class SlideElement {
     this.flipH = false,
     this.flipV = false,
     this.shapeId = 0,
+    this.groupIds = const [],
     this.hidden = false,
     this.commandText,
     this.effects,
@@ -238,6 +242,7 @@ sealed class SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    List<int>? groupIds,
     bool? hidden,
     String? commandText,
     bool clearCommandText = false,
@@ -293,6 +298,7 @@ class ShapeElement extends SlideElement {
     super.flipH,
     super.flipV,
     super.shapeId,
+    super.groupIds,
     super.hidden,
     super.commandText,
     super.effects,
@@ -323,6 +329,7 @@ class ShapeElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    List<int>? groupIds,
     bool? hidden,
     String? commandText,
     bool clearCommandText = false,
@@ -348,6 +355,7 @@ class ShapeElement extends SlideElement {
         flipH: flipH ?? this.flipH,
         flipV: flipV ?? this.flipV,
         shapeId: shapeId ?? this.shapeId,
+        groupIds: groupIds ?? this.groupIds,
         hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
@@ -404,6 +412,7 @@ class ImageElement extends SlideElement {
     super.flipH,
     super.flipV,
     super.shapeId,
+    super.groupIds,
     super.hidden,
     super.commandText,
     super.effects,
@@ -431,6 +440,7 @@ class ImageElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    List<int>? groupIds,
     bool? hidden,
     String? commandText,
     bool clearCommandText = false,
@@ -453,6 +463,7 @@ class ImageElement extends SlideElement {
         flipH: flipH ?? this.flipH,
         flipV: flipV ?? this.flipV,
         shapeId: shapeId ?? this.shapeId,
+        groupIds: groupIds ?? this.groupIds,
         hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
@@ -483,6 +494,7 @@ class TableElement extends SlideElement {
     required super.zOrder,
     super.rotationDeg,
     super.shapeId,
+    super.groupIds,
     super.hidden,
     super.commandText,
     super.effects,
@@ -502,6 +514,7 @@ class TableElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    List<int>? groupIds,
     bool? hidden,
     String? commandText,
     bool clearCommandText = false,
@@ -515,6 +528,7 @@ class TableElement extends SlideElement {
         zOrder: zOrder ?? this.zOrder,
         rotationDeg: clearRotation ? null : (rotationDeg ?? this.rotationDeg),
         shapeId: shapeId ?? this.shapeId,
+        groupIds: groupIds ?? this.groupIds,
         hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
@@ -613,6 +627,7 @@ class ChartElement extends SlideElement {
     required super.zOrder,
     super.rotationDeg,
     super.shapeId,
+    super.groupIds,
     super.hidden,
     super.commandText,
     super.effects,
@@ -631,6 +646,7 @@ class ChartElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    List<int>? groupIds,
     bool? hidden,
     String? commandText,
     bool clearCommandText = false,
@@ -643,6 +659,7 @@ class ChartElement extends SlideElement {
         zOrder: zOrder ?? this.zOrder,
         rotationDeg: clearRotation ? null : (rotationDeg ?? this.rotationDeg),
         shapeId: shapeId ?? this.shapeId,
+        groupIds: groupIds ?? this.groupIds,
         hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
