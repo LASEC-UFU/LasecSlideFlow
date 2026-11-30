@@ -48,8 +48,8 @@ class LocalAuthRepositoryImpl implements IQuizAuthRepository {
 
     // ── Aluno ──────────────────────────────────────────────────────────────
     if (password != settings.studentPassword) return null;
-    final student = await _ds.getStudentByName(trimmed);
-    if (student == null) return null;
+    if (trimmed.isEmpty) return null;
+    final student = await _ds.getOrCreateStudentByName(trimmed);
     return LocalUserEntity(
         id: student.id, name: student.name, isTeacher: false);
   }

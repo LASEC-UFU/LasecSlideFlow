@@ -29,14 +29,23 @@ class AuthController extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get error => _error;
   bool get isLoggedIn => _user != null;
+  bool get isDesktopHost =>
+      !kIsWeb &&
+      _repo.supportsLocalSetup &&
+      const {
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      }.contains(defaultTargetPlatform);
   bool get isGuest => _user?.isGuest ?? false;
-  bool get needsTeacherPassword => _settings.teacherPassword.trim().isEmpty;
-  bool get needsStudentPassword => _settings.studentPassword.trim().isEmpty;
+  bool get needsTeacherPassword => false;
+  bool get needsStudentPassword =>
+      _settings.studentPassword.trim().isEmpty || _settings.isFirstRun;
   bool get needsQuizTitle => _settings.quizTitle.trim().isEmpty;
   bool get needsStudents => _students.isEmpty;
   bool get requiresSetup =>
       _repo.supportsLocalSetup &&
-      (needsTeacherPassword || needsStudentPassword || needsQuizTitle);
+      (needsStudentPassword || needsQuizTitle);
   bool get isOnlineMode => !_repo.supportsLocalSetup;
 
   /// Inicialização: carrega configurações, lista de alunos e sessão salva.
@@ -44,6 +53,10 @@ class AuthController extends ChangeNotifier {
     _settings = await _repo.getSettings();
     _students = await _repo.getStudents();
     _user = await _repo.loadSession();
+    if (isDesktopHost) {
+      _user = const LocalUserEntity(id: 0, name: 'Professor', isTeacher: true);
+      await _repo.saveSession(_user!);
+    }
     _syncStudentModeNotifier();
     notifyListeners();
   }
@@ -82,6 +95,25 @@ class AuthController extends ChangeNotifier {
     await _repo.saveSession(_user!); // persiste globalmente
     _syncStudentModeNotifier();
     notifyListeners();
+  }
+
+  /// Autentica apenas alunos que chegam pela rede local do apresentador.
+  /// O dispositivo host e professor por definicao e nao aceita login remoto
+  /// com o papel de professor.
+  Future<Map<String, dynamic>?> authenticateStudentForServer(
+    String name,
+    String password,
+  ) async {
+    if (name.trim().isEmpty || name.trim().toLowerCase() == 'professor') {
+      return null;
+    }
+    final user = await _repo.login(name: name, password: password);
+    if (user == null || user.isTeacher || user.isGuest) return null;
+    return {
+      'role': 'student',
+      'name': user.name,
+      'studentId': user.id,
+    };
   }
 
   Future<void> logout() async {

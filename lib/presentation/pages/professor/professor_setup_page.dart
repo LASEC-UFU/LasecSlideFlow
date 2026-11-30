@@ -26,7 +26,6 @@ class ProfessorSetupPage extends StatefulWidget {
 
 class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
   final FileImportService _fileImportService = createFileImportService();
-  final _teacherPassCtrl = TextEditingController();
   final _studentPassCtrl = TextEditingController();
   final _titleCtrl = TextEditingController();
   final _studentNameCtrl = TextEditingController();
@@ -34,7 +33,6 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
   List<StudentEntity> _students = [];
   bool _saving = false;
   String? _error;
-  bool _obscureTeacher = true;
   bool _obscureStudent = true;
   bool _loaded = false;
 
@@ -49,7 +47,6 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
     await auth.init();
     if (!mounted) return;
     final s = auth.settings;
-    _teacherPassCtrl.text = s.teacherPassword;
     _studentPassCtrl.text = s.studentPassword;
     _titleCtrl.text = s.quizTitle;
     _students = List.from(auth.students);
@@ -58,16 +55,10 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
 
   Future<void> _save() async {
     final auth = context.read<AuthController>();
-    if (auth.needsTeacherPassword && _teacherPassCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Informe a senha do professor.');
-      return;
-    }
-    if (auth.needsStudentPassword && _studentPassCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Informe a senha dos alunos.');
-      return;
-    }
-    if (auth.needsStudents && _students.isEmpty) {
-      setState(() => _error = 'Informe ao menos um aluno.');
+    final studentPassword = _studentPassCtrl.text.trim();
+    if (auth.needsStudentPassword && studentPassword.length < 6) {
+      setState(() =>
+          _error = 'Crie uma senha dos alunos com ao menos 6 caracteres.');
       return;
     }
     setState(() {
@@ -80,17 +71,14 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
           ? current.quizTitle
           : _titleCtrl.text.trim();
       await auth.saveSettings(AppSettingsEntity(
-        teacherPassword: _teacherPassCtrl.text.trim().isEmpty
-            ? current.teacherPassword
-            : _teacherPassCtrl.text.trim(),
-        studentPassword: _studentPassCtrl.text.trim().isEmpty
-            ? current.studentPassword
-            : _studentPassCtrl.text.trim(),
+        teacherPassword: current.teacherPassword,
+        studentPassword:
+            studentPassword.isEmpty ? current.studentPassword : studentPassword,
         quizTitle: resolvedTitle.isEmpty ? 'Quiz Presencial' : resolvedTitle,
         defaultDurationSeconds: current.defaultDurationSeconds,
         durationOptions: current.durationOptions,
       ));
-      if (auth.needsStudents) {
+      if (widget.showAllFields && auth.needsStudents) {
         await auth.saveStudents(_students.map((s) => s.name).toList());
       }
       if (mounted) {
@@ -261,7 +249,6 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
 
   @override
   void dispose() {
-    _teacherPassCtrl.dispose();
     _studentPassCtrl.dispose();
     _titleCtrl.dispose();
     _studentNameCtrl.dispose();
@@ -316,11 +303,9 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
                             builder: (context, auth, _) {
                               final force = widget.showAllFields;
                               final needsTitle = force || auth.needsQuizTitle;
-                              final needsTeacherPass =
-                                  force || auth.needsTeacherPassword;
                               final needsStudentPass =
                                   force || auth.needsStudentPassword;
-                              final needsStudents = force || auth.needsStudents;
+                              final needsStudents = force;
 
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -343,36 +328,12 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
                                     ),
                                     const SizedBox(height: 16),
                                   ],
-                                  if (needsTeacherPass || needsStudentPass) ...[
+                                  if (needsStudentPass) ...[
                                     _SectionCard(
                                       title: 'Senhas de Acesso',
                                       icon: Icons.lock_outline,
                                       child: Column(
                                         children: [
-                                          if (needsTeacherPass) ...[
-                                            TextFormField(
-                                              controller: _teacherPassCtrl,
-                                              obscureText: _obscureTeacher,
-                                              style: const TextStyle(
-                                                  color: AppTheme.textPrimary),
-                                              decoration: InputDecoration(
-                                                labelText: 'Senha do professor',
-                                                prefixIcon: const Icon(Icons
-                                                    .admin_panel_settings_outlined),
-                                                suffixIcon: IconButton(
-                                                  icon: Icon(_obscureTeacher
-                                                      ? Icons.visibility_off
-                                                      : Icons.visibility),
-                                                  onPressed: () => setState(
-                                                      () => _obscureTeacher =
-                                                          !_obscureTeacher),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                          if (needsTeacherPass &&
-                                              needsStudentPass)
-                                            const SizedBox(height: 12),
                                           if (needsStudentPass)
                                             TextFormField(
                                               controller: _studentPassCtrl,

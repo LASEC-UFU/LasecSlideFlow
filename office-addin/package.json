@@ -1,0 +1,13 @@
+{
+  "name": "lasec-slideflow-powerpoint-addin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PowerPoint add-in for Quiz and LasecSlideFlow presentation settings.",
+  "scripts": {
+    "start": "node dev-server.js"
+  },
+  "devDependencies": {
+    "@types/office-js": "^1.0.377",
+    "office-addin-dev-certs": "^1.13.5"
+  }
+}

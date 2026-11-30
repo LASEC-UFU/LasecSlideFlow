@@ -11,6 +11,7 @@ import '../core/utils/quiz_nav_notifier.dart';
 import '../core/update/windows_update_prompt.dart';
 import '../domain/entities/app_settings_entity.dart';
 import '../domain/entities/local_quiz_entity.dart';
+import '../domain/entities/local_user_entity.dart';
 import '../domain/entities/question_entity.dart';
 import '../domain/entities/student_entity.dart';
 import '../domain/repositories/i_quiz_auth_repository.dart';
@@ -179,6 +180,7 @@ class MoodleQuizApp extends StatelessWidget {
             stateService: stateService,
             server: syncServer,
             navigationMode: config.navigationMode,
+            onStudentLogin: authController.authenticateStudentForServer,
           ),
         ),
         ChangeNotifierProvider(
@@ -188,9 +190,50 @@ class MoodleQuizApp extends StatelessWidget {
           ),
         ),
       ],
-      child: const _MaterialShell(),
+      child: _ProfessorControllerInitializer(
+        enabled: authController.isDesktopHost,
+        user: authController.user,
+        child: const _MaterialShell(),
+      ),
     );
   }
+}
+
+/// Registra os endpoints locais antes de o apresentador abrir qualquer tela
+/// de quiz. O add-in do PowerPoint usa essa mesma instância do servidor.
+class _ProfessorControllerInitializer extends StatefulWidget {
+  final bool enabled;
+  final LocalUserEntity? user;
+  final Widget child;
+
+  const _ProfessorControllerInitializer({
+    required this.enabled,
+    required this.user,
+    required this.child,
+  });
+
+  @override
+  State<_ProfessorControllerInitializer> createState() =>
+      _ProfessorControllerInitializerState();
+}
+
+class _ProfessorControllerInitializerState
+    extends State<_ProfessorControllerInitializer> {
+  bool _scheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_scheduled || !widget.enabled || widget.user == null) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<ProfessorController>().init(widget.user!);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 // _MaterialShell lê quizThemeModeNotifier DIRETAMENTE — sem intermediário

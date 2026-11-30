@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
+           xsi:type="TaskPaneApp">
+  <Id>9a712d2e-d2a4-4f8d-93b6-28121a72d8d1</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>LASEC UFU</ProviderName>
+  <DefaultLocale>pt-BR</DefaultLocale>
+  <DisplayName DefaultValue="LasecSlideFlow" />
+  <Description DefaultValue="Quiz presencial e configurações LasecSlideFlow para PowerPoint." />
+  <IconUrl DefaultValue="https://localhost:3000/assets/icon-32.png" />
+  <HighResolutionIconUrl DefaultValue="https://localhost:3000/assets/icon-80.png" />
+  <SupportUrl DefaultValue="https://github.com/LASEC-UFU/LasecSlideFlow" />
+  <AppDomains><AppDomain>http://localhost:8080</AppDomain></AppDomains>
+  <Hosts><Host Name="Presentation" /></Hosts>
+  <Requirements><Sets><Set Name="PowerPointApi" MinVersion="1.10" /></Sets></Requirements>
+  <DefaultSettings><SourceLocation DefaultValue="https://localhost:3000/taskpane.html" /></DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Presentation">
+        <DesktopFormFactor>
+          <GetStarted>
+            <Title resid="Welcome.Title" />
+            <Description resid="Welcome.Description" />
+            <LearnMoreUrl resid="Welcome.Url" />
+          </GetStarted>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <CustomTab id="LasecSlideFlow.QuizTab">
+              <Group id="LasecSlideFlow.MainGroup">
+                <Label resid="Group.Label" />
+                <Icon><bt:Image size="16" resid="Icon.16" /><bt:Image size="32" resid="Icon.32" /><bt:Image size="80" resid="Icon.80" /></Icon>
+                <Control xsi:type="Button" id="LasecSlideFlow.ShowPane">
+                  <Label resid="Pane.Label" />
+                  <Supertip><Title resid="Pane.Label" /><Description resid="Pane.Description" /></Supertip>
+                  <Icon><bt:Image size="16" resid="Icon.16" /><bt:Image size="32" resid="Icon.32" /><bt:Image size="80" resid="Icon.80" /></Icon>
+                  <Action xsi:type="ShowTaskpane"><TaskpaneId>LasecSlideFlow.Taskpane</TaskpaneId><SourceLocation resid="Taskpane.Url" /></Action>
+                </Control>
+              </Group>
+              <Label resid="Tab.Label" />
+              <InsertAfter>TabDeveloper</InsertAfter>
+            </CustomTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images><bt:Image id="Icon.16" DefaultValue="https://localhost:3000/assets/icon-16.png" /><bt:Image id="Icon.32" DefaultValue="https://localhost:3000/assets/icon-32.png" /><bt:Image id="Icon.80" DefaultValue="https://localhost:3000/assets/icon-80.png" /></bt:Images>
+      <bt:Urls><bt:Url id="Taskpane.Url" DefaultValue="https://localhost:3000/taskpane.html" /><bt:Url id="Welcome.Url" DefaultValue="https://github.com/LASEC-UFU/LasecSlideFlow" /></bt:Urls>
+      <bt:ShortStrings><bt:String id="Welcome.Title" DefaultValue="LasecSlideFlow" /><bt:String id="Tab.Label" DefaultValue="Quiz" /><bt:String id="Group.Label" DefaultValue="Quiz" /><bt:String id="Pane.Label" DefaultValue="Abrir LasecSlideFlow" /></bt:ShortStrings>
+      <bt:LongStrings><bt:String id="Welcome.Description" DefaultValue="Abra o painel do LasecSlideFlow para configurar Quiz e acompanhar participantes." /><bt:String id="Pane.Description" DefaultValue="Conecte o PowerPoint ao serviço local LasecSlideFlow." /></bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LasecSlideFlow</title>
+  <link rel="stylesheet" href="taskpane.css" />
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script defer src="taskpane.js"></script>
+</head>
+<body>
+  <header><div class="brand-mark">LS</div><div><strong>LasecSlideFlow</strong><small>Quiz e interação para PowerPoint</small></div></header>
+  <main>
+    <section class="card connection">
+      <div><span id="connectionDot" class="dot"></span><strong id="connectionText">Verificando serviço local…</strong></div>
+      <label for="serverUrl">Endereço do serviço</label>
+      <div class="inline"><input id="serverUrl" value="http://localhost:8080" /><button id="connectButton">Conectar</button></div>
+      <small id="connectionHint">Abra o LasecSlideFlow Desktop. Na primeira conexão, confirme a permissão do navegador para acessar o serviço local.</small>
+    </section>
+    <section class="card"><div class="section-title"><h2>Apresentação</h2><button class="quiet" id="refreshContext">Atualizar</button></div><p id="presentationContext">Aguardando conexão ao PowerPoint…</p></section>
+    <nav class="tabs" aria-label="Recursos"><button class="tab active" data-panel="quizPanel">Quiz</button><button class="tab" data-panel="participantsPanel">Participantes</button></nav>
+    <section id="quizPanel" class="panel">
+      <div class="card"><div class="section-title"><h2>Quiz do slide</h2><span id="quizBadge" class="badge">Não configurado</span></div>
+        <p>O marcador invisível será associado ao texto alternativo de um objeto do slide.</p>
+        <label for="quizObject">Objeto do PowerPoint</label><select id="quizObject"><option value="">Atualize a apresentação</option></select>
+        <label class="check"><input type="checkbox" id="quizEnabled" /> Este objeto abre um Quiz</label>
+        <label for="question">Pergunta</label><textarea id="question" rows="3" placeholder="Enunciado da questão"></textarea>
+        <label>Alternativas</label><div class="choice"><b>A</b><input id="choiceA" placeholder="Alternativa A" /></div><div class="choice"><b>B</b><input id="choiceB" placeholder="Alternativa B" /></div><div class="choice"><b>C</b><input id="choiceC" placeholder="Alternativa C" /></div><div class="choice"><b>D</b><input id="choiceD" placeholder="Alternativa D" /></div>
+        <div class="inline two"><div><label for="answer">Gabarito</label><select id="answer"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></div><div><label for="score">Pontos</label><input id="score" type="number" min="0" value="1" /></div></div>
+        <label for="quizDuration">Tempo (segundos; 0 = sem limite)</label><input id="quizDuration" type="number" min="0" value="30" />
+        <label class="check"><input type="checkbox" id="showFeedback" checked /> Mostrar feedback após a resposta</label>
+        <h3>Opções do Quiz</h3>
+        <label class="check"><input id="developerMode" type="checkbox" /> Habilitar opções avançadas do Quiz</label>
+        <label class="check"><input id="startOnFirstResponse" type="checkbox" /> Iniciar cronômetro na primeira resposta</label>
+        <button class="primary" id="saveQuiz">Salvar configuração no PPTX</button><button class="quiet full" id="removeQuiz">Remover Quiz deste objeto</button>
+      </div>
+    </section>
+    <section id="participantsPanel" class="panel hidden"><div class="card"><div class="section-title"><h2>Sessão presencial</h2><button class="quiet" id="refreshSession">Atualizar</button></div><p id="sessionState">Conecte ao serviço para consultar a sessão.</p><div class="actions"><button id="openParticipants">Abrir página dos participantes</button><button class="danger" id="resetQuiz">Reiniciar sessão</button></div><h3>Participantes</h3><ul id="participantsList"><li class="muted">Nenhum participante carregado.</li></ul><h3>Resultados</h3><ul id="scoresList"><li class="muted">Nenhum resultado carregado.</li></ul></div></section>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </main>
+</body>
+</html>

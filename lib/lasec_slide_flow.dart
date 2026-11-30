@@ -19,4 +19,4 @@ export 'domain/services/quiz_sync_server.dart';
 export 'presentation/widgets/question_engine_widget.dart';
 export 'core/utils/quiz_nav_notifier.dart';
 export 'core/utils/pptx_quiz_marker.dart';
-export 'core/services/slideflow_quiz_package_service.dart';
+export 'core/utils/pptx_quiz_definition.dart';

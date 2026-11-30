@@ -23,8 +23,8 @@ import '../../domain/services/quiz_sync_server.dart';
 /// Endpoints:
 ///   GET  /api/state          → estado atual do quiz
 ///   GET  /api/question/:slot → dados da questão (JSON)
-///   GET  /api/students       → lista de nomes para o dropdown de login
-///   POST /api/login          → autentica aluno ou professor
+///   GET  /api/students       → lista de participantes conectados
+///   POST /api/login          → autentica aluno com nome e senha compartilhada
 ///   POST /api/score          → registrar resposta de aluno
 ///   GET  /api/scores         → ranking atual
 ///   POST /api/reset          → reiniciar sessão
@@ -84,6 +84,8 @@ class OfflineLocalServer implements QuizSyncServer {
 
     final router = Router();
 
+    router.get('/api/health', _handleHealth);
+    router.get('/api/capabilities', _handleCapabilities);
     router.get('/api/state', _handleState);
     router.get('/api/question/<slot>', _handleQuestion);
     router.get('/api/students', _handleStudents);
@@ -117,6 +119,25 @@ class OfflineLocalServer implements QuizSyncServer {
     final state = _onGetState?.call() ?? QuizStateEntity.empty();
     return _json(_stateToMap(state));
   }
+
+  Response _handleHealth(Request req) => _json({
+        'service': 'LasecSlideFlow',
+        'status': 'ready',
+        'apiVersion': 1,
+      });
+
+  Response _handleCapabilities(Request req) => _json({
+        'apiVersion': 1,
+        'features': {
+          'quiz': _onGetQuestion != null && _onGetState != null,
+          'participants': _onGetStudents != null,
+          'scores': _onGetScores != null,
+          'reset': _onReset != null,
+          'login': _onLogin != null,
+          'presentationContext': false,
+          'agentCommands': false,
+        },
+      });
 
   Response _handleQuestion(Request req, String slot) {
     final slotNum = int.tryParse(slot);
@@ -230,10 +251,14 @@ class OfflineLocalServer implements QuizSyncServer {
               'access-control-allow-origin': '*',
               'access-control-allow-methods': 'GET, POST, OPTIONS',
               'access-control-allow-headers': 'content-type',
+              'access-control-allow-private-network': 'true',
             });
           }
           final res = await inner(req);
-          return res.change(headers: {'access-control-allow-origin': '*'});
+          return res.change(headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-private-network': 'true',
+          });
         };
       };
 
@@ -284,9 +309,9 @@ select:focus,input:focus{border-color:#6C63FF}
 <!-- LOGIN -->
 <div id="vLogin" class="card">
 <h1>🎓 Quiz Presencial</h1>
-<p class="sub">Selecione seu nome e entre com a senha</p>
+<p class="sub">Digite seu nome e use a senha compartilhada pelo professor.</p>
 <label>Nome</label>
-<select id="selName"><option value="">Carregando…</option></select>
+<input type="text" id="selName" placeholder="Digite seu nome" autocomplete="name" />
 <label>Senha</label>
 <input type="password" id="inPass" placeholder="Digite sua senha" />
 <div class="err" id="errLogin"></div>
@@ -325,23 +350,13 @@ select:focus,input:focus{border-color:#6C63FF}
 var S=JSON.parse(localStorage.getItem('qs')||'null');
 var timer=null,curSlot=null,curRound=null,curQ=null,selAns=null,submitted=false;
 
-window.onload=function(){loadStudents();if(S){badge();show('Wait');poll();}};
+window.onload=function(){if(S){badge();show('Wait');poll();}};
 
-async function loadStudents(){
-  try{
-    var r=await fetch('/api/students'),d=await r.json();
-    var el=document.getElementById('selName');
-    el.innerHTML='<option value="">Selecione…</option>';
-    ['Professor',...d.students].forEach(function(n){
-      var o=document.createElement('option');o.value=n;o.text=n;el.appendChild(o);
-    });
-  }catch(e){}
-}
 
 async function doLogin(){
   var name=document.getElementById('selName').value;
   var pass=document.getElementById('inPass').value;
-  if(!name||!pass){showErr('Selecione o nome e a senha.');return;}
+  if(!name||!pass){showErr('Informe seu nome e senha.');return;}
   document.getElementById('btnLogin').disabled=true;
   hideErr();
   try{
@@ -366,7 +381,7 @@ function doGuest(){
 function logout(){
   S=null;localStorage.removeItem('qs');
   curSlot=null;curQ=null;selAns=null;submitted=false;
-  stopPoll();show('Login');loadStudents();
+  stopPoll();show('Login');
 }
 
 function startPoll(){stopPoll();timer=setInterval(poll,2000);poll();}
@@ -449,6 +464,8 @@ function hideErr(){var e=document.getElementById('errLogin');e.style.display='no
 document.addEventListener('DOMContentLoaded',function(){
   var p=document.getElementById('inPass');
   if(p)p.addEventListener('keypress',function(e){if(e.key==='Enter')doLogin();});
+  var n=document.getElementById('selName');
+  if(n)n.addEventListener('keypress',function(e){if(e.key==='Enter')doLogin();});
 });
 </script>
 </body>

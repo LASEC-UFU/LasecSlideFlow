@@ -1,7 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../pptx_editor/parsers/pptx_parser.dart';
 import '../../../pptx_editor/platform/font_registry.dart';
@@ -20,6 +19,25 @@ class _PptxEditorPageState extends State<PptxEditorPage> {
   bool _opening = false;
   String? _error;
 
+  Future<void> _createNew() async {
+    setState(() {
+      _opening = true;
+      _error = null;
+    });
+    try {
+      final data = await rootBundle.load('assets/blank_presentation.pptx');
+      final bytes =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      await _openWorkspace(bytes, 'Apresentação sem título.pptx');
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Não foi possível criar o PPTX: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
   Future<void> _chooseAndOpen() async {
     setState(() {
       _opening = true;
@@ -37,18 +55,7 @@ class _PptxEditorPageState extends State<PptxEditorPage> {
       if (bytes == null || bytes.isEmpty) {
         return;
       }
-      final presentation = PptxParser().parse(Uint8List.fromList(bytes));
-      // Registra as fontes usadas (embutidas e de nuvem do Office) antes de
-      // desenhar, para o texto sair com as mesmas métricas do PowerPoint.
-      await PresentationFonts.ensureLoaded(presentation);
-      if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => PresentationWorkspace(
-          initial: presentation,
-          originalPptx: Uint8List.fromList(bytes),
-          sourceName: file!.name,
-        ),
-      ));
+      await _openWorkspace(Uint8List.fromList(bytes), file!.name);
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'Não foi possível abrir o PPTX: $error');
@@ -56,6 +63,19 @@ class _PptxEditorPageState extends State<PptxEditorPage> {
     } finally {
       if (mounted) setState(() => _opening = false);
     }
+  }
+
+  Future<void> _openWorkspace(Uint8List bytes, String sourceName) async {
+    final presentation = PptxParser().parse(bytes);
+    await PresentationFonts.ensureLoaded(presentation);
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => PresentationWorkspace(
+        initial: presentation,
+        originalPptx: bytes,
+        sourceName: sourceName,
+      ),
+    ));
   }
 
   @override
@@ -71,24 +91,30 @@ class _PptxEditorPageState extends State<PptxEditorPage> {
                 children: [
                   const Icon(Icons.slideshow_rounded, size: 76),
                   const SizedBox(height: 20),
-                  const Text('Abrir apresentação PowerPoint',
+                  const Text('Apresentação PowerPoint',
                       style:
                           TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 10),
                   const Text(
-                    'Edite slides, textos, imagens e a configuração invisível de quiz no próprio LasecSlideFlow.',
+                    'Crie uma apresentação ou abra um PPTX existente. Edite slides e configure o Quiz no próprio arquivo.',
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 24),
                   FilledButton.icon(
-                    onPressed: _opening ? null : _chooseAndOpen,
+                    onPressed: _opening ? null : _createNew,
                     icon: _opening
                         ? const SizedBox(
                             width: 18,
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.folder_open_rounded),
-                    label: const Text('Escolher arquivo .pptx'),
+                        : const Icon(Icons.note_add_outlined),
+                    label: const Text('Nova apresentação'),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _opening ? null : _chooseAndOpen,
+                    icon: const Icon(Icons.folder_open_rounded),
+                    label: const Text('Abrir apresentação existente'),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 16),

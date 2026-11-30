@@ -14,6 +14,10 @@ atualização e abre novamente o LasecSlideFlow.
 
 > Quiz interativo em tempo real integrado ao Moodle — professor lança questões ao vivo e os alunos respondem pelo celular ou computador.
 
+## Add-in para PowerPoint
+
+O add-in para configurar Quiz por slide esta em [`office-addin/`](office-addin/README.md). Ele grava os metadados no texto alternativo dos objetos PPTX e se conecta ao servico local. A release inclui o manifesto para instalar no PowerPoint; o painel web atualiza pelo GitHub Pages.
+
 ---
 
 ## O que é isso?

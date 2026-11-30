@@ -169,6 +169,23 @@ class LocalDatasource {
     return null;
   }
 
+  Future<StudentEntity> getOrCreateStudentByName(String name) async {
+    final normalized = name.trim();
+    if (normalized.isEmpty) throw ArgumentError.value(name, 'name');
+    final existing = await getStudentByName(normalized);
+    if (existing != null) return existing;
+    final document = await _read();
+    final students = _maps(document['students']);
+    final student = {
+      'id': _nextId(document, 'student'),
+      'name': normalized,
+    };
+    students.add(student);
+    document['students'] = students;
+    await _write(document);
+    return StudentEntity(id: student['id'] as int, name: normalized);
+  }
+
   Future<void> replaceStudentList(List<String> names) async {
     final document = await _read();
     final seen = <String>{};

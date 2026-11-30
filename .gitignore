@@ -28,6 +28,8 @@
 .pub-cache/
 .pub/
 /build/
+/office-addin/node_modules/
+/office-addin/dist/
 /windows/installer/harvested.wxs
 /windows/installer/obj/
 *.msi

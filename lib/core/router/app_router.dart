@@ -53,6 +53,10 @@ class AppRouter {
           return auth.user!.isTeacher ? professorQuiz : studentLobby;
         }
 
+        // No computador do apresentador, a primeira execucao pede somente a
+        // senha compartilhada dos alunos. O host ja e autenticado como professor.
+        if (auth.requiresSetup && loc != professorSetup) return professorSetup;
+
         // ── Não autenticado → login ──────────────────────────────────────────
         if (!auth.isLoggedIn && loc != login) return login;
 
@@ -65,7 +69,9 @@ class AppRouter {
 
           // Na tela de login → vai para dashboard adequado
           if (loc == login) {
-            return user.isTeacher ? professorQuiz : studentLobby;
+            return user.isTeacher
+                ? (auth.isDesktopHost ? pptxEditor : professorQuiz)
+                : studentLobby;
           }
 
           // Aluno tentando acessar área do professor

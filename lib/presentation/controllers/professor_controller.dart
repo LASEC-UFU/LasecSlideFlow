@@ -19,6 +19,7 @@ class ProfessorController extends ChangeNotifier {
   final QuizStateService _stateService;
   final QuizSyncServer _server;
   final QuestionNavigationMode navigationMode;
+  final Future<Map<String, dynamic>?> Function(String, String)? onStudentLogin;
 
   List<LocalQuizEntity> _quizzes = [];
   LocalQuizEntity? _selectedQuiz;
@@ -36,12 +37,16 @@ class ProfessorController extends ChangeNotifier {
 
   Timer? _scoreRefreshTimer;
   bool _isRefreshingScores = false;
+  String? _initializedUserKey;
+  String? _initializingUserKey;
+  Future<void>? _initialization;
 
   ProfessorController({
     required IQuizRuntimeRepository quizRepo,
     required QuizStateService stateService,
     required QuizSyncServer server,
     this.navigationMode = QuestionNavigationMode.list,
+    this.onStudentLogin,
   })  : _quizRepo = quizRepo,
         _stateService = stateService,
         _server = server;
@@ -73,21 +78,39 @@ class ProfessorController extends ChangeNotifier {
 
   // ── Inicialização ─────────────────────────────────────────────────────────
 
-  Future<void> init(LocalUserEntity user) async {
+  Future<void> init(LocalUserEntity user) {
+    final userKey = '${user.id}:${user.name}:${user.isTeacher}';
+    if (_initializedUserKey == userKey) return Future<void>.value();
+    if (_initializingUserKey == userKey && _initialization != null) {
+      return _initialization!;
+    }
+    _initializingUserKey = userKey;
+    final initialization = _initialize(user, userKey);
+    _initialization = initialization;
+    return initialization;
+  }
+
+  Future<void> _initialize(LocalUserEntity user, String userKey) async {
     _setLoading(true);
     try {
       await _quizRepo.initialize(user);
       _quizzes = await _quizRepo.loadQuizzes();
       _students = await _quizRepo.loadStudents();
       _bindServerCallbacks();
+      _initializedUserKey = userKey;
     } catch (e) {
       _error = e.toString();
     } finally {
+      if (_initializingUserKey == userKey) {
+        _initializingUserKey = null;
+        _initialization = null;
+      }
       _setLoading(false);
     }
   }
 
   void _bindServerCallbacks() {
+    _server.onLogin = onStudentLogin;
     _server.onGetState = () => _stateService.quizState;
     _server.onGetQuestion = (slot) {
       final q = _selectedQuiz?.questions;

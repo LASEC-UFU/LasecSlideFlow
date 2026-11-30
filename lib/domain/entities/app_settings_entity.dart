@@ -19,9 +19,7 @@ class AppSettingsEntity {
   static const String defaultStudentPassword = '123456';
 
   /// Primeira execução: senhas ainda não foram personalizadas.
-  bool get isFirstRun =>
-      teacherPassword == defaultTeacherPassword &&
-      studentPassword == defaultStudentPassword;
+  bool get isFirstRun => studentPassword == defaultStudentPassword;
 
   AppSettingsEntity copyWith({
     String? teacherPassword,

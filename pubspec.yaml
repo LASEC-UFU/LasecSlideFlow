@@ -52,5 +52,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/config.json
+    - assets/blank_presentation.pptx
     - .ai/skills/lasec-slideflow/SKILL.md
     - .ai/skills/layered-image-generation/SKILL.md
