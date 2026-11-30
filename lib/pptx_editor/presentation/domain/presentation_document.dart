@@ -78,6 +78,93 @@ class PresentationLayer {
         'visible': visible,
         'locked': locked,
         'text': text,
+        'paragraphs': switch (content) {
+          ShapeElement(:final paragraphs) => [
+              for (var p = 0; p < paragraphs.length; p++)
+                {
+                  'index': p,
+                  'runs': [
+                    for (var r = 0; r < paragraphs[p].runs.length; r++)
+                      {
+                        'index': r,
+                        'text': paragraphs[p].runs[r].text,
+                        'fontSize': paragraphs[p].runs[r].props.fontSizePt,
+                        'bold': paragraphs[p].runs[r].props.bold,
+                        'italic': paragraphs[p].runs[r].props.italic,
+                        'hyperlink': paragraphs[p].runs[r].props.hyperlink,
+                      },
+                  ],
+                },
+            ],
+          _ => null,
+        },
+        'shapeGeometry': switch (content) {
+          ShapeElement(:final presetGeometry) => presetGeometry,
+          _ => null,
+        },
+        'connectorStart': switch (content) {
+          ShapeElement(isConnector: true, :final startConnection) =>
+            startConnection == null
+                ? null
+                : {
+                    'shapeId': startConnection.shapeId,
+                    'layerId': startConnection.layerId,
+                    'siteIndex': startConnection.siteIndex,
+                  },
+          _ => null,
+        },
+        'connectorEnd': switch (content) {
+          ShapeElement(isConnector: true, :final endConnection) =>
+            endConnection == null
+                ? null
+                : {
+                    'shapeId': endConnection.shapeId,
+                    'layerId': endConnection.layerId,
+                    'siteIndex': endConnection.siteIndex,
+                  },
+          _ => null,
+        },
+        'fillColor': switch (content) {
+          ShapeElement(fill: SolidFill(:final color)) =>
+            '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+          _ => null,
+        },
+        'outlineColor': switch (content) {
+          ShapeElement(outline: ShapeLine(color: final color?)) =>
+            '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+          ImageElement(outline: ShapeLine(color: final color?)) =>
+            '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+          _ => null,
+        },
+        'outlineWidthPt': switch (content) {
+          ShapeElement(outline: ShapeLine(:final widthPt)) => widthPt,
+          ImageElement(outline: ShapeLine(:final widthPt)) => widthPt,
+          _ => null,
+        },
+        'imageAlpha': switch (content) {
+          ImageElement(:final adjustments) => adjustments?.alpha ?? 1,
+          _ => null,
+        },
+        'altText': switch (content) {
+          ShapeElement(:final altText) => altText,
+          ImageElement(:final altText) => altText,
+          _ => null,
+        },
+        'imageCrop': switch (content) {
+          ImageElement(crop: final crop?) => {
+              'left': crop.left,
+              'top': crop.top,
+              'right': crop.right,
+              'bottom': crop.bottom,
+            },
+          ImageElement() => {
+              'left': 0.0,
+              'top': 0.0,
+              'right': 0.0,
+              'bottom': 0.0,
+            },
+          _ => null,
+        },
       };
 }
 
@@ -111,6 +198,26 @@ class PresentationSlide {
         notes: notes ?? this.notes,
         animations: animations ?? this.animations,
       );
+
+  Map<String, Object?> describe() => {
+        'id': id,
+        'notes': notes,
+        'hidden': source.hidden,
+        'backgroundColor': switch (source.background?.fill) {
+          SolidFill(:final color) =>
+            '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+          _ => null,
+        },
+        'transition': {
+          'type': source.transitionType,
+          'durationMs': source.transitionMs,
+          'advanceOnClick': source.advanceOnClick,
+          'advanceAfterMs': source.advanceAfterMs,
+        },
+        'layers': layers.map((e) => e.describe()).toList(),
+        'importedAnimationSteps': source.animSteps,
+        'animations': animations.map((a) => a.toJson()).toList(),
+      };
 }
 
 class PresentationDocument {
@@ -159,15 +266,47 @@ class PresentationDocument {
         width: p.emuToPx(e.cxEmu),
         height: p.emuToPx(e.cyEmu),
         rotation: e.rotationDeg ?? 0,
+        visible: !e.hidden,
       );
 
   static List<AnimationCue> _importAnimations(SlideData slide, int slideIndex) {
     final cues = <AnimationCue>[];
+    final recognizedShapeIds = <int>{};
+    for (final native in slide.nativeAnimations) {
+      final index = slide.elements.indexWhere((element) =>
+          element.shapeId == native.shapeId && element.shapeId > 0);
+      if (index < 0) continue;
+      final element = slide.elements[index];
+      if (element is ShapeElement &&
+          {
+            'title',
+            'ctrTitle',
+            'subTitle',
+            'hdr',
+            'ftr',
+            'dt',
+            'sldNum',
+          }.contains(element.placeholderType)) {
+        continue;
+      }
+      cues.add(AnimationCue(
+        id: 'slide-$slideIndex-cue-${cues.length}',
+        elementId: 'slide-$slideIndex-shape-${native.shapeId}-$index',
+        timingId: native.timingId,
+        effect: AnimationEffect.values.byName(native.effect),
+        trigger: AnimationTrigger.values.byName(native.trigger),
+        duration: native.duration,
+        delay: native.delay,
+        value: native.value,
+      ));
+      recognizedShapeIds.add(native.shapeId);
+    }
     for (var step = 0; step < slide.animSteps.length; step++) {
       var first = true;
       for (var i = 0; i < slide.elements.length; i++) {
         final element = slide.elements[i];
         if (element.shapeId == 0 ||
+            recognizedShapeIds.contains(element.shapeId) ||
             !slide.animSteps[step].contains(element.shapeId)) {
           continue;
         }
@@ -206,15 +345,6 @@ class PresentationDocument {
   Map<String, Object?> describe() => {
         'width': source.canvasWidth,
         'height': source.canvasHeight,
-        'slides': [
-          for (final s in slides)
-            {
-              'id': s.id,
-              'notes': s.notes,
-              'layers': s.layers.map((e) => e.describe()).toList(),
-              'importedAnimationSteps': s.source.animSteps,
-              'animations': s.animations.map((a) => a.toJson()).toList(),
-            },
-        ],
+        'slides': slides.map((s) => s.describe()).toList(),
       };
 }

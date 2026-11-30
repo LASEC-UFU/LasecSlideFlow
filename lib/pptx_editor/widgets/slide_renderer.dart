@@ -61,7 +61,7 @@ class SlideRenderer extends StatelessWidget {
   }
 
   List<_RenderableEntry> _buildRenderables(PresentationData pres) {
-    final sorted = [...slide.elements]
+    final sorted = slide.elements.where((element) => !element.hidden).toList()
       ..sort((a, b) => a.zOrder.compareTo(b.zOrder));
     final overlays = interpretCommands
         ? _buildCommandOverlays(sorted)
@@ -71,6 +71,7 @@ class SlideRenderer extends StatelessWidget {
     final renderables = <_RenderableEntry>[];
 
     for (final element in sorted) {
+      if (element.hidden) continue;
       if (_shouldHideForCommandOverlay(element, hiddenElementKeys)) continue;
       renderables.add(_ElementRenderable(element.zOrder.toDouble(), element));
     }

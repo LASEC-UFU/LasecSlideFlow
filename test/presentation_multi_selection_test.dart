@@ -1,0 +1,92 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/ui/presentation_editor.dart';
+
+void main() {
+  testWidgets('canvas marquee and Shift click select multiple native objects',
+      (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const first = ShapeElement(
+      xEmu: 100,
+      yEmu: 100,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 1,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    const second = ShapeElement(
+      xEmu: 300,
+      yEmu: 100,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 1,
+      shapeId: 2,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [first, second])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(source),
+    );
+    addTearDown(bus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(home: PresentationEditor(bus: bus)),
+    );
+    await tester.pumpAndSettle();
+    final canvas = find.byWidgetPredicate((widget) =>
+        widget is SizedBox &&
+        widget.key is GlobalKey &&
+        widget.width == 1280 &&
+        widget.height == 720);
+    final rect = tester.getRect(canvas);
+    Offset point(double x, double y) => Offset(
+          rect.left + x * rect.width / 1280,
+          rect.top + y * rect.height / 720,
+        );
+    await tester.dragFrom(point(50, 50), point(450, 250) - point(50, 50));
+    await tester.pumpAndSettle();
+    expect(bus.selection.length, 2);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tapAt(point(150, 150));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(bus.selection.length, 1);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tapAt(point(150, 150));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(bus.selection.length, 2);
+    final oldX = bus.currentSlide!.layers.map((layer) => layer.x).toList();
+    final gesture = await tester.startGesture(point(150, 150));
+    await gesture.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(50, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(50, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(bus.selection.length, 2);
+    final movedX = bus.currentSlide!.layers.map((layer) => layer.x).toList();
+    for (var i = 0; i < movedX.length; i++) {
+      expect(movedX[i], closeTo(oldX[i] + 130 * 1280 / rect.width, 0.1));
+    }
+    bus.undo();
+    expect(bus.currentSlide!.layers.map((layer) => layer.x).toList(), oldX);
+  });
+}

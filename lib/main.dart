@@ -1,9 +1,42 @@
+import 'dart:convert';
+
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 
 import 'core/bootstrap/default_app_factory.dart';
+import 'pptx_editor/presentation/ui/public_presentation_app.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final controller = await WindowController.fromCurrentEngine();
+    final arguments = jsonDecode(controller.arguments);
+    if (arguments is Map && arguments['role'] == 'publicPresentation') {
+      final id = arguments['presentationId'];
+      final displayId = arguments['displayId'];
+      final bounds = arguments['bounds'];
+      if (id is String &&
+          id.isNotEmpty &&
+          displayId is String &&
+          bounds is List &&
+          bounds.length == 4 &&
+          bounds.every((v) => v is num)) {
+        runApp(PublicPresentationApp(
+          presentationId: id,
+          displayId: displayId,
+          displayBounds: Rect.fromLTWH(
+            (bounds[0] as num).toDouble(),
+            (bounds[1] as num).toDouble(),
+            (bounds[2] as num).toDouble(),
+            (bounds[3] as num).toDouble(),
+          ),
+        ));
+        return;
+      }
+    }
+  } catch (_) {
+    // The initial application engine is not a desktop_multi_window child.
+  }
   runApp(const _BootstrapApp());
 }
 

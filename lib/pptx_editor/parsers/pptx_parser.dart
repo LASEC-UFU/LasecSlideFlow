@@ -609,11 +609,23 @@ class PptxParser {
 
     final transition = slideRoot.deep('transition');
     var transitionMs = 500;
+    var transitionType = 'none';
+    var advanceOnClick = true;
+    var advanceAfterMs = 0;
     if (transition != null) {
       final dur = transition.attr('dur');
       if (dur != null) {
-        transitionMs = (int.tryParse(dur) ?? 500).clamp(100, 3000);
+        transitionMs = (int.tryParse(dur) ?? 500).clamp(0, 5000);
       }
+      for (final child in transition.elementChildren) {
+        if (const {'fade', 'wipe', 'push'}.contains(child.localName)) {
+          transitionType = child.localName;
+          break;
+        }
+      }
+      advanceOnClick = transition.attr('advClick') != '0';
+      advanceAfterMs = (int.tryParse(transition.attr('advTm') ?? '') ?? 0)
+          .clamp(0, 86400000);
     }
 
     return SlideData(
@@ -621,7 +633,11 @@ class PptxParser {
       elements: allElements,
       background: background,
       animSteps: _parseTiming(slideRoot),
+      nativeAnimations: _parseNativeAnimations(slideRoot),
       transitionMs: transitionMs,
+      transitionType: transitionType,
+      advanceOnClick: advanceOnClick,
+      advanceAfterMs: advanceAfterMs,
       notes: _parseNotes(slideRels),
       hidden: slideRoot.attr('show') == '0',
     );
@@ -742,21 +758,27 @@ class PptxParser {
     ShapeFill? groupFill,
   }) {
     try {
+      final hidden = attrBool(_nvProps(el)?.child('cNvPr'), 'hidden') == true;
       switch (el.localName) {
         case 'sp':
           final e = _parseSp(el, zOrder, ctx, groupFill: groupFill);
-          return e != null ? [e] : [];
+          return e != null ? [e.copyWith(hidden: hidden)] : [];
         case 'cxnSp':
           final e =
               _parseSp(el, zOrder, ctx, groupFill: groupFill, connector: true);
-          return e != null ? [e] : [];
+          return e != null ? [e.copyWith(hidden: hidden)] : [];
         case 'pic':
           final e = _parsePic(el, zOrder, ctx, groupFill: groupFill);
-          return e != null ? [e] : [];
+          return e != null ? [e.copyWith(hidden: hidden)] : [];
         case 'graphicFrame':
-          return _parseGraphicFrame(el, zOrder, ctx);
+          return _parseGraphicFrame(el, zOrder, ctx)
+              .map((element) => element.copyWith(hidden: hidden))
+              .toList();
         case 'grpSp':
-          return _parseGrpSp(el, zOrder, ctx, parentGroupFill: groupFill);
+          return _parseGrpSp(el, zOrder, ctx, parentGroupFill: groupFill)
+              .map((element) =>
+                  element.copyWith(hidden: hidden || element.hidden))
+              .toList();
         case 'AlternateContent':
           final choice = _pickAlternate(el);
           if (choice == null) return [];
@@ -926,8 +948,15 @@ class PptxParser {
   }) {
     final nv = _nvProps(sp);
     final cNvPr = nv?.child('cNvPr');
-    if (attrBool(cNvPr, 'hidden') == true) return null;
     final shapeId = int.tryParse(cNvPr?.attr('id') ?? '') ?? 0;
+    ConnectorAttachment? attachment(String tag) {
+      final connection = nv?.child('cNvCxnSpPr')?.child(tag);
+      final target = int.tryParse(connection?.attr('id') ?? '');
+      final site = int.tryParse(connection?.attr('idx') ?? '');
+      if (target == null || site == null) return null;
+      return ConnectorAttachment(shapeId: target, siteIndex: site);
+    }
+
     final altText = _extractAltText(cNvPr);
     final ph = nv?.child('nvPr')?.child('ph');
     final placeholderType = ph?.attr('type');
@@ -1069,6 +1098,8 @@ class PptxParser {
       altText: altText,
       placeholderType: placeholderType,
       isConnector: connector,
+      startConnection: connector ? attachment('stCxn') : null,
+      endConnection: connector ? attachment('endCxn') : null,
     );
   }
 
@@ -1096,7 +1127,6 @@ class PptxParser {
   }) {
     final nv = _nvProps(pic);
     final cNvPr = nv?.child('cNvPr');
-    if (attrBool(cNvPr, 'hidden') == true) return null;
     final shapeId = int.tryParse(cNvPr?.attr('id') ?? '') ?? 0;
     final altText = _extractAltText(cNvPr);
     final chain = _placeholderChain(pic, ctx);
@@ -1286,7 +1316,6 @@ class PptxParser {
   ) {
     final nv = _nvProps(gf);
     final cNvPr = nv?.child('cNvPr');
-    if (attrBool(cNvPr, 'hidden') == true) return [];
     final xfrm = _xfrmOf(gf.child('xfrm'));
     final shapeId = int.tryParse(cNvPr?.attr('id') ?? '') ?? 0;
     final graphicData = gf.deep('graphicData');
@@ -1714,7 +1743,6 @@ class PptxParser {
     ShapeFill? parentGroupFill,
   }) {
     final cNvPr = _nvProps(grp)?.child('cNvPr');
-    if (attrBool(cNvPr, 'hidden') == true) return [];
     final groupAltText = _extractAltText(cNvPr);
     final groupId = int.tryParse(cNvPr?.attr('id') ?? '0') ?? 0;
 
@@ -1849,6 +1877,66 @@ class PptxParser {
       if (spIds.isNotEmpty) clickSteps.add(spIds.toList());
     }
     return clickSteps;
+  }
+
+  List<SlideAnimationData> _parseNativeAnimations(XmlElement slideRoot) {
+    final groups = slideRoot
+        .deep('timing')
+        ?.deep('seq')
+        ?.child('cTn')
+        ?.child('childTnLst');
+    if (groups == null) return const [];
+    final result = <SlideAnimationData>[];
+    for (final group in groups.elementChildren) {
+      final groupCond = group.child('cTn')?.child('stCondLst')?.child('cond');
+      if (groupCond?.attr('delay') != 'indefinite' &&
+          groupCond?.attr('evt') != 'onClick') {
+        continue;
+      }
+      var first = true;
+      for (final effectNode in group.deepAll('cTn').where((node) => const {
+            'clickEffect',
+            'withEffect',
+            'afterEffect'
+          }.contains(node.attr('nodeType')))) {
+        final spid = int.tryParse(effectNode.deep('spTgt')?.attr('spid') ?? '');
+        if (spid == null) continue;
+        final animation = effectNode.deep('animEffect');
+        final filter = animation?.attr('filter') ?? '';
+        final isExit = effectNode.attr('presetClass') == 'exit' ||
+            animation?.attr('transition') == 'out';
+        String? effect;
+        if (filter == 'fade') {
+          effect = isExit ? 'fadeOut' : 'fadeIn';
+        } else if (filter.startsWith('wipe')) {
+          effect = 'wipe';
+        } else if (effectNode.deep('set')?.deep('attrName')?.innerText ==
+            'style.visibility') {
+          effect = isExit ? 'disappear' : 'appear';
+        }
+        if (effect == null) continue;
+        final durationMs =
+            int.tryParse(animation?.deep('cTn')?.attr('dur') ?? '') ?? 0;
+        final delayMs = int.tryParse(
+                effectNode.child('stCondLst')?.child('cond')?.attr('delay') ??
+                    '') ??
+            0;
+        result.add(SlideAnimationData(
+          shapeId: spid,
+          timingId: int.tryParse(effectNode.attr('id') ?? ''),
+          effect: effect,
+          trigger: switch (effectNode.attr('nodeType')) {
+            'afterEffect' => 'afterPrevious',
+            'withEffect' => 'withPrevious',
+            _ => first ? 'onClick' : 'withPrevious',
+          },
+          duration: durationMs / 1000,
+          delay: delayMs / 1000,
+        ));
+        first = false;
+      }
+    }
+    return result;
   }
 
   SlideElement _zeroShapeId(SlideElement el) =>

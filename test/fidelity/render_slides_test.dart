@@ -1,9 +1,9 @@
 // Renderiza slides de um PPTX em PNG para comparação com o PowerPoint.
 //
 // Uso:
-//   $env:PPTX_PATH="C:\caminho\deck.pptx"; $env:OUT_DIR="C:\saida"
+//   $env:PPTX_PATH="C:\caminho\deck.pptx"
 //   flutter test test/fidelity/render_slides_test.dart
-// Variáveis opcionais: SLIDES="1,4,7" (1-based).
+// Saída padrão: build/fidelity. Variáveis opcionais: OUT_DIR, SLIDES="1,4,7" (1-based).
 @Tags(['fidelity'])
 library;
 
@@ -22,11 +22,11 @@ import 'package:lasec_slide_flow/pptx_editor/widgets/slide_renderer.dart';
 
 void main() {
   final pptxPath = Platform.environment['PPTX_PATH'];
-  final outDir = Platform.environment['OUT_DIR'];
+  final outDir = Platform.environment['OUT_DIR'] ?? 'build/fidelity';
 
   testWidgets('render PPTX slides to PNG', (tester) async {
-    if (pptxPath == null || outDir == null) {
-      markTestSkipped('Defina PPTX_PATH e OUT_DIR.');
+    if (pptxPath == null) {
+      markTestSkipped('Defina PPTX_PATH.');
       return;
     }
     final bytes = File(pptxPath).readAsBytesSync();

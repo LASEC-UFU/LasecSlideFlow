@@ -104,12 +104,18 @@ class DocumentPlayer extends StatefulWidget {
   /// Abre direto no modo de exibição do apresentador.
   final bool presenterMode;
   final PresentationSession? session;
+  final VoidCallback? onExit;
+  final bool audienceMode;
+  final bool pairedWindow;
   const DocumentPlayer({
     super.key,
     required this.document,
     this.initialSlide = 0,
     this.presenterMode = false,
     this.session,
+    this.onExit,
+    this.audienceMode = false,
+    this.pairedWindow = false,
   });
   @override
   State<DocumentPlayer> createState() => _DocumentPlayerState();
@@ -122,14 +128,20 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     widget.document.slides.length - 1,
   );
   late bool _presenter = widget.presenterMode;
-  final _clock = Stopwatch();
   final _focus = FocusNode();
-  final _clicks = <double>[];
   Timer? _timer;
   Timer? _hideControls;
   bool _black = false;
   bool _controlsVisible = false;
-  double get _time => _clock.elapsedMilliseconds / 1000;
+  bool get _paired => widget.pairedWindow || widget.audienceMode;
+  bool get _showPresenter => _paired
+      ? (widget.audienceMode
+          ? _session.presenterOnPublic
+          : !_session.presenterOnPublic)
+      : _presenter;
+  bool get _hideAudienceControls => _paired && !_showPresenter;
+  double get _time => _session.elapsedSeconds;
+  List<double> get _clicks => _session.clickTimes;
   PresentationSlide get _slide => widget.document.slides[_index];
   int _clickCount(PresentationSlide s) =>
       s.animations.where((c) => c.trigger == AnimationTrigger.onClick).length;
@@ -142,9 +154,15 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     _index = _session.slideIndex;
     _black = _session.blackout;
     _session.addListener(_onSessionChanged);
-    _clock.start();
     _timer = Timer.periodic(const Duration(milliseconds: 33), (_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      if (!widget.audienceMode &&
+          _slide.source.advanceAfterMs > 0 &&
+          _session.elapsedMilliseconds >= _slide.source.advanceAfterMs) {
+        final next = _visibleFrom(_index + 1, 1);
+        if (next != null) _session.jumpTo(next);
+      }
+      setState(() {});
     });
   }
 
@@ -154,7 +172,6 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     if (widget.session == null) _session.dispose();
     _timer?.cancel();
     _hideControls?.cancel();
-    _clock.stop();
     _focus.dispose();
     super.dispose();
   }
@@ -165,18 +182,8 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
       final changedSlide = _index != _session.slideIndex;
       _index = _session.slideIndex;
       _black = _session.blackout;
-      if (changedSlide) _reset();
-      _clicks
-        ..clear()
-        ..addAll(List<double>.filled(_session.animationStep, -1000));
+      if (changedSlide) _controlsVisible = false;
     });
-  }
-
-  void _reset() {
-    _clicks.clear();
-    _clock
-      ..reset()
-      ..start();
   }
 
   /// Próximo/anterior slide visível (o PowerPoint pula slides ocultos).
@@ -194,7 +201,14 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
 
   void _jump(int index) => _session.jumpTo(index);
 
-  void _exit() => Navigator.of(context).maybePop();
+  void _exit() {
+    final callback = widget.onExit;
+    if (callback != null) {
+      callback();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
 
   Widget _canvas(PresentationSlide slide, {bool complete = false}) => FittedBox(
         fit: BoxFit.contain,
@@ -208,11 +222,38 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         ),
       );
 
+  Widget _transitionCanvas() {
+    final type = _slide.source.transitionType;
+    final duration = type == 'none'
+        ? Duration.zero
+        : Duration(milliseconds: _slide.source.transitionMs);
+    return AnimatedSwitcher(
+      duration: duration,
+      transitionBuilder: (child, animation) => switch (type) {
+        'push' => SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(1, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        'wipe' => SizeTransition(
+            sizeFactor: animation,
+            axis: Axis.horizontal,
+            axisAlignment: -1,
+            child: child,
+          ),
+        _ => FadeTransition(opacity: animation, child: child),
+      },
+      child: Center(key: ValueKey(_slide.id), child: _canvas(_slide)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final slides = widget.document.slides;
     final p = widget.document.source;
-    if (_presenter) {
+    if (_showPresenter) {
       return PresenterPanel(
         slideIndex: _index,
         slideCount: slides.length,
@@ -231,7 +272,9 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         onRetreat: _previous,
         onJump: _jump,
         onToggleBlack: _session.toggleBlackout,
-        onSwap: () => setState(() => _presenter = false),
+        onSwap: _paired
+            ? _session.togglePresenterDisplay
+            : () => setState(() => _presenter = false),
         onExit: _exit,
       );
     }
@@ -268,67 +311,70 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
       child: Scaffold(
         backgroundColor: Colors.black,
         body: MouseRegion(
-          onHover: (_) {
-            if (!_controlsVisible) setState(() => _controlsVisible = true);
-            _hideControls?.cancel();
-            _hideControls = Timer(const Duration(seconds: 3), () {
-              if (mounted) setState(() => _controlsVisible = false);
-            });
-          },
+          onHover: _hideAudienceControls
+              ? null
+              : (_) {
+                  if (!_controlsVisible) {
+                    setState(() => _controlsVisible = true);
+                  }
+                  _hideControls?.cancel();
+                  _hideControls = Timer(const Duration(seconds: 3), () {
+                    if (mounted) setState(() => _controlsVisible = false);
+                  });
+                },
           child: Stack(
             children: [
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: _next,
+                  onTap: _slide.source.advanceOnClick ? _next : null,
                   onSecondaryTap: _previous,
-                  child: _black
-                      ? const SizedBox.expand()
-                      : Center(child: _canvas(_slide)),
+                  child: _black ? const SizedBox.expand() : _transitionCanvas(),
                 ),
               ),
-              Positioned(
-                left: 16,
-                bottom: 16,
-                child: AnimatedOpacity(
-                  opacity: _controlsVisible ? 1 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: const Color(0xCC1E1E1E),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _ctrl(Icons.chevron_left, 'Anterior', _previous),
-                        _ctrl(Icons.chevron_right, 'Próximo', _next),
-                        _ctrl(
-                          Icons.co_present_outlined,
-                          'Modo de exibição do apresentador',
-                          () => setState(() => _presenter = true),
-                        ),
-                        _ctrl(
-                          _black ? Icons.visibility : Icons.visibility_off,
-                          'Tela preta (B)',
-                          _session.toggleBlackout,
-                        ),
-                        _ctrl(Icons.close, 'Encerrar (Esc)', _exit),
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4, right: 14),
-                          child: Text(
-                            '${_index + 1} / ${slides.length}',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 13,
+              if (!_hideAudienceControls)
+                Positioned(
+                  left: 16,
+                  bottom: 16,
+                  child: AnimatedOpacity(
+                    opacity: _controlsVisible ? 1 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC1E1E1E),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _ctrl(Icons.chevron_left, 'Anterior', _previous),
+                          _ctrl(Icons.chevron_right, 'Próximo', _next),
+                          _ctrl(
+                            Icons.co_present_outlined,
+                            'Modo de exibição do apresentador',
+                            () => setState(() => _presenter = true),
+                          ),
+                          _ctrl(
+                            _black ? Icons.visibility : Icons.visibility_off,
+                            'Tela preta (B)',
+                            _session.toggleBlackout,
+                          ),
+                          _ctrl(Icons.close, 'Encerrar (Esc)', _exit),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4, right: 14),
+                            child: Text(
+                              '${_index + 1} / ${slides.length}',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
             ],
           ),
         ),

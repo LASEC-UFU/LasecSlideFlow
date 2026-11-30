@@ -17,6 +17,7 @@ enum AnimationTrigger { onClick, withPrevious, afterPrevious, automatic }
 
 class AnimationCue {
   final String id, elementId;
+  final int? timingId;
   final AnimationEffect effect;
   final AnimationTrigger trigger;
   final double duration, delay, value;
@@ -24,6 +25,7 @@ class AnimationCue {
     required this.id,
     required this.elementId,
     required this.effect,
+    this.timingId,
     this.trigger = AnimationTrigger.onClick,
     this.duration = 0.5,
     this.delay = 0,
@@ -32,6 +34,7 @@ class AnimationCue {
   Map<String, Object?> toJson() => {
         'id': id,
         'elementId': elementId,
+        if (timingId != null) 'timingId': timingId,
         'effect': effect.name,
         'trigger': trigger.name,
         'duration': duration,
@@ -42,6 +45,7 @@ class AnimationCue {
     final cue = AnimationCue(
       id: m['id'] as String,
       elementId: m['elementId'] as String,
+      timingId: (m['timingId'] as num?)?.toInt(),
       effect: AnimationEffect.values.byName(m['effect'] as String),
       trigger: AnimationTrigger.values.byName(m['trigger'] as String),
       duration: (m['duration'] as num).toDouble(),

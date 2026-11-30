@@ -3,20 +3,27 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart' show Color;
+import 'package:path/path.dart' as path_util;
 import 'package:xml/xml.dart';
 
 import '../../models/pptx_models.dart';
+import '../../render/ooxml_geometry.dart';
 import '../domain/presentation_document.dart';
+import '../domain/animation_cue.dart';
+import 'native_codec.dart';
 
-/// Atualiza um PPTX existente sem reconstruir o pacote Office.
+/// Atualiza partes específicas de um PPTX existente sem achatar os slides.
 ///
-/// Todas as partes que o editor não altera (temas, layouts, mídia, gráficos,
-/// transições e anotações) são preservadas byte a byte. Para cada shape
-/// importado, são aplicadas texto, posição, dimensão, rotação e texto
-/// alternativo — onde o marcador invisível `{QUIZ}` é guardado.
+/// Partes não selecionadas para escrita são copiadas do pacote original.
+/// Slides editados são serializados como OOXML; objetos nativos não reconhecidos
+/// permanecem no XML do slide. O marcador invisível `{QUIZ}` fica no texto
+/// alternativo do objeto.
 class PptxDocumentWriter {
   static const _emuPerCanvasPx = 1.0;
+  static const _blankSlideXml =
+      '''<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>''';
 
   Uint8List write({
     required Uint8List original,
@@ -25,9 +32,14 @@ class PptxDocumentWriter {
     final source = ZipDecoder().decodeBytes(original, verify: true);
     final replacements = <String, Uint8List>{};
     final additions = <String, Uint8List>{};
-    for (final slide in document.slides) {
-      final slideIndex = slide.source.index + 1;
-      final path = 'ppt/slides/slide$slideIndex.xml';
+    final importedSlides =
+        PresentationDocument.fromPresentation(document.source).slides;
+    final slidePaths = _writeSlideOrder(source, document, replacements);
+    for (var slidePosition = 0;
+        slidePosition < document.slides.length;
+        slidePosition++) {
+      final slide = document.slides[slidePosition];
+      final path = slidePaths[slidePosition];
       ArchiveFile? originalSlide;
       for (final file in source.files) {
         if (file.isFile && file.name == path) {
@@ -35,35 +47,51 @@ class PptxDocumentWriter {
           break;
         }
       }
-      if (originalSlide == null) continue;
-      final xml = XmlDocument.parse(
-        utf8.decode(originalSlide.content as List<int>, allowMalformed: true),
-      );
+      final xml = originalSlide == null
+          ? XmlDocument.parse(replacements[path] == null
+              ? _blankSlideXml
+              : utf8.decode(replacements[path]!))
+          : XmlDocument.parse(
+              utf8.decode(originalSlide.content as List<int>,
+                  allowMalformed: true),
+            );
       final tree = _descendants(xml, 'spTree').firstOrNull;
       var nextShapeId = _nextShapeId(xml);
-      final relPath = 'ppt/slides/_rels/slide$slideIndex.xml.rels';
+      final assignedIds = <String, int>{};
+      final seenShapeIds = <int>{};
+      final relPath =
+          '${path_util.posix.dirname(path)}/_rels/${path_util.posix.basename(path)}.rels';
       final relFile =
           source.files.where((f) => f.isFile && f.name == relPath).firstOrNull;
       final rels = relFile == null
-          ? XmlDocument.parse(
-              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+          ? XmlDocument.parse(replacements[relPath] == null
+              ? '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>'
+              : utf8.decode(replacements[relPath]!))
           : XmlDocument.parse(
               utf8.decode(relFile.content as List<int>, allowMalformed: true));
       var nextRelationId = _nextRelationId(rels);
       for (final layer in slide.layers) {
         final id = layer.content.shapeId;
         if (id <= 0) {
+          final inherited = slide.source.index >= 0 &&
+              slide.source.elements.any((element) =>
+                  element.shapeId == id &&
+                  element.zOrder == layer.content.zOrder &&
+                  element.runtimeType == layer.content.runtimeType);
+          if (inherited) continue;
           // New vector/text objects stay native DrawingML objects. They are
           // never rasterised merely because they were created in SlideFlow.
           if (tree != null && layer.content is ShapeElement) {
+            final assignedId = nextShapeId++;
             tree.children.add(
               _newShape(
                 layer,
                 layer.content as ShapeElement,
-                nextShapeId++,
+                assignedId,
                 document.source,
               ),
             );
+            assignedIds[layer.id] = assignedId;
           } else if (tree != null && layer.content is ImageElement) {
             final image = layer.content as ImageElement;
             final bytes = image.imageBytes;
@@ -74,20 +102,122 @@ class PptxDocumentWriter {
               additions[mediaPath] = bytes;
               rels.rootElement.children.add(_relationship(
                   relationId, '../media/${mediaPath.split('/').last}'));
-              tree.children.add(_newPicture(
-                  layer, image, nextShapeId++, relationId, document.source));
+              final assignedId = nextShapeId++;
+              final picture = _newPicture(
+                  layer, image, assignedId, relationId, document.source);
+              _applyImageCrop(picture, image, null);
+              _applyImageAlpha(picture, image, null);
+              _applyOutline(picture, image, null);
+              tree.children.add(picture);
+              assignedIds[layer.id] = assignedId;
             }
           }
           continue;
         }
-        final node = _shape(xml, id);
+        XmlElement? node = _shape(xml, id);
         if (node == null) continue;
+        if (!seenShapeIds.add(id)) {
+          final clone =
+              XmlDocument.parse(node.toXmlString(pretty: false)).rootElement;
+          clone.remove();
+          final newId = nextShapeId++;
+          _descendants(clone, 'cNvPr').first.setAttribute('id', '$newId');
+          tree?.children.add(clone);
+          node = clone;
+          assignedIds[layer.id] = newId;
+        } else {
+          assignedIds[layer.id] = id;
+        }
         _applyGeometry(node, layer, document.source);
-        _applyContent(node, layer.content);
+        _applyVisibility(node, layer);
+        final originalContent = slide.source.elements
+            .where((element) =>
+                element.shapeId == id && element.zOrder == layer.content.zOrder)
+            .firstOrNull;
+        if (layer.content case ImageElement image) {
+          final previous = originalContent is ImageElement
+              ? originalContent
+              : slide.source.elements
+                  .whereType<ImageElement>()
+                  .where((element) => element.shapeId == id)
+                  .firstOrNull;
+          if (!listEquals(image.imageBytes, previous?.imageBytes) ||
+              image.mimeType != previous?.mimeType) {
+            final bytes = image.imageBytes;
+            final blip = _descendants(node, 'blip').firstOrNull;
+            if (bytes == null || bytes.isEmpty || blip == null) {
+              throw UnsupportedError(
+                  'Não foi possível substituir a mídia desta imagem PPTX.');
+            }
+            final extension = _imageExtension(image.mimeType);
+            final mediaPath = _nextMediaPath(source, additions, extension);
+            final relationId = 'rId${nextRelationId++}';
+            additions[mediaPath] = bytes;
+            rels.rootElement.children.add(_relationship(
+                relationId, '../media/${mediaPath.split('/').last}'));
+            blip.setAttribute('r:embed', relationId);
+            blip.removeAttribute('r:link');
+          }
+        }
+        _applyContent(node, layer.content, originalContent: originalContent);
+        _applyImageCrop(node, layer.content, originalContent);
+        _applyImageAlpha(node, layer.content, originalContent);
+        _applyShapeFill(node, layer.content, originalContent);
+        _applyOutline(node, layer.content, originalContent);
       }
+      // Group containers have a cNvPr ID and can be animation targets even
+      // though the shape writer does not edit their nested geometry yet.
+      for (final layer in slide.layers) {
+        final id = layer.content.shapeId;
+        if (id > 0 &&
+            !assignedIds.containsKey(layer.id) &&
+            _descendants(xml, 'cNvPr')
+                .any((node) => node.getAttribute('id') == '$id')) {
+          assignedIds[layer.id] = id;
+        }
+      }
+      final retainedIds =
+          slide.layers.map((layer) => layer.content.shapeId).toSet();
+      for (final originalElement in slide.source.elements) {
+        final id = originalElement.shapeId;
+        if (id > 0 && !retainedIds.contains(id)) {
+          _shape(xml, id)?.remove();
+        }
+      }
+      _applyConnectorAttachments(xml, slide, assignedIds);
       if (tree != null) {
-        _applyLayerOrder(tree, slide.layers);
+        _applyLayerOrder(tree, slide.layers, assignedIds);
       }
+      final originalIndex = slide.source.index;
+      _applyTransition(
+        xml,
+        slide.source,
+        originalIndex >= 0 && originalIndex < document.source.slides.length
+            ? document.source.slides[originalIndex]
+            : null,
+      );
+      _applyBackground(
+        xml,
+        slide.source,
+        originalIndex >= 0 && originalIndex < document.source.slides.length
+            ? document.source.slides[originalIndex]
+            : null,
+      );
+      _applyHidden(
+        xml,
+        slide.source,
+        originalIndex >= 0 && originalIndex < document.source.slides.length
+            ? document.source.slides[originalIndex]
+            : null,
+      );
+      _appendNativeAnimations(
+        xml,
+        slide,
+        assignedIds,
+        originalIndex >= 0 && originalIndex < importedSlides.length
+            ? importedSlides[originalIndex].animations
+            : const <AnimationCue>[],
+      );
       replacements[path] = Uint8List.fromList(
         utf8.encode(xml.toXmlString(pretty: false)),
       );
@@ -98,9 +228,11 @@ class PptxDocumentWriter {
         final notesFile = source.files
             .where((file) => file.isFile && file.name == notesPath)
             .firstOrNull;
-        if (notesFile != null) {
+        final notesBytes =
+            notesFile?.content as List<int>? ?? replacements[notesPath];
+        if (notesBytes != null) {
           final notes = XmlDocument.parse(
-            utf8.decode(notesFile.content as List<int>, allowMalformed: true),
+            utf8.decode(notesBytes, allowMalformed: true),
           );
           _writeNotes(notes, slide.notes);
           replacements[notesPath] = Uint8List.fromList(
@@ -110,7 +242,15 @@ class PptxDocumentWriter {
       }
     }
 
-    if (additions.isNotEmpty) {
+    final newSlidePaths = slidePaths.where((path) =>
+        !source.files.any((file) => file.isFile && file.name == path));
+    final newNotesPaths = replacements.keys.where((part) =>
+        part.startsWith('ppt/notesSlides/') &&
+        part.endsWith('.xml') &&
+        !source.files.any((file) => file.isFile && file.name == part));
+    if (additions.isNotEmpty ||
+        newSlidePaths.isNotEmpty ||
+        newNotesPaths.isNotEmpty) {
       final contentTypes = source.files
           .where((file) => file.isFile && file.name == '[Content_Types].xml')
           .firstOrNull;
@@ -120,6 +260,22 @@ class PptxDocumentWriter {
         );
         for (final path in additions.keys) {
           _ensureImageContentType(xml, path);
+        }
+        for (final slidePath in newSlidePaths) {
+          final fragment = XmlDocument.parse(
+            '<Override xmlns="http://schemas.openxmlformats.org/package/2006/content-types" PartName="/$slidePath" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>',
+          );
+          final override = fragment.rootElement;
+          override.remove();
+          xml.rootElement.children.add(override);
+        }
+        for (final notesPath in newNotesPaths) {
+          final fragment = XmlDocument.parse(
+            '<Override xmlns="http://schemas.openxmlformats.org/package/2006/content-types" PartName="/$notesPath" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>',
+          );
+          final override = fragment.rootElement;
+          override.remove();
+          xml.rootElement.children.add(override);
         }
         replacements['[Content_Types].xml'] = Uint8List.fromList(
           utf8.encode(xml.toXmlString(pretty: false)),
@@ -143,6 +299,194 @@ class PptxDocumentWriter {
       output.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
     }
     return Uint8List.fromList(ZipEncoder().encodeBytes(output));
+  }
+
+  List<String> _writeSlideOrder(Archive source, PresentationDocument document,
+      Map<String, Uint8List> replacements) {
+    const path = 'ppt/presentation.xml';
+    final file =
+        source.files.where((f) => f.isFile && f.name == path).firstOrNull;
+    if (file == null) throw const FormatException('Manifesto PPTX ausente.');
+    final xml = XmlDocument.parse(utf8.decode(file.content as List<int>));
+    final list = _descendants(xml, 'sldIdLst').firstOrNull;
+    final original = list?.children
+            .whereType<XmlElement>()
+            .where((node) => node.name.local == 'sldId')
+            .toList() ??
+        const <XmlElement>[];
+    if (list == null || original.isEmpty) {
+      throw const FormatException('Lista nativa de slides ausente no PPTX.');
+    }
+    const relsPath = 'ppt/_rels/presentation.xml.rels';
+    final relsFile =
+        source.files.where((f) => f.isFile && f.name == relsPath).firstOrNull;
+    if (relsFile == null) {
+      throw const FormatException('Relacionamentos dos slides ausentes.');
+    }
+    final rels = XmlDocument.parse(utf8.decode(relsFile.content as List<int>));
+    final targets = {
+      for (final relation in _descendants(rels, 'Relationship'))
+        if ((relation.getAttribute('Type') ?? '').endsWith('/slide'))
+          relation.getAttribute('Id'): relation.getAttribute('Target'),
+    };
+    final slidePaths = <String>[];
+    for (final node in original) {
+      final relationId = node.attributes
+          .where((attribute) =>
+              attribute.name.local == 'id' &&
+              attribute.name.namespaceUri ==
+                  'http://schemas.openxmlformats.org/officeDocument/2006/relationships')
+          .firstOrNull
+          ?.value;
+      final target = targets[relationId];
+      if (target == null || target.isEmpty) {
+        throw const FormatException('Destino de slide ausente no PPTX.');
+      }
+      slidePaths.add(target.startsWith('/')
+          ? path_util.posix.normalize(target.substring(1))
+          : path_util.posix.normalize(path_util.posix.join('ppt', target)));
+    }
+    final indices = document.slides.map((slide) => slide.source.index).toList();
+    final existingIndices = indices.where((index) => index >= 0).toList();
+    if (existingIndices.any((index) => index >= original.length)) {
+      throw const FormatException('Índice de slide original inválido.');
+    }
+    var nextSlideNumber = 1;
+    var nextSlideId = original
+            .map((node) => int.tryParse(node.getAttribute('id') ?? '') ?? 255)
+            .reduce(math.max) +
+        1;
+    var nextRelationId = _nextRelationId(rels);
+    final orderedPaths = <String>[];
+    final usedOriginalIndices = <int>{};
+    final firstPath = slidePaths.first;
+    final firstRelsPath =
+        '${path_util.posix.dirname(firstPath)}/_rels/${path_util.posix.basename(firstPath)}.rels';
+    final firstRelsFile = source.files
+        .where((file) => file.isFile && file.name == firstRelsPath)
+        .firstOrNull;
+    final layout = firstRelsFile == null
+        ? null
+        : _descendants(
+            XmlDocument.parse(utf8.decode(firstRelsFile.content as List<int>)),
+            'Relationship',
+          )
+            .where((relation) =>
+                (relation.getAttribute('Type') ?? '').endsWith('/slideLayout'))
+            .firstOrNull;
+    for (final node in original) {
+      node.remove();
+    }
+    for (final index in indices) {
+      if (index >= 0 && usedOriginalIndices.add(index)) {
+        list.children.add(original[index]);
+        orderedPaths.add(slidePaths[index]);
+        continue;
+      }
+      if (index < -1) throw const FormatException('Índice de slide inválido.');
+      if (index == -1 && layout == null) {
+        throw const FormatException(
+            'Layout de slide ausente para novo slide PPTX.');
+      }
+      while (source.files.any(
+              (file) => file.name == 'ppt/slides/slide$nextSlideNumber.xml') ||
+          orderedPaths.contains('ppt/slides/slide$nextSlideNumber.xml')) {
+        nextSlideNumber++;
+      }
+      final newPath = 'ppt/slides/slide$nextSlideNumber.xml';
+      final newRelationId = 'rId${nextRelationId++}';
+      orderedPaths.add(newPath);
+      final slideId = XmlDocument.parse(
+        '<p:sldId xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" id="${nextSlideId++}" r:id="$newRelationId"/>',
+      ).rootElement;
+      slideId.remove();
+      list.children.add(slideId);
+      final relation = XmlDocument.parse(
+        '<Relationship xmlns="http://schemas.openxmlformats.org/package/2006/relationships" Id="$newRelationId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide$nextSlideNumber.xml"/>',
+      ).rootElement;
+      relation.remove();
+      rels.rootElement.children.add(relation);
+      if (index >= 0) {
+        _cloneSlide(source, slidePaths[index], newPath, replacements);
+      } else {
+        final layoutRels = XmlDocument.parse(
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="${layout!.getAttribute('Id')}" Type="${layout.getAttribute('Type')}" Target="${layout.getAttribute('Target')}"/></Relationships>',
+        );
+        replacements['ppt/slides/_rels/slide$nextSlideNumber.xml.rels'] =
+            Uint8List.fromList(
+                utf8.encode(layoutRels.toXmlString(pretty: false)));
+      }
+    }
+    replacements[path] =
+        Uint8List.fromList(utf8.encode(xml.toXmlString(pretty: false)));
+    replacements[relsPath] =
+        Uint8List.fromList(utf8.encode(rels.toXmlString(pretty: false)));
+    return orderedPaths;
+  }
+
+  void _cloneSlide(Archive source, String originalPath, String newPath,
+      Map<String, Uint8List> replacements) {
+    final slideFile = source.files
+        .where((file) => file.isFile && file.name == originalPath)
+        .firstOrNull;
+    if (slideFile == null) {
+      throw FormatException('Parte original ausente: $originalPath');
+    }
+    replacements[newPath] = Uint8List.fromList(slideFile.content as List<int>);
+    final originalRelsPath =
+        '${path_util.posix.dirname(originalPath)}/_rels/${path_util.posix.basename(originalPath)}.rels';
+    final newRelsPath =
+        '${path_util.posix.dirname(newPath)}/_rels/${path_util.posix.basename(newPath)}.rels';
+    final relFile = source.files
+        .where((file) => file.isFile && file.name == originalRelsPath)
+        .firstOrNull;
+    if (relFile == null) return;
+    final rels = XmlDocument.parse(utf8.decode(relFile.content as List<int>));
+    final originalNotesPath = _notesPath(rels, originalRelsPath);
+    if (originalNotesPath != null) {
+      final originalNotes = source.files
+          .where((file) => file.isFile && file.name == originalNotesPath)
+          .firstOrNull;
+      if (originalNotes == null) {
+        throw FormatException('Notas originais ausentes: $originalNotesPath');
+      }
+      var number = 1;
+      while (source.files.any(
+              (file) => file.name == 'ppt/notesSlides/notesSlide$number.xml') ||
+          replacements.containsKey('ppt/notesSlides/notesSlide$number.xml')) {
+        number++;
+      }
+      final newNotesPath = 'ppt/notesSlides/notesSlide$number.xml';
+      replacements[newNotesPath] =
+          Uint8List.fromList(originalNotes.content as List<int>);
+      final notesRelation = _descendants(rels, 'Relationship')
+          .where((relation) =>
+              (relation.getAttribute('Type') ?? '').endsWith('/notesSlide'))
+          .first;
+      notesRelation.setAttribute(
+          'Target', '../notesSlides/notesSlide$number.xml');
+      final originalNotesRelsPath =
+          '${path_util.posix.dirname(originalNotesPath)}/_rels/${path_util.posix.basename(originalNotesPath)}.rels';
+      final newNotesRelsPath =
+          'ppt/notesSlides/_rels/notesSlide$number.xml.rels';
+      final notesRelsFile = source.files
+          .where((file) => file.isFile && file.name == originalNotesRelsPath)
+          .firstOrNull;
+      final notesRels = notesRelsFile == null
+          ? XmlDocument.parse(
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/${path_util.posix.basename(newPath)}"/></Relationships>')
+          : XmlDocument.parse(utf8.decode(notesRelsFile.content as List<int>));
+      for (final relation in _descendants(notesRels, 'Relationship')) {
+        if ((relation.getAttribute('Type') ?? '').endsWith('/slide')) {
+          relation.setAttribute(
+              'Target', '../slides/${path_util.posix.basename(newPath)}');
+        }
+      }
+      replacements[newNotesRelsPath] =
+          Uint8List.fromList(utf8.encode(notesRels.toXmlString(pretty: false)));
+    }
+    replacements[newRelsPath] =
+        Uint8List.fromList(utf8.encode(rels.toXmlString(pretty: false)));
   }
 
   int _nextRelationId(XmlDocument rels) {
@@ -198,6 +542,7 @@ class PptxDocumentWriter {
         'image/gif' => 'gif',
         'image/bmp' => 'bmp',
         'image/tiff' => 'tiff',
+        'image/webp' => 'webp',
         _ => 'png',
       };
 
@@ -214,6 +559,7 @@ class PptxDocumentWriter {
       'gif': 'image/gif',
       'bmp': 'image/bmp',
       'tiff': 'image/tiff',
+      'webp': 'image/webp',
     };
     final type = types[extension];
     if (type == null) return;
@@ -234,22 +580,21 @@ class PptxDocumentWriter {
   }
 
   XmlElement? _shape(XmlDocument document, int id) {
-    for (final shape in _descendants(document, 'sp')) {
-      final props = _descendants(shape, 'cNvPr');
-      if (props.any((prop) => prop.getAttribute('id') == '$id')) return shape;
-    }
-    for (final picture in _descendants(document, 'pic')) {
-      final props = _descendants(picture, 'cNvPr');
-      if (props.any((prop) => prop.getAttribute('id') == '$id')) return picture;
+    for (final element in document.descendants.whereType<XmlElement>().where(
+        (element) => const {'sp', 'pic', 'cxnSp', 'graphicFrame'}
+            .contains(element.localName))) {
+      final props = _descendants(element, 'cNvPr');
+      if (props.any((prop) => prop.getAttribute('id') == '$id')) return element;
     }
     return null;
   }
 
-  void _applyLayerOrder(XmlElement tree, List<PresentationLayer> layers) {
+  void _applyLayerOrder(XmlElement tree, List<PresentationLayer> layers,
+      Map<String, int> assignedIds) {
     final wanted = <XmlElement>[];
     for (final layer in layers) {
-      final id = layer.content.shapeId;
-      if (id <= 0) continue;
+      final id = assignedIds[layer.id];
+      if (id == null) continue;
       final node = tree.children.whereType<XmlElement>().firstWhere(
             (element) =>
                 {'sp', 'pic', 'cxnSp', 'graphicFrame'}
@@ -285,11 +630,10 @@ class PptxDocumentWriter {
     PresentationData source,
   ) {
     final scale = source.slideWidthEmu / source.canvasWidth * _emuPerCanvasPx;
-    final geometry = switch (shape.presetGeometry) {
-      'roundRect' => 'roundRect',
-      'ellipse' => 'ellipse',
-      _ => 'rect',
-    };
+    final geometry = shape.presetGeometry != null &&
+            OoxmlGeometry.hasPreset(shape.presetGeometry!)
+        ? shape.presetGeometry!
+        : 'rect';
     final paragraphs = shape.paragraphs.isEmpty
         ? '<a:p/>'
         : shape.paragraphs.map(_paragraphXml).join();
@@ -298,23 +642,110 @@ class PptxDocumentWriter {
         : shape.fill is NoFill
             ? '<a:noFill/>'
             : '';
-    final line = shape.outline == null
-        ? ''
-        : '<a:ln w="${(shape.outline!.widthPt * 12700).round()}">'
-            '${shape.outline!.color == null ? '<a:noFill/>' : '<a:solidFill><a:srgbClr val="${_rgb(shape.outline!.color!)}"/></a:solidFill>'}'
-            '</a:ln>';
+    final line = _newLineXml(shape.outline);
     final rotation = layer.rotation.abs() < 0.001
         ? ''
         : ' rot="${(layer.rotation * 60000).round()}"';
-    final xml =
-        '''<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-<p:nvSpPr><p:cNvPr id="$id" name="SlideFlow shape $id"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
-<p:spPr><a:xfrm$rotation><a:off x="${(layer.x * scale).round()}" y="${(layer.y * scale).round()}"/><a:ext cx="${(layer.width * scale).round()}" cy="${(layer.height * scale).round()}"/></a:xfrm><a:prstGeom prst="$geometry"><a:avLst/></a:prstGeom>$fill$line</p:spPr>
+    final flips = '${shape.flipH ? ' flipH="1"' : ''}'
+        '${shape.flipV ? ' flipV="1"' : ''}';
+    final xml = shape.isConnector
+        ? '''<p:cxnSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+<p:nvCxnSpPr><p:cNvPr id="$id" name="SlideFlow connector $id"${layer.visible ? '' : ' hidden="1"'}/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>
+<p:spPr><a:xfrm$rotation$flips><a:off x="${(layer.x * scale).round()}" y="${(layer.y * scale).round()}"/><a:ext cx="${(layer.width * scale).round()}" cy="${(layer.height * scale).round()}"/></a:xfrm><a:prstGeom prst="$geometry"><a:avLst/></a:prstGeom><a:noFill/>$line</p:spPr></p:cxnSp>'''
+        : '''<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+<p:nvSpPr><p:cNvPr id="$id" name="SlideFlow shape $id"${layer.visible ? '' : ' hidden="1"'}/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+<p:spPr><a:xfrm$rotation$flips><a:off x="${(layer.x * scale).round()}" y="${(layer.y * scale).round()}"/><a:ext cx="${(layer.width * scale).round()}" cy="${(layer.height * scale).round()}"/></a:xfrm><a:prstGeom prst="$geometry"><a:avLst/></a:prstGeom>$fill$line</p:spPr>
 <p:txBody><a:bodyPr/><a:lstStyle/>$paragraphs</p:txBody></p:sp>''';
     final fragment = XmlDocument.parse(xml);
     final element = fragment.rootElement;
     element.remove();
     return element;
+  }
+
+  String _newLineXml(ShapeLine? outline) {
+    if (outline == null) return '';
+    final fill = outline.color == null
+        ? '<a:noFill/>'
+        : '<a:solidFill><a:srgbClr val="${_rgb(outline.color!)}"/></a:solidFill>';
+    final dash = outline.dash == 'solid'
+        ? ''
+        : '<a:prstDash val="${_escape(outline.dash)}"/>';
+    final head = outline.headEnd == null
+        ? ''
+        : '<a:headEnd type="${_escape(outline.headEnd!.type)}"/>';
+    final tail = outline.tailEnd == null
+        ? ''
+        : '<a:tailEnd type="${_escape(outline.tailEnd!.type)}"/>';
+    return '<a:ln w="${(outline.widthPt * 12700).round()}">$fill$dash$head$tail</a:ln>';
+  }
+
+  void _applyConnectorAttachments(
+    XmlDocument xml,
+    PresentationSlide slide,
+    Map<String, int> assignedIds,
+  ) {
+    int? targetId(ConnectorAttachment connection) {
+      if (connection.layerId != null) {
+        return assignedIds[connection.layerId];
+      }
+      final shapeId = connection.shapeId;
+      if (shapeId == null) return null;
+      final target = slide.layers
+          .where((layer) => layer.content.shapeId == shapeId)
+          .firstOrNull;
+      if (target != null) return assignedIds[target.id];
+      return _descendants(xml, 'cNvPr')
+              .any((element) => element.getAttribute('id') == '$shapeId')
+          ? shapeId
+          : null;
+    }
+
+    for (final layer in slide.layers) {
+      final shape = layer.content;
+      if (shape is! ShapeElement || !shape.isConnector) continue;
+      final id = assignedIds[layer.id];
+      if (id == null) continue;
+      final node = _shape(xml, id);
+      final properties =
+          node == null ? null : _descendants(node, 'cNvCxnSpPr').firstOrNull;
+      if (properties == null) continue;
+      void update(String tag, ConnectorAttachment? connection) {
+        final existing = properties.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == tag)
+            .firstOrNull;
+        final target = connection == null ? null : targetId(connection);
+        if (target == null) {
+          existing?.remove();
+          return;
+        }
+        if (existing?.getAttribute('id') == '$target' &&
+            existing?.getAttribute('idx') == '${connection!.siteIndex}') {
+          return;
+        }
+        if (existing != null) {
+          existing.setAttribute('id', '$target');
+          existing.setAttribute('idx', '${connection!.siteIndex}');
+          return;
+        }
+        final created = XmlDocument.parse(
+          '<a:$tag xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+          'id="$target" idx="${connection!.siteIndex}"/>',
+        ).rootElement;
+        created.remove();
+        if (tag == 'stCxn') {
+          final before = properties.children.indexWhere(
+              (child) => child is XmlElement && child.localName == 'endCxn');
+          properties.children.insert(
+              before < 0 ? properties.children.length : before, created);
+        } else {
+          properties.children.add(created);
+        }
+      }
+
+      update('stCxn', shape.startConnection);
+      update('endCxn', shape.endConnection);
+    }
   }
 
   XmlElement _newPicture(
@@ -330,9 +761,10 @@ class PptxDocumentWriter {
         : ' rot="${(layer.rotation * 60000).round()}"';
     final description =
         image.altText == null ? '' : ' descr="${_escape(image.altText!)}"';
+    final hidden = layer.visible ? '' : ' hidden="1"';
     final xml =
         '''<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<p:nvPicPr><p:cNvPr id="$id" name="SlideFlow image $id"$description/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+<p:nvPicPr><p:cNvPr id="$id" name="SlideFlow image $id"$description$hidden/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
 <p:blipFill><a:blip r:embed="$relationId"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
 <p:spPr><a:xfrm$rotation><a:off x="${(layer.x * scale).round()}" y="${(layer.y * scale).round()}"/><a:ext cx="${(layer.width * scale).round()}" cy="${(layer.height * scale).round()}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>''';
     final fragment = XmlDocument.parse(xml);
@@ -349,13 +781,19 @@ class PptxDocumentWriter {
           : ' sz="${(props.fontSizePt! * 100).round()}"';
       final bold = props.bold ? ' b="1"' : '';
       final italic = props.italic ? ' i="1"' : '';
+      final underline = props.underline
+          ? ' u="${_escape(props.underlineStyle ?? 'sng')}"'
+          : '';
+      final strike = props.strikethrough
+          ? ' strike="${props.doubleStrikethrough ? 'dblStrike' : 'sngStrike'}"'
+          : '';
       final font = props.fontFamily == null
           ? ''
           : '<a:latin typeface="${_escape(props.fontFamily!)}"/>';
       final color = props.color == null
           ? ''
           : '<a:solidFill><a:srgbClr val="${_rgb(props.color!)}"/></a:solidFill>';
-      return '<a:r><a:rPr$size$bold$italic>$font$color</a:rPr><a:t>${_escape(run.text)}</a:t></a:r>';
+      return '<a:r><a:rPr$size$bold$italic$underline$strike>$font$color</a:rPr><a:t>${_escape(run.text)}</a:t></a:r>';
     }).join();
     return '<a:p>$runs</a:p>';
   }
@@ -396,9 +834,663 @@ class PptxDocumentWriter {
     } else {
       xfrm.setAttribute('rot', '${(layer.rotation * 60000).round()}');
     }
+    if (layer.content.flipH) {
+      xfrm.setAttribute('flipH', '1');
+    } else {
+      xfrm.removeAttribute('flipH');
+    }
+    if (layer.content.flipV) {
+      xfrm.setAttribute('flipV', '1');
+    } else {
+      xfrm.removeAttribute('flipV');
+    }
   }
 
-  void _applyContent(XmlElement node, SlideElement content) {
+  void _applyImageCrop(
+      XmlElement node, SlideElement content, SlideElement? original) {
+    if (content is! ImageElement || node.localName != 'pic') return;
+    final crop = content.crop;
+    final oldCrop = original is ImageElement ? original.crop : null;
+    if (crop == oldCrop) return;
+    final fill = node.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'blipFill')
+        .firstOrNull;
+    if (fill == null) return;
+    for (final sourceRect in fill.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'srcRect')
+        .toList()) {
+      sourceRect.remove();
+    }
+    if (crop == null ||
+        (crop.left == 0 &&
+            crop.top == 0 &&
+            crop.right == 0 &&
+            crop.bottom == 0)) {
+      return;
+    }
+    final rect = XmlDocument.parse(
+      '<a:srcRect xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+      'l="${(crop.left * 100000).round()}" '
+      't="${(crop.top * 100000).round()}" '
+      'r="${(crop.right * 100000).round()}" '
+      'b="${(crop.bottom * 100000).round()}"/>',
+    ).rootElement;
+    rect.remove();
+    final blipIndex = fill.children.indexWhere(
+        (element) => element is XmlElement && element.localName == 'blip');
+    fill.children.insert(blipIndex < 0 ? 0 : blipIndex + 1, rect);
+  }
+
+  void _applyImageAlpha(
+      XmlElement node, SlideElement content, SlideElement? original) {
+    if (content is! ImageElement || node.localName != 'pic') return;
+    final alpha = content.adjustments?.alpha ?? 1;
+    final before =
+        original is ImageElement ? original.adjustments?.alpha ?? 1 : 1.0;
+    if (alpha == before) return;
+    final blipFill = node.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'blipFill')
+        .firstOrNull;
+    final blip = blipFill?.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'blip')
+        .firstOrNull;
+    if (blip == null) {
+      throw UnsupportedError(
+          'Não foi possível editar a transparência desta imagem.');
+    }
+    for (final effect in blip.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'alphaModFix')
+        .toList()) {
+      effect.remove();
+    }
+    if (alpha >= 1) return;
+    final effect = XmlDocument.parse(
+      '<a:alphaModFix xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+      'amt="${(alpha * 100000).round()}"/>',
+    ).rootElement;
+    effect.remove();
+    final index = blip.children.indexWhere((element) =>
+        element is XmlElement &&
+        const {
+          'alphaRepl',
+          'biLevel',
+          'blur',
+          'clrChange',
+          'clrRepl',
+          'duotone',
+          'fillOverlay',
+          'grayscl',
+          'hsl',
+          'lum',
+          'tint',
+          'extLst'
+        }.contains(element.localName));
+    blip.children.insert(index < 0 ? blip.children.length : index, effect);
+  }
+
+  void _applyVisibility(XmlElement node, PresentationLayer layer) {
+    final props = _descendants(node, 'cNvPr').firstOrNull;
+    if (props == null) return;
+    if (layer.visible) {
+      props.removeAttribute('hidden');
+    } else {
+      props.setAttribute('hidden', '1');
+    }
+  }
+
+  void _applyTransition(
+      XmlDocument xml, SlideData current, SlideData? original) {
+    if (original != null &&
+        original.transitionType == current.transitionType &&
+        original.transitionMs == current.transitionMs &&
+        original.advanceOnClick == current.advanceOnClick &&
+        original.advanceAfterMs == current.advanceAfterMs) {
+      return;
+    }
+    if (original == null &&
+        current.transitionType == 'none' &&
+        current.advanceOnClick &&
+        current.advanceAfterMs == 0) {
+      return;
+    }
+    final root = xml.rootElement;
+    for (final node in root.children
+        .whereType<XmlElement>()
+        .where((node) => node.localName == 'transition')
+        .toList()) {
+      node.remove();
+    }
+    if (current.transitionType == 'none' &&
+        current.advanceOnClick &&
+        current.advanceAfterMs == 0) {
+      return;
+    }
+    final effect = current.transitionType == 'none'
+        ? ''
+        : '<p:${current.transitionType}/>';
+    final transition = XmlDocument.parse(
+      '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+      'xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" '
+      'p14:dur="${current.transitionMs}" '
+      'advClick="${current.advanceOnClick ? 1 : 0}" '
+      'advTm="${current.advanceAfterMs}">$effect</p:transition>',
+    ).rootElement;
+    transition.remove();
+    final before = root.children.indexWhere((node) =>
+        node is XmlElement &&
+        const {'timing', 'extLst'}.contains(node.localName));
+    root.children
+        .insert(before < 0 ? root.children.length : before, transition);
+  }
+
+  void _applyBackground(
+      XmlDocument xml, SlideData current, SlideData? original) {
+    if (original != null &&
+        jsonEncode(encodeNative(current.background)) ==
+            jsonEncode(encodeNative(original.background))) {
+      return;
+    }
+    final fill = current.background?.fill;
+    if (fill is! SolidFill) return;
+    final cSld = xml.rootElement.children
+        .whereType<XmlElement>()
+        .where((node) => node.localName == 'cSld')
+        .firstOrNull;
+    if (cSld == null) return;
+    for (final node in cSld.children
+        .whereType<XmlElement>()
+        .where((node) => node.localName == 'bg')
+        .toList()) {
+      node.remove();
+    }
+    final bg = XmlDocument.parse(
+      '<p:bg xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+      '<p:bgPr><a:solidFill><a:srgbClr val="${_rgb(fill.color)}"/>'
+      '</a:solidFill><a:effectLst/></p:bgPr></p:bg>',
+    ).rootElement;
+    bg.remove();
+    cSld.children.insert(0, bg);
+  }
+
+  void _applyHidden(XmlDocument xml, SlideData current, SlideData? original) {
+    if (original?.hidden == current.hidden ||
+        (original == null && !current.hidden)) {
+      return;
+    }
+    if (current.hidden) {
+      xml.rootElement.setAttribute('show', '0');
+    } else {
+      xml.rootElement.removeAttribute('show');
+    }
+  }
+
+  void _appendNativeAnimations(
+    XmlDocument xml,
+    PresentationSlide slide,
+    Map<String, int> assignedIds,
+    List<AnimationCue> baseline,
+  ) {
+    final nativeBaseline =
+        baseline.where((cue) => cue.timingId != null).toList();
+    final nativeCurrent =
+        slide.animations.where((cue) => cue.timingId != null).toList();
+    final baselineIds = nativeBaseline.map((cue) => cue.timingId).toSet();
+    if (nativeCurrent.any((cue) => !baselineIds.contains(cue.timingId)) ||
+        nativeCurrent.map((cue) => cue.timingId).toSet().length !=
+            nativeCurrent.length) {
+      throw UnsupportedError('Identificador de animação PPTX inválido.');
+    }
+    final fallbackBaseline =
+        baseline.where((cue) => cue.timingId == null).toList();
+    final currentWithoutTiming =
+        slide.animations.where((cue) => cue.timingId == null).toList();
+    if (currentWithoutTiming.length < fallbackBaseline.length) {
+      throw UnsupportedError(
+          'A remoção de animações importadas não reconhecidas ainda não pode ser gravada em PPTX.');
+    }
+    for (var i = 0; i < fallbackBaseline.length; i++) {
+      final current = currentWithoutTiming[i];
+      final original = fallbackBaseline[i];
+      if (current.effect != original.effect ||
+          current.trigger != original.trigger ||
+          current.duration != original.duration ||
+          current.delay != original.delay ||
+          current.value != original.value) {
+        throw UnsupportedError(
+            'A edição de animações importadas não reconhecidas ainda não pode ser gravada em PPTX.');
+      }
+    }
+    final added = currentWithoutTiming.skip(fallbackBaseline.length).toList();
+    if (nativeBaseline.isEmpty && added.isEmpty) return;
+    for (final cue in added) {
+      if (cue.trigger != AnimationTrigger.onClick ||
+          !const {
+            AnimationEffect.appear,
+            AnimationEffect.disappear,
+            AnimationEffect.fadeIn,
+            AnimationEffect.fadeOut,
+          }.contains(cue.effect)) {
+        throw UnsupportedError(
+            'A animação ${cue.effect.name}/${cue.trigger.name} ainda não pode ser gravada em PPTX.');
+      }
+      if (assignedIds[cue.elementId] == null) {
+        throw UnsupportedError(
+            'A animação ${cue.id} não possui alvo nativo neste slide.');
+      }
+    }
+    var timing = xml.rootElement.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'timing')
+        .firstOrNull;
+    if (timing == null && nativeBaseline.isNotEmpty) {
+      throw UnsupportedError('Árvore de animação PPTX ausente.');
+    }
+    if (timing == null) {
+      timing = XmlDocument.parse(
+        '<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+        '<p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
+        '<p:childTnLst><p:seq concurrent="1" nextAc="seek">'
+        '<p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst/></p:cTn>'
+        '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        '<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
+        '</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>',
+      ).rootElement;
+      timing.remove();
+      final before = xml.rootElement.children.indexWhere(
+          (element) => element is XmlElement && element.localName == 'extLst');
+      xml.rootElement.children.insert(
+          before < 0 ? xml.rootElement.children.length : before, timing);
+    }
+    final sequence = _descendants(timing, 'seq').firstOrNull;
+    final main = sequence?.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'cTn')
+        .firstOrNull;
+    final groups = main?.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'childTnLst')
+        .firstOrNull;
+    if (groups == null) {
+      throw UnsupportedError('Árvore de animação PPTX não reconhecida.');
+    }
+    final groupForCue = <String, XmlElement>{};
+    for (final original in nativeBaseline) {
+      final current = nativeCurrent
+          .where((cue) => cue.timingId == original.timingId)
+          .firstOrNull;
+      final effectNode = _descendants(timing, 'cTn')
+          .where((node) => node.getAttribute('id') == '${original.timingId}')
+          .firstOrNull;
+      if (effectNode == null) {
+        throw UnsupportedError('Animação importada ausente no XML do slide.');
+      }
+      final group = groups.children
+          .whereType<XmlElement>()
+          .where((node) => _descendants(node, 'cTn').contains(effectNode))
+          .firstOrNull;
+      if (group == null) {
+        throw UnsupportedError('Grupo da animação importada não encontrado.');
+      }
+      if (current == null) {
+        final effects = _descendants(group, 'cTn')
+            .where((node) =>
+                node.getAttribute('nodeType')?.endsWith('Effect') ?? false)
+            .toList();
+        if (effects.length == 1) {
+          group.remove();
+          continue;
+        }
+        // Removing the final effect leaves the click effect and the timing
+        // of every earlier effect in the same group unchanged.
+        if (effects.isEmpty || !identical(effects.last, effectNode)) {
+          throw UnsupportedError(
+              'A remoção desta animação em grupo PPTX ainda não é suportada.');
+        }
+        final wrapper = effectNode.parentElement;
+        if (wrapper != null &&
+            wrapper.localName == 'par' &&
+            wrapper.children.whereType<XmlElement>().length == 1) {
+          wrapper.remove();
+        } else {
+          effectNode.remove();
+        }
+        continue;
+      }
+      groupForCue[current.id] = group;
+      if (current.effect != original.effect ||
+          current.trigger != original.trigger ||
+          current.value != original.value) {
+        throw UnsupportedError(
+            'Este efeito ou gatilho de animação importada ainda não pode ser alterado em PPTX.');
+      }
+      final target = _descendants(effectNode, 'spTgt').firstOrNull;
+      final targetId = assignedIds[current.elementId];
+      if (target == null || targetId == null) {
+        throw UnsupportedError('Alvo nativo da animação não encontrado.');
+      }
+      target.setAttribute('spid', '$targetId');
+      if (current.delay != original.delay) {
+        final conditions = effectNode.children
+            .whereType<XmlElement>()
+            .where((node) => node.localName == 'stCondLst')
+            .firstOrNull;
+        final condition = conditions?.children
+            .whereType<XmlElement>()
+            .where((node) => node.localName == 'cond')
+            .firstOrNull;
+        if (condition == null) {
+          throw UnsupportedError('Atraso desta animação PPTX não é editável.');
+        }
+        condition.setAttribute('delay', '${(current.delay * 1000).round()}');
+      }
+      if (current.duration != original.duration) {
+        final animation = _descendants(effectNode, 'animEffect').firstOrNull;
+        final behavior = animation == null
+            ? null
+            : _descendants(animation, 'cTn').firstOrNull;
+        if (behavior == null) {
+          throw UnsupportedError('Duração desta animação PPTX não é editável.');
+        }
+        behavior.setAttribute('dur', '${(current.duration * 1000).round()}');
+      }
+    }
+    var nextId = _descendants(timing, 'cTn')
+            .map((element) =>
+                int.tryParse(element.getAttribute('id') ?? '') ?? 0)
+            .fold<int>(0, math.max) +
+        1;
+    for (final cue in added) {
+      final shapeId = assignedIds[cue.elementId]!;
+      final groupId = nextId++;
+      final effectId = nextId++;
+      final behaviorId = nextId++;
+      final delayMs = (cue.delay * 1000).round();
+      final durationMs = (cue.duration * 1000).round();
+      final exit = cue.effect == AnimationEffect.disappear ||
+          cue.effect == AnimationEffect.fadeOut;
+      final presetClass = exit ? 'exit' : 'entr';
+      final isSet = cue.effect == AnimationEffect.appear ||
+          cue.effect == AnimationEffect.disappear;
+      final filter = switch (cue.effect) {
+        AnimationEffect.fadeIn || AnimationEffect.fadeOut => 'fade',
+        _ => '',
+      };
+      final presetId = isSet ? 1 : 10;
+      final behavior = isSet
+          ? '<p:set><p:cBhvr><p:cTn id="$behaviorId" dur="1" fill="hold">'
+              '<p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+              '<p:tgtEl><p:spTgt spid="$shapeId"/></p:tgtEl>'
+              '<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>'
+              '</p:cBhvr><p:to><p:strVal val="${exit ? 'hidden' : 'visible'}"/></p:to></p:set>'
+          : '<p:animEffect transition="${exit ? 'out' : 'in'}" filter="$filter">'
+              '<p:cBhvr><p:cTn id="$behaviorId" dur="$durationMs" fill="hold"/>'
+              '<p:tgtEl><p:spTgt spid="$shapeId"/></p:tgtEl></p:cBhvr>'
+              '</p:animEffect>';
+      final group = XmlDocument.parse(
+        '<p:par xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+        '<p:cTn id="$groupId" fill="hold"><p:stCondLst>'
+        '<p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>'
+        '<p:par><p:cTn id="$effectId" presetID="$presetId" presetClass="$presetClass" '
+        'presetSubtype="0" fill="hold" nodeType="clickEffect">'
+        '<p:stCondLst><p:cond delay="$delayMs"/></p:stCondLst>'
+        '<p:childTnLst>$behavior</p:childTnLst></p:cTn></p:par>'
+        '</p:childTnLst></p:cTn></p:par>',
+      ).rootElement;
+      group.remove();
+      groups.children.add(group);
+      groupForCue[cue.id] = group;
+    }
+    if (fallbackBaseline.isNotEmpty) {
+      final retainedOrder = nativeBaseline
+          .where((cue) =>
+              nativeCurrent.any((current) => current.timingId == cue.timingId))
+          .map((cue) => cue.timingId)
+          .join(',');
+      final currentOrder = nativeCurrent.map((cue) => cue.timingId).join(',');
+      final addedIds = added.map((cue) => cue.id).toSet();
+      final lastImported =
+          slide.animations.lastIndexWhere((cue) => !addedIds.contains(cue.id));
+      if (retainedOrder != currentOrder ||
+          (added.isNotEmpty &&
+              slide.animations.indexWhere((cue) => addedIds.contains(cue.id)) <
+                  lastImported)) {
+        throw UnsupportedError(
+            'A reordenação de animações não reconhecidas ainda não pode ser gravada em PPTX.');
+      }
+    } else {
+      for (final group in groupForCue.values.toSet()) {
+        final expected = nativeBaseline
+            .where((original) => nativeCurrent.any((current) =>
+                current.timingId == original.timingId &&
+                identical(groupForCue[current.id], group)))
+            .map((cue) => cue.timingId)
+            .join(',');
+        final actual = nativeCurrent
+            .where((cue) => identical(groupForCue[cue.id], group))
+            .map((cue) => cue.timingId)
+            .join(',');
+        if (expected != actual) {
+          throw UnsupportedError(
+              'A reordenação dentro de um grupo de animações PPTX ainda não é suportada.');
+        }
+      }
+      final existingGroups = groups.children.whereType<XmlElement>().toList();
+      final desiredGroups = <XmlElement?>[];
+      for (final cue in slide.animations) {
+        final group = groupForCue[cue.id];
+        if (desiredGroups.contains(group)) {
+          if (!identical(desiredGroups.last, group)) {
+            throw UnsupportedError(
+                'Animações do mesmo grupo PPTX não podem ser separadas na exportação.');
+          }
+        } else {
+          desiredGroups.add(group);
+        }
+      }
+      final actualMapped = existingGroups
+          .where((group) => groupForCue.values.contains(group))
+          .toList();
+      final needsReorder = actualMapped.length != desiredGroups.length ||
+          List.generate(actualMapped.length, (i) => i).any((i) =>
+              i >= desiredGroups.length ||
+              !identical(actualMapped[i], desiredGroups[i]));
+      if (needsReorder) {
+        if (desiredGroups.any((group) => group == null) ||
+            existingGroups.length != desiredGroups.length ||
+            existingGroups.any((group) =>
+                _descendants(group, 'cTn')
+                    .where((node) =>
+                        node.getAttribute('nodeType')?.endsWith('Effect') ??
+                        false)
+                    .length !=
+                1)) {
+          throw UnsupportedError(
+              'A reordenação deste grupo de animações PPTX ainda não é suportada.');
+        }
+        for (final group in existingGroups) {
+          group.remove();
+        }
+        groups.children.addAll(desiredGroups.whereType<XmlElement>());
+      }
+    }
+  }
+
+  void _applyShapeFill(
+      XmlElement node, SlideElement content, SlideElement? original) {
+    if (content is! ShapeElement || content.fill is! SolidFill) return;
+    if (original is ShapeElement &&
+        jsonEncode(encodeNative(content.fill)) ==
+            jsonEncode(encodeNative(original.fill))) {
+      return;
+    }
+    final spPr = node.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'spPr')
+        .firstOrNull;
+    if (spPr == null) return;
+    const fills = {
+      'noFill',
+      'solidFill',
+      'gradFill',
+      'blipFill',
+      'pattFill',
+      'grpFill',
+    };
+    for (final fill in spPr.children
+        .whereType<XmlElement>()
+        .where((element) => fills.contains(element.localName))
+        .toList()) {
+      fill.remove();
+    }
+    final fill = XmlDocument.parse(
+      '<a:solidFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+      '<a:srgbClr val="${_rgb((content.fill as SolidFill).color)}"/>'
+      '</a:solidFill>',
+    ).rootElement;
+    fill.remove();
+    final before = spPr.children.indexWhere((element) =>
+        element is XmlElement &&
+        const {'ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'}
+            .contains(element.localName));
+    spPr.children.insert(before < 0 ? spPr.children.length : before, fill);
+  }
+
+  void _applyOutline(
+      XmlElement node, SlideElement content, SlideElement? original) {
+    final outline = switch (content) {
+      ShapeElement(:final outline) => outline,
+      ImageElement(:final outline) => outline,
+      _ => null,
+    };
+    final previous = switch (original) {
+      ShapeElement(:final outline) => outline,
+      ImageElement(:final outline) => outline,
+      _ => null,
+    };
+    if (outline == null) return;
+    if (original != null &&
+        jsonEncode(encodeNative(outline)) ==
+            jsonEncode(encodeNative(previous))) {
+      return;
+    }
+    final spPr = node.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'spPr')
+        .firstOrNull;
+    if (spPr == null) return;
+    var line = spPr.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'ln')
+        .firstOrNull;
+    if (line == null) {
+      line = XmlDocument.parse(
+        '<a:ln xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>',
+      ).rootElement;
+      line.remove();
+      final before = spPr.children.indexWhere((element) =>
+          element is XmlElement &&
+          const {'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'}
+              .contains(element.localName));
+      spPr.children.insert(before < 0 ? spPr.children.length : before, line);
+    }
+    line.setAttribute('w', '${(outline.widthPt * 12700).round()}');
+    if (previous == null || previous.color != outline.color) {
+      for (final fill in line.children
+          .whereType<XmlElement>()
+          .where((element) => const {
+                'noFill',
+                'solidFill',
+                'gradFill',
+                'pattFill',
+                'grpFill',
+              }.contains(element.localName))
+          .toList()) {
+        fill.remove();
+      }
+      final color = outline.color;
+      if (color != null) {
+        final fill = XmlDocument.parse(
+          '<a:solidFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+          '<a:srgbClr val="${_rgb(color)}"/></a:solidFill>',
+        ).rootElement;
+        fill.remove();
+        final before = line.children.indexWhere((element) =>
+            element is XmlElement &&
+            const {
+              'prstDash',
+              'custDash',
+              'round',
+              'bevel',
+              'miter',
+              'headEnd',
+              'tailEnd',
+              'extLst'
+            }.contains(element.localName));
+        line.children.insert(before < 0 ? line.children.length : before, fill);
+      }
+    }
+    if (previous == null || previous.dash != outline.dash) {
+      for (final dash in line.children
+          .whereType<XmlElement>()
+          .where((element) =>
+              const {'prstDash', 'custDash'}.contains(element.localName))
+          .toList()) {
+        dash.remove();
+      }
+      if (outline.dash != 'solid') {
+        final dash = XmlDocument.parse(
+          '<a:prstDash xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+          'val="${_escape(outline.dash)}"/>',
+        ).rootElement;
+        dash.remove();
+        final before = line.children.indexWhere((element) =>
+            element is XmlElement &&
+            const {'round', 'bevel', 'miter', 'headEnd', 'tailEnd', 'extLst'}
+                .contains(element.localName));
+        line.children.insert(before < 0 ? line.children.length : before, dash);
+      }
+    }
+    void updateEnd(String localName, LineEnd? oldEnd, LineEnd? newEnd) {
+      if (newEnd == null ||
+          (oldEnd?.type == newEnd.type &&
+              oldEnd?.width == newEnd.width &&
+              oldEnd?.length == newEnd.length)) {
+        return;
+      }
+      var node = line!.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == localName)
+          .firstOrNull;
+      if (node == null) {
+        node = XmlDocument.parse(
+          '<a:$localName xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>',
+        ).rootElement;
+        node.remove();
+        final before = line.children.indexWhere((element) =>
+            element is XmlElement &&
+            (localName == 'headEnd'
+                    ? const {'tailEnd', 'extLst'}
+                    : const {'extLst'})
+                .contains(element.localName));
+        line.children.insert(before < 0 ? line.children.length : before, node);
+      }
+      node.setAttribute('type', newEnd.type);
+      node.setAttribute('w', newEnd.width);
+      node.setAttribute('len', newEnd.length);
+    }
+
+    updateEnd('headEnd', previous?.headEnd, outline.headEnd);
+    updateEnd('tailEnd', previous?.tailEnd, outline.tailEnd);
+  }
+
+  void _applyContent(XmlElement node, SlideElement content,
+      {SlideElement? originalContent}) {
     final description = switch (content) {
       ShapeElement(:final altText) => altText,
       ImageElement(:final altText) => altText,
@@ -411,15 +1503,251 @@ class PptxDocumentWriter {
       }
     }
     if (content is! ShapeElement) return;
-    final text = content.paragraphs
-        .map((paragraph) => paragraph.runs.map((run) => run.text).join())
-        .join('\n');
-    final textNodes = _descendants(node, 't');
-    if (textNodes.isEmpty) return;
-    textNodes.first.innerText = text;
-    for (final extra in textNodes.skip(1)) {
-      extra.innerText = '';
+    if (originalContent is ShapeElement &&
+        jsonEncode(encodeNative(originalContent.paragraphs)) ==
+            jsonEncode(encodeNative(content.paragraphs))) {
+      return;
     }
+    var body = _descendants(node, 'txBody').firstOrNull;
+    if (body != null &&
+        originalContent is ShapeElement &&
+        _patchRuns(body, originalContent.paragraphs, content.paragraphs)) {
+      return;
+    }
+    if (body == null) {
+      body = XmlDocument.parse(
+        '<p:txBody xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:bodyPr/><a:lstStyle/></p:txBody>',
+      ).rootElement;
+      body.remove();
+      node.children.add(body);
+    }
+    for (final paragraph in body.children
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'p')
+        .toList()) {
+      paragraph.remove();
+    }
+    for (final paragraph in content.paragraphs) {
+      final fragment = XmlDocument.parse(
+        '<root xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${_paragraphXml(paragraph)}</root>',
+      );
+      final element = fragment.rootElement.childElements.single;
+      element.remove();
+      body.children.add(element);
+    }
+  }
+
+  bool _patchRuns(
+      XmlElement body, List<TextParagraph> before, List<TextParagraph> after) {
+    final xmlParagraphs = body.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'p')
+        .toList();
+    if (before.length != after.length ||
+        before.length != xmlParagraphs.length) {
+      return false;
+    }
+    final xmlRuns = <List<XmlElement>>[];
+    for (var p = 0; p < before.length; p++) {
+      if (jsonEncode(encodeNative(before[p].props)) !=
+              jsonEncode(encodeNative(after[p].props)) ||
+          jsonEncode(encodeNative(before[p].endProps)) !=
+              jsonEncode(encodeNative(after[p].endProps)) ||
+          before[p].runs.length != after[p].runs.length) {
+        return false;
+      }
+      final runs = xmlParagraphs[p]
+          .children
+          .whereType<XmlElement>()
+          .where(
+              (element) => const {'r', 'fld', 'br'}.contains(element.localName))
+          .toList();
+      if (runs.length != before[p].runs.length) return false;
+      for (var r = 0; r < runs.length; r++) {
+        final old = before[p].runs[r];
+        final next = after[p].runs[r];
+        final xmlText = runs[r].localName == 'br'
+            ? '\n'
+            : runs[r]
+                .children
+                .whereType<XmlElement>()
+                .where((element) => element.localName == 't')
+                .firstOrNull
+                ?.innerText;
+        if (xmlText != old.text ||
+            (runs[r].localName == 'br' && next.text != '\n')) {
+          return false;
+        }
+        final oldOther = Map<String, Object?>.from(
+            encodeNative(old.props) as Map<String, Object?>)
+          ..remove('fontSizePt')
+          ..remove('bold')
+          ..remove('color')
+          ..remove('italic')
+          ..remove('underline')
+          ..remove('underlineStyle')
+          ..remove('strikethrough')
+          ..remove('doubleStrikethrough')
+          ..remove('fontFamily');
+        final nextOther = Map<String, Object?>.from(
+            encodeNative(next.props) as Map<String, Object?>)
+          ..remove('fontSizePt')
+          ..remove('bold')
+          ..remove('color')
+          ..remove('italic')
+          ..remove('underline')
+          ..remove('underlineStyle')
+          ..remove('strikethrough')
+          ..remove('doubleStrikethrough')
+          ..remove('fontFamily');
+        if (jsonEncode(oldOther) != jsonEncode(nextOther)) return false;
+      }
+      xmlRuns.add(runs);
+    }
+    for (var p = 0; p < before.length; p++) {
+      for (var r = 0; r < before[p].runs.length; r++) {
+        final old = before[p].runs[r].props;
+        final next = after[p].runs[r].props;
+        final oldText = before[p].runs[r].text;
+        final nextText = after[p].runs[r].text;
+        if (oldText != nextText) {
+          final t = xmlRuns[p][r]
+              .children
+              .whereType<XmlElement>()
+              .where((element) => element.localName == 't')
+              .first;
+          t.children
+            ..clear()
+            ..add(XmlText(nextText));
+          if (nextText.startsWith(' ') || nextText.endsWith(' ')) {
+            t.setAttribute('xml:space', 'preserve');
+          }
+        }
+        if (old.fontSizePt == next.fontSizePt &&
+            old.bold == next.bold &&
+            old.color == next.color &&
+            old.italic == next.italic &&
+            old.underline == next.underline &&
+            old.underlineStyle == next.underlineStyle &&
+            old.strikethrough == next.strikethrough &&
+            old.doubleStrikethrough == next.doubleStrikethrough &&
+            old.fontFamily == next.fontFamily) {
+          continue;
+        }
+        final run = xmlRuns[p][r];
+        var rPr = run.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'rPr')
+            .firstOrNull;
+        if (rPr == null) {
+          rPr = XmlDocument.parse(
+            '<a:rPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>',
+          ).rootElement;
+          rPr.remove();
+          run.children.insert(0, rPr);
+        }
+        if (old.fontSizePt != next.fontSizePt) {
+          if (next.fontSizePt == null) {
+            rPr.removeAttribute('sz');
+          } else {
+            rPr.setAttribute('sz', '${(next.fontSizePt! * 100).round()}');
+          }
+        }
+        if (old.bold != next.bold) {
+          rPr.setAttribute('b', next.bold ? '1' : '0');
+        }
+        if (old.italic != next.italic) {
+          rPr.setAttribute('i', next.italic ? '1' : '0');
+        }
+        if (old.underline != next.underline ||
+            old.underlineStyle != next.underlineStyle) {
+          rPr.setAttribute(
+              'u', next.underline ? next.underlineStyle ?? 'sng' : 'none');
+        }
+        if (old.strikethrough != next.strikethrough ||
+            old.doubleStrikethrough != next.doubleStrikethrough) {
+          rPr.setAttribute(
+              'strike',
+              next.strikethrough
+                  ? (next.doubleStrikethrough ? 'dblStrike' : 'sngStrike')
+                  : 'noStrike');
+        }
+        if (old.fontFamily != next.fontFamily) {
+          final latin = rPr.children
+              .whereType<XmlElement>()
+              .where((element) => element.localName == 'latin')
+              .firstOrNull;
+          if (next.fontFamily == null) {
+            latin?.remove();
+          } else if (latin != null) {
+            latin.setAttribute('typeface', next.fontFamily!);
+          } else {
+            final font = XmlDocument.parse(
+              '<a:latin xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+              'typeface="${_escape(next.fontFamily!)}"/>',
+            ).rootElement;
+            font.remove();
+            final before = rPr.children.indexWhere((element) =>
+                element is XmlElement &&
+                const {
+                  'ea',
+                  'cs',
+                  'sym',
+                  'hlinkClick',
+                  'hlinkMouseOver',
+                  'rtl',
+                  'extLst'
+                }.contains(element.localName));
+            rPr.children
+                .insert(before < 0 ? rPr.children.length : before, font);
+          }
+        }
+        if (old.color != next.color) {
+          for (final fill in rPr.children
+              .whereType<XmlElement>()
+              .where((element) => const {
+                    'noFill',
+                    'solidFill',
+                    'gradFill',
+                    'blipFill',
+                    'pattFill',
+                    'grpFill',
+                  }.contains(element.localName))
+              .toList()) {
+            fill.remove();
+          }
+          if (next.color != null) {
+            final fill = XmlDocument.parse(
+              '<a:solidFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+              '<a:srgbClr val="${_rgb(next.color!)}"/></a:solidFill>',
+            ).rootElement;
+            fill.remove();
+            final before = rPr.children.indexWhere((element) =>
+                element is XmlElement &&
+                const {
+                  'effectLst',
+                  'effectDag',
+                  'highlight',
+                  'uLnTx',
+                  'uLn',
+                  'uFillTx',
+                  'uFill',
+                  'latin',
+                  'ea',
+                  'cs',
+                  'sym',
+                  'hlinkClick',
+                  'hlinkMouseOver',
+                  'rtl',
+                  'extLst',
+                }.contains(element.localName));
+            rPr.children
+                .insert(before < 0 ? rPr.children.length : before, fill);
+          }
+        }
+      }
+    }
+    return true;
   }
 
   List<XmlElement> _descendants(XmlNode node, String localName) =>

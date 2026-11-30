@@ -103,8 +103,14 @@ class SlideData {
   /// Índice 0 = elementos sempre visíveis (sem animação ou autoStart).
   final List<List<int>> animSteps;
 
+  /// Animações nativas reconhecidas no p:timing, sem descartar o XML original.
+  final List<SlideAnimationData> nativeAnimations;
+
   /// Duração da transição de entrada em ms (0 = sem transição).
   final int transitionMs;
+  final String transitionType;
+  final bool advanceOnClick;
+  final int advanceAfterMs;
 
   /// Anotações do apresentador extraídas do notesSlide.
   final String? notes;
@@ -117,9 +123,55 @@ class SlideData {
     required this.elements,
     this.background,
     this.animSteps = const [],
+    this.nativeAnimations = const [],
     this.transitionMs = 500,
+    this.transitionType = 'none',
+    this.advanceOnClick = true,
+    this.advanceAfterMs = 0,
     this.notes,
     this.hidden = false,
+  });
+
+  SlideData copyWith({
+    SlideBackground? background,
+    int? transitionMs,
+    String? transitionType,
+    bool? advanceOnClick,
+    int? advanceAfterMs,
+    bool? hidden,
+  }) =>
+      SlideData(
+        index: index,
+        elements: elements,
+        background: background ?? this.background,
+        animSteps: animSteps,
+        nativeAnimations: nativeAnimations,
+        transitionMs: transitionMs ?? this.transitionMs,
+        transitionType: transitionType ?? this.transitionType,
+        advanceOnClick: advanceOnClick ?? this.advanceOnClick,
+        advanceAfterMs: advanceAfterMs ?? this.advanceAfterMs,
+        notes: notes,
+        hidden: hidden ?? this.hidden,
+      );
+}
+
+class SlideAnimationData {
+  final int shapeId;
+  final int? timingId;
+  final String effect;
+  final String trigger;
+  final double duration;
+  final double delay;
+  final double value;
+
+  const SlideAnimationData({
+    required this.shapeId,
+    this.timingId,
+    required this.effect,
+    required this.trigger,
+    required this.duration,
+    required this.delay,
+    this.value = 100,
   });
 }
 
@@ -152,6 +204,7 @@ sealed class SlideElement {
 
   /// ID do shape no OOXML (cNvPr/@id). Usado para mapeamento de animações.
   final int shapeId;
+  final bool hidden;
   final String? commandText;
 
   /// Efeitos visuais (sombra, brilho, bordas suaves, reflexo).
@@ -167,6 +220,7 @@ sealed class SlideElement {
     this.flipH = false,
     this.flipV = false,
     this.shapeId = 0,
+    this.hidden = false,
     this.commandText,
     this.effects,
   });
@@ -184,9 +238,20 @@ sealed class SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    bool? hidden,
     String? commandText,
     bool clearCommandText = false,
   });
+}
+
+/// Native DrawingML connection to a shape's indexed connection site.
+class ConnectorAttachment {
+  final int? shapeId;
+  final String? layerId;
+  final int siteIndex;
+
+  const ConnectorAttachment(
+      {this.shapeId, this.layerId, required this.siteIndex});
 }
 
 /// Shape com ou sem texto (retângulo, elipse, conector, forma livre…)
@@ -215,6 +280,8 @@ class ShapeElement extends SlideElement {
 
   /// Verdadeiro para conectores (p:cxnSp) e linhas.
   final bool isConnector;
+  final ConnectorAttachment? startConnection;
+  final ConnectorAttachment? endConnection;
 
   const ShapeElement({
     required super.xEmu,
@@ -226,6 +293,7 @@ class ShapeElement extends SlideElement {
     super.flipH,
     super.flipV,
     super.shapeId,
+    super.hidden,
     super.commandText,
     super.effects,
     this.presetGeometry,
@@ -239,6 +307,8 @@ class ShapeElement extends SlideElement {
     this.altText,
     this.placeholderType,
     this.isConnector = false,
+    this.startConnection,
+    this.endConnection,
   });
 
   @override
@@ -253,6 +323,7 @@ class ShapeElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    bool? hidden,
     String? commandText,
     bool clearCommandText = false,
     ShapeFill? fill,
@@ -262,6 +333,10 @@ class ShapeElement extends SlideElement {
     String? altText,
     String? presetGeometry,
     ShapeEffects? effects,
+    ConnectorAttachment? startConnection,
+    ConnectorAttachment? endConnection,
+    bool clearStartConnection = false,
+    bool clearEndConnection = false,
   }) =>
       ShapeElement(
         xEmu: xEmu ?? this.xEmu,
@@ -273,6 +348,7 @@ class ShapeElement extends SlideElement {
         flipH: flipH ?? this.flipH,
         flipV: flipV ?? this.flipV,
         shapeId: shapeId ?? this.shapeId,
+        hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
         effects: effects ?? this.effects,
@@ -287,6 +363,11 @@ class ShapeElement extends SlideElement {
         altText: altText ?? this.altText,
         placeholderType: placeholderType,
         isConnector: isConnector,
+        startConnection: clearStartConnection
+            ? null
+            : (startConnection ?? this.startConnection),
+        endConnection:
+            clearEndConnection ? null : (endConnection ?? this.endConnection),
       );
 }
 
@@ -323,6 +404,7 @@ class ImageElement extends SlideElement {
     super.flipH,
     super.flipV,
     super.shapeId,
+    super.hidden,
     super.commandText,
     super.effects,
     this.imageBytes,
@@ -349,11 +431,17 @@ class ImageElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    bool? hidden,
     String? commandText,
     bool clearCommandText = false,
     String? altText,
     Uint8List? imageBytes,
     String? mimeType,
+    RelativeRect? crop,
+    bool clearCrop = false,
+    ShapeLine? outline,
+    ImageAdjustments? adjustments,
+    ShapeEffects? effects,
   }) =>
       ImageElement(
         xEmu: xEmu ?? this.xEmu,
@@ -365,18 +453,19 @@ class ImageElement extends SlideElement {
         flipH: flipH ?? this.flipH,
         flipV: flipV ?? this.flipV,
         shapeId: shapeId ?? this.shapeId,
+        hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
-        effects: effects,
+        effects: effects ?? this.effects,
         imageBytes: imageBytes ?? this.imageBytes,
         mimeType: mimeType ?? this.mimeType,
         altText: altText ?? this.altText,
-        crop: crop,
+        crop: clearCrop ? null : (crop ?? this.crop),
         presetGeometry: presetGeometry,
         adjustValues: adjustValues,
         customGeometry: customGeometry,
-        outline: outline,
-        adjustments: adjustments,
+        outline: outline ?? this.outline,
+        adjustments: adjustments ?? this.adjustments,
         fill: fill,
       );
 }
@@ -394,6 +483,7 @@ class TableElement extends SlideElement {
     required super.zOrder,
     super.rotationDeg,
     super.shapeId,
+    super.hidden,
     super.commandText,
     super.effects,
     required this.rows,
@@ -412,6 +502,7 @@ class TableElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    bool? hidden,
     String? commandText,
     bool clearCommandText = false,
   }) =>
@@ -423,6 +514,7 @@ class TableElement extends SlideElement {
         zOrder: zOrder ?? this.zOrder,
         rotationDeg: clearRotation ? null : (rotationDeg ?? this.rotationDeg),
         shapeId: shapeId ?? this.shapeId,
+        hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
         effects: effects,
@@ -499,6 +591,7 @@ class ChartElement extends SlideElement {
     required super.zOrder,
     super.rotationDeg,
     super.shapeId,
+    super.hidden,
     super.commandText,
     super.effects,
     required this.chart,
@@ -516,6 +609,7 @@ class ChartElement extends SlideElement {
     bool? flipH,
     bool? flipV,
     int? shapeId,
+    bool? hidden,
     String? commandText,
     bool clearCommandText = false,
   }) =>
@@ -527,6 +621,7 @@ class ChartElement extends SlideElement {
         zOrder: zOrder ?? this.zOrder,
         rotationDeg: clearRotation ? null : (rotationDeg ?? this.rotationDeg),
         shapeId: shapeId ?? this.shapeId,
+        hidden: hidden ?? this.hidden,
         commandText:
             clearCommandText ? null : (commandText ?? this.commandText),
         effects: effects,
@@ -648,6 +743,18 @@ class ImageAdjustments {
     this.transparentColor,
     this.replaceColor,
   });
+
+  ImageAdjustments copyWith({double? alpha}) => ImageAdjustments(
+        alpha: alpha ?? this.alpha,
+        grayscale: grayscale,
+        biLevelThreshold: biLevelThreshold,
+        brightness: brightness,
+        contrast: contrast,
+        duotoneDark: duotoneDark,
+        duotoneLight: duotoneLight,
+        transparentColor: transparentColor,
+        replaceColor: replaceColor,
+      );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1234,4 +1341,24 @@ class ShapeLine {
     this.tailEnd,
     this.gradient,
   });
+
+  ShapeLine copyWith({
+    Color? color,
+    double? widthPt,
+    String? dash,
+    LineEnd? headEnd,
+    LineEnd? tailEnd,
+  }) =>
+      ShapeLine(
+        color: color ?? this.color,
+        widthPt: widthPt ?? this.widthPt,
+        dash: dash ?? this.dash,
+        customDash: customDash,
+        cap: cap,
+        join: join,
+        compound: compound,
+        headEnd: headEnd ?? this.headEnd,
+        tailEnd: tailEnd ?? this.tailEnd,
+        gradient: gradient,
+      );
 }

@@ -9,6 +9,7 @@ import '../infrastructure/native_codec.dart';
 import '../infrastructure/project_codec.dart';
 import '../infrastructure/presentation_package.dart';
 import '../infrastructure/project_store.dart';
+import '../infrastructure/file_project_store.dart';
 import 'presentation_editor.dart';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
@@ -27,14 +28,37 @@ class PresentationWorkspace extends StatefulWidget {
   State<PresentationWorkspace> createState() => _PresentationWorkspaceState();
 }
 
-class _PresentationWorkspaceState extends State<PresentationWorkspace> {
+class _PresentationWorkspaceState extends State<PresentationWorkspace>
+    with WidgetsBindingObserver {
   PresentationCommandBus? _bus;
   PresentationAutosave? _autosave;
   String? _loadError;
+
+  void _documentOpened(PresentationDocument document) {
+    final hash = sha256.convert(
+      utf8.encode(jsonEncode(encodeNative(document.source))),
+    );
+    _autosave?.switchStore(
+      FilePresentationProjectStore('presentation-project-v1-$hash'),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      if (_autosave?.dirty ?? false) {
+        _autosave?.flush();
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -42,19 +66,22 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace> {
     final hash = sha256.convert(
       utf8.encode(jsonEncode(encodeNative(widget.initial))),
     );
-    var store = LocalPresentationProjectStore('presentation-project-v1-$hash');
+    PresentationProjectStore store =
+        FilePresentationProjectStore('presentation-project-v1-$hash');
     var document = PresentationDocument.fromPresentation(widget.initial);
+    var restored = false;
     try {
       final saved = await store.read();
       if (saved != null) {
         document = saved.startsWith('{')
             ? PresentationProjectCodec().decode(saved)
             : PresentationPackage().decode(base64Decode(saved));
+        restored = true;
       }
     } catch (e) {
       _loadError = 'Não foi possível recuperar o rascunho: $e';
       // Keep the unreadable original intact for recovery/export inspection.
-      store = LocalPresentationProjectStore(
+      store = FilePresentationProjectStore(
         'presentation-project-v1-$hash-recovery-${DateTime.now().microsecondsSinceEpoch}',
       );
       _loadError =
@@ -65,12 +92,13 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace> {
     final bus = PresentationCommandBus(document);
     setState(() {
       _bus = bus;
-      _autosave = PresentationAutosave(bus, store);
+      _autosave = PresentationAutosave(bus, store, restored: restored);
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _autosave?.dispose();
     _bus?.dispose();
     super.dispose();
@@ -102,6 +130,7 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace> {
         loadError: _loadError,
         originalPptx: widget.originalPptx,
         sourceName: widget.sourceName,
+        onDocumentOpened: _documentOpened,
       ),
     );
   }

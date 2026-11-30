@@ -1,6 +1,6 @@
 # Auditoria do editor PPTX
 
-Atualizado em 29 de novembro de 2026. Este documento registra a linha de base
+Atualizado em 30 de novembro de 2026. Este documento registra a linha de base
 antes da evolução do editor; não descreve recursos como concluídos se eles não
 fazem round-trip para um arquivo PowerPoint.
 
@@ -41,6 +41,9 @@ O editor está separado em camadas úteis e deve ser evoluído a partir delas:
 
 ## Lacunas críticas verificadas
 
+Esta lista registra o estado da auditoria inicial. Avanços posteriores estão
+descritos logo abaixo; os itens não corrigidos continuam como requisitos.
+
 1. O escritor não cria nem remove partes/relacionamentos OOXML. Assim, novos
    textos, formas, imagens, slides e duplicações não chegam ao PPTX salvo.
 2. Formatação detalhada de texto, preenchimento, contorno, recorte de imagem,
@@ -55,6 +58,118 @@ O editor está separado em camadas úteis e deve ser evoluído a partir delas:
    segunda janela nativa do Windows.
 6. A edição múltipla, seleção por área, agrupamento, guias, régua, conectores
    ligados e biblioteca completa de formas ainda não estão fechados.
+
+## Avanços desde a auditoria
+
+- O escritor agora cria slides nativos, duplica slides importados com relações
+  e notas próprias, reordena e exclui slides pelo manifesto, insere formas e
+  imagens, e remove formas excluídas. Um PPTX real foi salvo e reaberto pelo
+  parser após criar um slide e duplicar outro. A compatibilidade visual com
+  PowerPoint ainda precisa de validação específica.
+- Trechos de texto DrawingML não alterados preservam seus nós e estilos
+  originais. Agora alterações de tamanho, cor, negrito, itálico, sublinhado,
+  tachado e família da fonte, e a edição individual
+  de um trecho, atualizam os nós `a:r` existentes sem remover links nem
+  propriedades do parágrafo. Esses caminhos passaram por teste sintético com
+  hiperlink e por reabertura de PPTX real. A substituição do texto completo
+  ainda usa o estilo do primeiro trecho; outras propriedades tipográficas
+  avançadas ainda requerem cobertura adicional. O painel e a ferramenta do
+  agente aceitam alterações independentes dessas propriedades sem normalizar
+  estilos mistos que não foram alterados. A inspeção do agente retorna os índices
+  de parágrafos e trechos para permitir edição individual sem adivinhação.
+- O runtime passou a ter uma sessão sincronizada e janelas separadas no
+  Windows, com seleção automática de monitor secundário. O comportamento em
+  dois monitores físicos e durante hotplug ainda não foi validado.
+- A janela pública acompanha alterações na topologia das telas: ao perder o
+  projetor, retorna para uma área visível do monitor principal; ao reconectar
+  um secundário, volta a ele em tela cheia. A decisão de posicionamento tem
+  teste com coordenadas negativas, remoção e nova identificação de projetor.
+- A troca entre Presenter View e plateia agora é um estado da sessão replicado
+  entre janelas. O botão de troca inverte os papéis das duas janelas, e um
+  teste de widgets verifica as duas interfaces após a inversão. Encerrar
+  pela janela secundária também solicita o fechamento da apresentação na
+  janela principal. A janela principal entra em tela cheia quando assume a
+  plateia e restaura seu estado anterior ao encerrar.
+- O editor permite escolher qual monitor secundário receberá a janela pública;
+  a seleção automática continua disponível. A escolha e a recuperação de
+  projetor têm testes de posicionamento, mas a operação com telas físicas
+  ainda precisa de validação no hardware.
+- O tempo de início do slide e os instantes de cada clique agora pertencem à
+  sessão sincronizada e atravessam o canal entre janelas. As animações
+  progridem a partir do clique real; o teste de sessão verifica o mesmo
+  progresso na janela do apresentador e na réplica da plateia.
+- O agente interno carrega skills empacotadas e compartilha comandos do editor.
+  A skill de imagem em camadas define o contrato, mas geração/segmentação e
+  inpainting ainda não são ferramentas executáveis do aplicativo.
+- A exportação PPTX pelo editor e pelo agente agora valida o ZIP, a sintaxe XML,
+  o manifesto e os relacionamentos dos slides antes de entregar o arquivo.
+  Testes cobrem pacote sintético inválido e PPTX real com mídia substituída e
+  slides adicionados. Isso detecta erros estruturais comuns; a fidelidade visual
+  no PowerPoint ainda exige validação separada.
+- No desktop, o autosave do editor grava pacotes em arquivos no diretório de
+  suporte do aplicativo, com versão anterior `.bak` e arquivo temporário `.tmp`.
+  Na recuperação, cada candidato é decodificado antes de ser escolhido; a
+  leitura de rascunhos antigos em `SharedPreferences` continua disponível.
+  A sincronização temporária da janela pública ainda usa `SharedPreferences`.
+- O editor e o agente agora inserem linhas, setas simples/duplas e conectores
+  retos, angulares ou curvos como `p:cxnSp` nativos, com cor, espessura,
+  tracejado e pontas editáveis. Um PPTX real foi salvo, reaberto, teve o
+  conector editado e foi salvo novamente. As relações de origem/destino
+  `a:stCxn` e `a:endCxn` agora entram no modelo, rascunho e PPTX. O painel e
+  `connector.attach` permitem ligar/desligar formas. Para retângulos, formas
+  arredondadas e elipses sem rotação, a prévia acompanha movimento e mudança
+  de tamanho dos alvos. Geometrias especiais e rotação ainda precisam de
+  cálculo completo dos pontos de conexão na prévia.
+- Transições simples (`fade`, `wipe`, `push`) e temporização de avanço agora
+  atravessam comando, editor, player e OOXML nativo. Um PPTX real passou pelo
+  ciclo de gravação e reabertura. Transições desconhecidas continuam intactas
+  quando o usuário não as altera; efeitos avançados ainda não são editáveis.
+- Alterações de fundo sólido e ocultação de slides também são gravadas como
+  propriedades nativas e reabertas pelo parser. Ambas estão no barramento
+  compartilhado com o agente e têm controle visual no editor.
+- O preenchimento sólido de formas pode ser alterado no painel de propriedades
+  ou pelo agente. A mudança atualiza o `spPr` da forma nativa e preserva o texto;
+  a reabertura de um PPTX real confirmou a cor.
+- A área de transferência interna agora oferece copiar, recortar e colar no mesmo slide por botões, Ctrl+C/X/V ou agente. Recorte e colagem entram no histórico como operações atômicas; imagens importadas copiadas foram exportadas e reabertas como `p:pic` com a mídia original. Colagem entre slides ainda exige migração segura das relações entre partes do PPTX.
+- A seleção múltipla pode ser feita com Shift/Ctrl+clique ou por área de arraste no canvas. O movimento dos objetos desbloqueados preserva as distâncias entre eles, mantém os bloqueados no lugar e entra no histórico como uma única operação. O agente usa `element.selectMany` e `element.moveSelection` sobre o mesmo barramento.
+- O recorte de imagens agora pode ser ajustado por quatro porcentagens no
+  painel ou por `image.setCrop` ao agente. O gravador atualiza `a:srcRect`
+  sem mudar os bytes da mídia; a reabertura de um PPTX real confirmou os
+  quatro lados do recorte.
+- Transparência e contorno de imagens agora podem ser alterados no painel ou por `image.setAlpha` e `image.setBorder` pelo agente. A exportação grava `a:alphaModFix` e `a:ln` no objeto de imagem; a reabertura de um PPTX real confirmou os valores sem alterar os bytes da mídia.
+- A substituição de imagem pelo painel ou por `image.replace` cria uma nova
+  parte de mídia e relação para a forma escolhida. Um PPTX real foi reaberto
+  com os novos bytes, preservando o ID da forma e seu recorte.
+- Cor e espessura do contorno também podem ser alteradas no painel ou pelo
+  agente. A mutação preserva traço e pontas de seta existentes no OOXML; um
+  PPTX real foi reaberto com os valores editados.
+- A inserção de formas aceita o catálogo DrawingML já disponível no motor,
+  exposto por busca na interface e por `shape.listPresets` ao agente. O escritor
+  conserva o nome da geometria predefinida ao criar a forma nativa.
+- Camadas ocultas agora são mantidas no modelo após importar o PPTX e gravadas
+  por `cNvPr/@hidden`, permitindo ocultar, reabrir, mostrar e salvar de novo.
+- O agente pode obter os bytes do PPTX editado por `export.pptx` quando existe
+  um PPTX de origem; para apresentações sem origem PPTX, a exportação nativa
+  continua em `.presentation`.
+- O parser preserva no modelo efeito, alvo, duração e atraso de animações
+  simples reconhecidas em `p:timing`. O escritor acrescenta nós nativos para
+  `appear`, `disappear`, `fadeIn` e `fadeOut` acionados por clique, sem
+  reconstruir a árvore importada. Um PPTX real com animações passou pelos
+  testes de acréscimo, edição de atraso e remoção. Efeitos importados com
+  `animEffect` também permitem alterar duração e alvo. Grupos simples de
+  clique agora podem ser reordenados no PPTX sem reconstruir seus efeitos.
+  A remoção do último efeito de um grupo composto também preserva os efeitos
+  anteriores. A remoção de outros efeitos do grupo, a reordenação de grupos
+  compostos e a mudança de efeito/gatilho ainda não têm serialização PPTX
+  completa.
+- O painel de animações permite arrastar a alça de cada efeito para alterar
+  sua ordem; a mesma operação passa por `animation.reorder`, disponível ao
+  agente, e pelo histórico de undo/redo.
+- As ferramentas de inspeção do agente agora retornam fundo, ocultação,
+  transição, preenchimento e texto alternativo, permitindo verificar as
+  propriedades que os novos comandos editam.
+- Permanecem em aberto a serialização nativa completa de animações, propriedades
+  avançadas de objetos e a cobertura completa das ações da UI pelo agente.
 
 ## Arquitetura alvo e ordem segura
 

@@ -56,6 +56,9 @@ class OoxmlGeometry {
 
   static bool hasPreset(String name) => _presetMap.containsKey(name);
 
+  static List<String> get presetNames =>
+      _presetMap.keys.toList(growable: false)..sort();
+
   /// Geometria de uma forma predefinida.
   ///
   /// [sizeEmu] é o tamanho real da forma em EMU (as fórmulas usam essa

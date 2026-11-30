@@ -1,24 +1,54 @@
 import 'presentation_command_bus.dart';
 import '../infrastructure/project_codec.dart';
 import '../infrastructure/presentation_package.dart';
+import '../infrastructure/pptx_document_writer.dart';
+import '../infrastructure/pptx_output_validator.dart';
 import '../domain/presentation_document.dart';
 import '../../parsers/pptx_parser.dart';
+import '../../render/ooxml_geometry.dart';
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// Provider-neutral catalog. Both schemas and execution use stable tool names.
 class PresentationTools {
   final PresentationCommandBus bus;
-  PresentationTools(this.bus);
+  final void Function()? onBeforeSourceChanged;
+  final void Function(Uint8List? originalPptx)? onSourceChanged;
+  Uint8List? _originalPptx;
+  List<PresentationLayer>? _clipboard;
+  String? _clipboardSlideId;
+  int _pasteCount = 0;
+  PresentationTools(this.bus,
+      {Uint8List? originalPptx,
+      this.onBeforeSourceChanged,
+      this.onSourceChanged})
+      : _originalPptx = originalPptx;
 
   static const _inputs = <String, Map<String, String>>{
     'text.changeStyle': {
       'slideId': 'string',
       'elementId': 'string',
-      'fontSize': 'number',
-      'color': 'string',
-      'bold': 'boolean',
     },
     'slide.setBackground': {'slideId': 'string', 'color': 'string'},
+    'slide.setHidden': {'slideId': 'string', 'hidden': 'boolean'},
+    'shape.setFill': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'color': 'string',
+    },
+    'shape.setOutline': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'color': 'string',
+      'widthPt': 'number',
+    },
+    'slide.setTransition': {
+      'slideId': 'string',
+      'type': 'string',
+      'durationMs': 'integer',
+      'advanceOnClick': 'boolean',
+      'advanceAfterMs': 'integer',
+    },
     'shape.create': {
       'slideId': 'string',
       'geometry': 'string',
@@ -28,6 +58,28 @@ class PresentationTools {
       'width': 'number',
       'height': 'number',
     },
+    'connector.create': {
+      'slideId': 'string',
+      'kind': 'string',
+      'color': 'string',
+      'widthPt': 'number',
+      'dash': 'string',
+      'startArrow': 'string',
+      'endArrow': 'string',
+      'x': 'number',
+      'y': 'number',
+      'width': 'number',
+      'height': 'number',
+    },
+    'connector.attach': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'startElementId': 'string',
+      'endElementId': 'string',
+      'startSiteIndex': 'integer',
+      'endSiteIndex': 'integer',
+    },
+    'shape.listPresets': {},
     'image.create': {
       'slideId': 'string',
       'base64': 'string',
@@ -38,9 +90,35 @@ class PresentationTools {
       'width': 'number',
       'height': 'number',
     },
+    'image.setCrop': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'left': 'number',
+      'top': 'number',
+      'right': 'number',
+      'bottom': 'number',
+    },
+    'image.setAlpha': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'alpha': 'number',
+    },
+    'image.setBorder': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'color': 'string',
+      'widthPt': 'number',
+    },
+    'image.replace': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'base64': 'string',
+      'mimeType': 'string',
+    },
     'import.pptx': {'base64': 'string'},
     'import.package': {'base64': 'string'},
     'export.package': {},
+    'export.pptx': {},
     'import.xml': {'xml': 'string'},
     'animation.add': {
       'slideId': 'string',
@@ -80,6 +158,11 @@ class PresentationTools {
     'presentation.duplicateSlide': {'slideId': 'string'},
     'presentation.selectSlide': {'slideId': 'string'},
     'element.select': {'elementId': 'string'},
+    'element.selectMany': {'elementIds': 'string[]'},
+    'element.moveSelection': {'dx': 'number', 'dy': 'number'},
+    'element.copySelection': {},
+    'element.cutSelection': {},
+    'element.pasteSelection': {},
     'text.create': {
       'slideId': 'string',
       'text': 'string',
@@ -91,6 +174,13 @@ class PresentationTools {
     'text.update': {
       'slideId': 'string',
       'elementId': 'string',
+      'text': 'string',
+    },
+    'text.updateRun': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'paragraphIndex': 'integer',
+      'runIndex': 'integer',
       'text': 'string',
     },
     'element.move': {
@@ -131,9 +221,37 @@ class PresentationTools {
       'locked': 'boolean',
     },
     'element.delete': {'slideId': 'string', 'elementId': 'string'},
+    'element.setQuizMarker': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'marker': 'string',
+    },
     'element.duplicate': {'slideId': 'string', 'elementId': 'string'},
     'history.undo': {},
     'history.redo': {},
+  };
+
+  static const _optionalInputs = <String, Map<String, String>>{
+    'connector.create': {
+      'startElementId': 'string',
+      'endElementId': 'string',
+      'startSiteIndex': 'integer',
+      'endSiteIndex': 'integer',
+    },
+    'shape.setOutline': {
+      'dash': 'string',
+      'startArrow': 'string',
+      'endArrow': 'string',
+    },
+    'text.changeStyle': {
+      'fontSize': 'number',
+      'color': 'string',
+      'bold': 'boolean',
+      'italic': 'boolean',
+      'underline': 'boolean',
+      'strikethrough': 'boolean',
+      'fontFamily': 'string',
+    },
   };
 
   List<Map<String, Object?>> get schemas => [
@@ -146,7 +264,15 @@ class PresentationTools {
               'type': 'object',
               'additionalProperties': false,
               'properties': {
-                for (final p in entry.value.entries) p.key: {'type': p.value},
+                for (final p in entry.value.entries)
+                  p.key: p.value == 'string[]'
+                      ? {
+                          'type': 'array',
+                          'items': {'type': 'string'}
+                        }
+                      : {'type': p.value},
+                for (final p in (_optionalInputs[entry.key] ?? {}).entries)
+                  p.key: {'type': p.value},
               },
               'required': entry.value.keys.toList(),
             },
@@ -161,14 +287,19 @@ class PresentationTools {
     try {
       _validate(name, input);
       switch (name) {
+        case 'shape.listPresets':
+          return {'ok': true, 'presets': OoxmlGeometry.presetNames};
         case 'import.pptx':
         case 'import.package':
         case 'import.xml':
           try {
             final parser = PptxParser();
+            final pptxBytes = name == 'import.pptx'
+                ? base64Decode(input['base64'] as String)
+                : null;
             final document = name == 'import.pptx'
                 ? PresentationDocument.fromPresentation(
-                    parser.parse(base64Decode(input['base64'] as String)),
+                    parser.parse(pptxBytes!),
                   )
                 : name == 'import.package'
                     ? PresentationPackage().decode(
@@ -176,7 +307,12 @@ class PresentationTools {
                       )
                     : PresentationPackage()
                         .decodeXml(input['xml'] as String, {});
+            onBeforeSourceChanged?.call();
             bus.replaceDocument(document, origin: origin);
+            _clipboard = null;
+            _clipboardSlideId = null;
+            _originalPptx = pptxBytes;
+            onSourceChanged?.call(pptxBytes);
             return {
               'ok': true,
               'document': document.describe(),
@@ -194,16 +330,49 @@ class PresentationTools {
             'ok': true,
             'base64': base64Encode(PresentationPackage().encode(bus.document)),
           };
+        case 'export.pptx':
+          final original = _originalPptx;
+          if (original == null) {
+            return {
+              'ok': false,
+              'code': 'missing_pptx_source',
+              'message': 'Abra um PPTX antes de exportar em PPTX.',
+            };
+          }
+          try {
+            final bytes = PptxDocumentWriter().write(
+              original: original,
+              document: bus.document,
+            );
+            PptxOutputValidator().validate(
+              bytes,
+              expectedSlides: bus.document.slides.length,
+            );
+            return {
+              'ok': true,
+              'base64': base64Encode(bytes),
+            };
+          } catch (e) {
+            return {
+              'ok': false,
+              'code': 'export_failed',
+              'message': 'Não foi possível exportar o PPTX: $e',
+            };
+          }
         case 'project.export':
           return {
             'ok': true,
             'project': PresentationProjectCodec().encode(bus.document),
           };
         case 'project.open':
-          bus.replaceDocument(
-            PresentationProjectCodec().decode(input['project'] as String),
-            origin: origin,
-          );
+          final document =
+              PresentationProjectCodec().decode(input['project'] as String);
+          onBeforeSourceChanged?.call();
+          bus.replaceDocument(document, origin: origin);
+          _clipboard = null;
+          _clipboardSlideId = null;
+          _originalPptx = null;
+          onSourceChanged?.call(null);
         case 'notes.get':
           final slide = bus.document.slides
               .where((s) => s.id == input['slideId'])
@@ -218,6 +387,7 @@ class PresentationTools {
           return {
             'ok': true,
             'slideId': bus.currentSlideId,
+            'slide': bus.currentSlide?.describe(),
             'layers':
                 bus.currentSlide?.layers.map((e) => e.describe()).toList(),
           };
@@ -234,6 +404,86 @@ class PresentationTools {
           bus.selectSlide(input['slideId'] as String);
         case 'element.select':
           bus.selectElements([input['elementId'] as String]);
+        case 'element.selectMany':
+          bus.selectElements((input['elementIds'] as List).cast<String>());
+        case 'element.moveSelection':
+          final slide = bus.currentSlide;
+          final selected = bus.selection;
+          if (slide == null || selected.isEmpty) {
+            throw const CommandFailure('invalid_selection',
+                'Selecione ao menos um objeto para mover.');
+          }
+          final movable = slide.layers
+              .where((layer) => selected.contains(layer.id) && !layer.locked)
+              .toList();
+          if (movable.isEmpty) {
+            throw const CommandFailure('locked',
+                'Desbloqueie ao menos um objeto selecionado para mover.');
+          }
+          final dx = (input['dx'] as num).toDouble();
+          final dy = (input['dy'] as num).toDouble();
+          bus.executeBatch([
+            for (final layer in movable)
+              PresentationCommand('element.move', {
+                'slideId': slide.id,
+                'elementId': layer.id,
+                'x': layer.x + dx,
+                'y': layer.y + dy,
+              }),
+          ], origin: origin);
+        case 'element.copySelection':
+        case 'element.cutSelection':
+          final slide = bus.currentSlide;
+          if (slide == null || bus.selection.isEmpty) {
+            throw const CommandFailure('invalid_selection',
+                'Selecione objetos para copiar ou recortar.');
+          }
+          final selected = slide.layers
+              .where((layer) =>
+                  bus.selection.contains(layer.id) &&
+                  (name == 'element.copySelection' || !layer.locked))
+              .toList();
+          if (selected.isEmpty) {
+            throw const CommandFailure(
+                'locked', 'Desbloqueie ao menos um objeto para recortar.');
+          }
+          if (name == 'element.cutSelection') {
+            bus.executeBatch([
+              for (final layer in selected)
+                PresentationCommand('element.delete', {
+                  'slideId': slide.id,
+                  'elementId': layer.id,
+                }),
+            ], origin: origin);
+          }
+          _clipboard = selected;
+          _clipboardSlideId = slide.id;
+          _pasteCount = 0;
+        case 'element.pasteSelection':
+          final slide = bus.currentSlide;
+          final copied = _clipboard;
+          if (slide == null || copied == null || copied.isEmpty) {
+            throw const CommandFailure(
+                'empty_clipboard', 'Copie ou recorte objetos antes de colar.');
+          }
+          if (slide.id != _clipboardSlideId) {
+            throw const CommandFailure('unsupported',
+                'Colar em outro slide ainda não preserva todos os vínculos nativos.');
+          }
+          final oldIds = slide.layers.map((layer) => layer.id).toSet();
+          final nextPasteCount = _pasteCount + 1;
+          bus.execute(
+              PresentationCommand('element.pasteSnapshot', {
+                'slideId': slide.id,
+                'layers': copied,
+                'offsetX': 20.0 * nextPasteCount,
+                'offsetY': 20.0 * nextPasteCount,
+              }),
+              origin: origin);
+          _pasteCount = nextPasteCount;
+          bus.selectElements(bus.currentSlide!.layers
+              .where((layer) => !oldIds.contains(layer.id))
+              .map((layer) => layer.id));
         case 'history.undo':
           bus.undo();
         case 'history.redo':
@@ -254,16 +504,22 @@ class PresentationTools {
     if (fields == null) {
       throw CommandFailure('unknown_tool', 'Ferramenta indisponível: $name');
     }
-    if (input.keys.any((key) => !fields.containsKey(key))) {
+    final optional = _optionalInputs[name] ?? const <String, String>{};
+    if (input.keys
+        .any((key) => !fields.containsKey(key) && !optional.containsKey(key))) {
       throw const CommandFailure('invalid_input', 'Argumento desconhecido.');
     }
-    for (final entry in fields.entries) {
+    for (final entry in {...fields, ...optional}.entries) {
+      if (optional.containsKey(entry.key) && !input.containsKey(entry.key)) {
+        continue;
+      }
       final v = input[entry.key];
       final valid = switch (entry.value) {
         'string' => v is String,
         'number' => v is num && v.isFinite,
         'integer' => v is int,
         'boolean' => v is bool,
+        'string[]' => v is List && v.every((item) => item is String),
         _ => false,
       };
       if (!valid) {

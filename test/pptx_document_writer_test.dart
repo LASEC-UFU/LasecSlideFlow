@@ -2,15 +2,767 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:flutter/material.dart' show Color;
+import 'package:flutter/material.dart' show Color, TextAlign;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/utils/pptx_quiz_marker.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_document_writer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_output_validator.dart';
 import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
 import 'package:xml/xml.dart';
 
 void main() {
+  test('validates slide manifest and XML before PPTX export', () {
+    final validator = PptxOutputValidator();
+    expect(
+        () => validator.validate(_pptx(), expectedSlides: 1), returnsNormally);
+    expect(
+      () => validator.validate(_pptx(), expectedSlides: 2),
+      throwsFormatException,
+    );
+    final corrupt = _replacePart(
+      _pptx(),
+      'ppt/slides/slide1.xml',
+      '<p:sld><broken></p:sld>',
+    );
+    expect(
+      () => validator.validate(corrupt, expectedSlides: 1),
+      throwsFormatException,
+    );
+    final missingSlide = _replacePart(
+      _pptx(),
+      'ppt/_rels/presentation.xml.rels',
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
+    );
+    expect(
+      () => validator.validate(missingSlide, expectedSlides: 1),
+      throwsFormatException,
+    );
+  });
+
+  test('changes outline color and width while preserving dash and arrow', () {
+    final sourceZip = ZipDecoder().decodeBytes(_pptx());
+    final package = Archive();
+    for (final file in sourceZip.files.where((file) => file.isFile)) {
+      var bytes = Uint8List.fromList(file.content as List<int>);
+      if (file.name == 'ppt/slides/slide1.xml') {
+        final xml = utf8.decode(bytes).replaceFirst(
+              '</p:spPr>',
+              '<a:ln w="12700"><a:prstDash val="dash"/>'
+                  '<a:headEnd type="triangle"/></a:ln></p:spPr>',
+            );
+        bytes = Uint8List.fromList(utf8.encode(xml));
+      }
+      package.addFile(ArchiveFile(file.name, bytes.length, bytes));
+    }
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      outline: ShapeLine(
+        widthPt: 1,
+        dash: 'dash',
+        headEnd: LineEnd(type: 'triangle'),
+      ),
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(layers: [
+        imported.slides.single.layers.single.copyWith(
+          content: shape.copyWith(
+            outline: shape.outline!.copyWith(
+              color: const Color(0xFF123ABC),
+              widthPt: 2.5,
+            ),
+          ),
+        ),
+      ]),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: Uint8List.fromList(ZipEncoder().encodeBytes(package)),
+      document: edited,
+    ));
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final line = slide.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'ln');
+    expect(line.getAttribute('w'), '${(2.5 * 12700).round()}');
+    expect(
+        line.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'srgbClr' &&
+            element.getAttribute('val') == '123ABC'),
+        true);
+    expect(
+        line.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'prstDash' &&
+            element.getAttribute('val') == 'dash'),
+        true);
+    expect(
+        line.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'headEnd' &&
+            element.getAttribute('type') == 'triangle'),
+        true);
+  });
+
+  test('changes a run without deleting hyperlink and paragraph XML', () {
+    final sourceZip = ZipDecoder().decodeBytes(_pptx());
+    final package = Archive();
+    for (final file in sourceZip.files.where((file) => file.isFile)) {
+      var bytes = Uint8List.fromList(file.content as List<int>);
+      if (file.name == 'ppt/slides/slide1.xml') {
+        final xml = utf8.decode(bytes).replaceFirst(
+              '<a:p><a:r><a:t>Original</a:t></a:r></a:p>',
+              '<a:p><a:pPr algn="ctr"/><a:r><a:rPr i="1">'
+                  '<a:hlinkClick xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId9"/>'
+                  '</a:rPr><a:t>Original</a:t></a:r><a:br/>'
+                  '<a:fld id="{123}" type="datetime"><a:t>Campo</a:t></a:fld></a:p>',
+            );
+        bytes = Uint8List.fromList(utf8.encode(xml));
+      }
+      package.addFile(ArchiveFile(file.name, bytes.length, bytes));
+    }
+    const original = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [
+        TextParagraph(
+          runs: [
+            TextRun(
+              text: 'Original',
+              props: RunProperties(italic: true, hyperlink: true),
+            ),
+            TextRun(text: '\n', props: RunProperties()),
+            TextRun(text: 'Campo', props: RunProperties()),
+          ],
+          props: ParagraphProperties(alignment: TextAlign.center),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [original])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final editedShape = original.copyWith(paragraphs: const [
+      TextParagraph(
+        runs: [
+          TextRun(
+            text: 'Atualizado',
+            props: RunProperties(
+              fontSizePt: 28,
+              bold: true,
+              italic: true,
+              underline: true,
+              strikethrough: true,
+              fontFamily: 'Aptos',
+              color: Color(0xFF123ABC),
+              hyperlink: true,
+            ),
+          ),
+          TextRun(text: '\n', props: RunProperties()),
+          TextRun(text: 'Campo', props: RunProperties()),
+        ],
+        props: ParagraphProperties(alignment: TextAlign.center),
+      ),
+    ]);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(layers: [
+        imported.slides.single.layers.single.copyWith(content: editedShape),
+      ]),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: Uint8List.fromList(ZipEncoder().encodeBytes(package)),
+      document: edited,
+    ));
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final p = slide.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'p');
+    expect(
+        p.children.whereType<XmlElement>().first.getAttribute('algn'), 'ctr');
+    final rPr = p.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'rPr');
+    expect(rPr.getAttribute('i'), '1');
+    expect(rPr.getAttribute('u'), 'sng');
+    expect(rPr.getAttribute('strike'), 'sngStrike');
+    expect(
+        rPr.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) => element.name.local == 'latin')
+            .getAttribute('typeface'),
+        'Aptos');
+    expect(rPr.getAttribute('b'), '1');
+    expect(rPr.getAttribute('sz'), '2800');
+    expect(
+        rPr.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'hlinkClick' &&
+            element.attributes.any(
+                (attr) => attr.name.local == 'id' && attr.value == 'rId9')),
+        true);
+    expect(
+        rPr.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'srgbClr' &&
+            element.getAttribute('val') == '123ABC'),
+        true);
+    expect(p.innerText, contains('Atualizado'));
+    expect(
+        p.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'fld' &&
+            element.getAttribute('type') == 'datetime'),
+        true);
+    expect(
+        p.descendants
+            .whereType<XmlElement>()
+            .any((element) => element.name.local == 'br'),
+        true);
+  });
+
+  test('recolors a native shape without flattening its text', () {
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(layers: [
+        imported.slides.single.layers.single.copyWith(
+          content: shape.copyWith(fill: SolidFill(const Color(0xFF123ABC))),
+        ),
+      ]),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: _pptx(),
+      document: edited,
+    ));
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final sp = slide.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'sp');
+    expect(
+      sp.descendants
+          .whereType<XmlElement>()
+          .singleWhere((element) => element.name.local == 'srgbClr')
+          .getAttribute('val'),
+      '123ABC',
+    );
+    expect(
+        sp.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 't' && element.innerText == 'Original'),
+        true);
+  });
+
+  test('writes slide visibility through the native show attribute', () {
+    final source = PresentationData(
+      slides: const [SlideData(index: 0, elements: [])],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(
+        source: imported.slides.single.source.copyWith(hidden: true),
+      ),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: _pptx(),
+      document: edited,
+    ));
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    expect(slide.rootElement.getAttribute('show'), '0');
+  });
+
+  test('writes an editable slide background as native OOXML', () {
+    final source = PresentationData(
+      slides: const [SlideData(index: 0, elements: [])],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(
+        source: SlideData(
+          index: 0,
+          elements: const [],
+          background: SlideBackground(
+            fill: SolidFill(const Color(0xFF123ABC)),
+          ),
+        ),
+      ),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: _pptx(),
+      document: edited,
+    ));
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final background = slide.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'bg');
+    expect(
+      background.descendants
+          .whereType<XmlElement>()
+          .singleWhere((element) => element.name.local == 'srgbClr')
+          .getAttribute('val'),
+      '123ABC',
+    );
+    expect(
+        slide.descendants.whereType<XmlElement>().any((element) =>
+            element.name.local == 'sp' &&
+            element.descendants.whereType<XmlElement>().any((part) =>
+                part.name.local == 't' && part.innerText == 'Original')),
+        true);
+  });
+
+  test('writes a native transition without replacing slide content', () {
+    final source = PresentationData(
+      slides: const [SlideData(index: 0, elements: [])],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(
+        source: const SlideData(
+          index: 0,
+          elements: [],
+          transitionType: 'fade',
+          transitionMs: 850,
+          advanceOnClick: false,
+          advanceAfterMs: 4000,
+        ),
+      ),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: _pptx(),
+      document: edited,
+    ));
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final transition = slide.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'transition');
+    expect(transition.getAttribute('advClick'), '0');
+    expect(transition.getAttribute('advTm'), '4000');
+    expect(
+        transition.attributes.singleWhere((a) => a.name.local == 'dur').value,
+        '850');
+    expect(
+        transition.children.whereType<XmlElement>().single.name.local, 'fade');
+  });
+
+  test('preserves native mixed text runs when only alt text changes', () {
+    final original = ZipDecoder().decodeBytes(_pptx());
+    final package = Archive();
+    for (final file in original.files.where((file) => file.isFile)) {
+      var bytes = Uint8List.fromList(file.content as List<int>);
+      if (file.name == 'ppt/slides/slide1.xml') {
+        final xml = utf8.decode(bytes).replaceFirst(
+              '<a:r><a:t>Original</a:t></a:r>',
+              '<a:r><a:rPr b="1"/><a:t>Parte A</a:t></a:r><a:r><a:rPr i="1"/><a:t>Parte B</a:t></a:r>',
+            );
+        bytes = Uint8List.fromList(utf8.encode(xml));
+      }
+      package.addFile(ArchiveFile(file.name, bytes.length, bytes));
+    }
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [
+        TextParagraph(
+          runs: [
+            TextRun(text: 'Parte A', props: RunProperties(bold: true)),
+            TextRun(text: 'Parte B', props: RunProperties(italic: true)),
+          ],
+          props: ParagraphProperties(),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(layers: [
+        imported.slides.single.layers.single.copyWith(
+          content: shape.copyWith(altText: '{QUIZ}'),
+        ),
+      ]),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: Uint8List.fromList(ZipEncoder().encodeBytes(package)),
+      document: edited,
+    ));
+    final slide = utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>);
+    expect(slide, contains('<a:rPr b="1"/>'));
+    expect(slide, contains('<a:rPr i="1"/>'));
+    expect(slide, contains('descr="{QUIZ}"'));
+  });
+
+  test('duplicates an imported shape with a distinct native ID and position',
+      () {
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final document = PresentationDocument(source: source, slides: [
+      PresentationSlide(id: 's', source: source.slides.single, layers: const [
+        PresentationLayer(
+            id: 'original',
+            content: shape,
+            x: 10,
+            y: 0,
+            width: 100,
+            height: 100),
+        PresentationLayer(
+            id: 'copy', content: shape, x: 200, y: 0, width: 100, height: 100),
+      ]),
+    ]);
+    final zip = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: _pptx(),
+      document: document,
+    ));
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final shapes = slide.descendants
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'sp')
+        .toList();
+    expect(shapes, hasLength(2));
+    expect(
+        shapes
+            .map((shape) => shape.descendants
+                .whereType<XmlElement>()
+                .firstWhere((element) => element.name.local == 'cNvPr')
+                .getAttribute('id'))
+            .toSet(),
+        hasLength(2));
+    expect(
+        shapes.map((shape) => shape.descendants
+            .whereType<XmlElement>()
+            .firstWhere((element) => element.name.local == 'off')
+            .getAttribute('x')),
+        ['10', '200']);
+  });
+
+  test('duplicates native slide and keeps presenter notes independent', () {
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    const layer = PresentationLayer(
+        id: 'shape', content: shape, x: 0, y: 0, width: 100, height: 100);
+    final document = PresentationDocument(source: source, slides: [
+      PresentationSlide(
+          id: 'original',
+          source: source.slides.single,
+          layers: [layer],
+          notes: 'Primeiras notas'),
+      PresentationSlide(
+          id: 'copy',
+          source: source.slides.single,
+          layers: [layer],
+          notes: 'Notas da cópia'),
+    ]);
+    final zip = ZipDecoder().decodeBytes(
+        PptxDocumentWriter().write(
+          original: _pptx(),
+          document: document,
+        ),
+        verify: true);
+    expect(zip.files.any((file) => file.name == 'ppt/slides/slide2.xml'), true);
+    expect(
+        utf8.decode(zip.files
+            .singleWhere(
+              (file) => file.name == 'ppt/notesSlides/notesSlide1.xml',
+            )
+            .content as List<int>),
+        contains('Primeiras notas'));
+    expect(
+        utf8.decode(zip.files
+            .singleWhere(
+              (file) => file.name == 'ppt/notesSlides/notesSlide2.xml',
+            )
+            .content as List<int>),
+        contains('Notas da cópia'));
+    expect(
+        utf8.decode(zip.files
+            .singleWhere(
+              (file) => file.name == 'ppt/slides/_rels/slide2.xml.rels',
+            )
+            .content as List<int>),
+        contains('../notesSlides/notesSlide2.xml'));
+  });
+
+  test('locates slide parts through PPTX relationships, not filenames', () {
+    final original = ZipDecoder().decodeBytes(_pptx());
+    final package = Archive();
+    for (final file in original.files.where((file) => file.isFile)) {
+      var name = file.name.replaceAll('slide1.xml', 'slide42.xml');
+      var bytes = Uint8List.fromList(file.content as List<int>);
+      if (name == 'ppt/_rels/presentation.xml.rels') {
+        bytes = Uint8List.fromList(utf8.encode(
+            utf8.decode(bytes).replaceAll('slide1.xml', 'slide42.xml')));
+      }
+      package.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [
+        TextParagraph(
+          runs: [TextRun(text: 'Alterado', props: RunProperties.empty)],
+          props: ParagraphProperties(),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final originalShape = shape.copyWith(paragraphs: const [
+      TextParagraph(
+        runs: [TextRun(text: 'Original', props: RunProperties.empty)],
+        props: ParagraphProperties(),
+      ),
+    ]);
+    final source = PresentationData(
+      slides: [
+        SlideData(index: 0, elements: [originalShape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final imported = PresentationDocument.fromPresentation(source);
+    final edited = imported.withSlides([
+      imported.slides.single.copyWith(layers: [
+        imported.slides.single.layers.single.copyWith(content: shape),
+      ]),
+    ]);
+    final result = ZipDecoder().decodeBytes(PptxDocumentWriter().write(
+      original: Uint8List.fromList(ZipEncoder().encodeBytes(package)),
+      document: edited,
+    ));
+    expect(result.files.any((file) => file.name == 'ppt/slides/slide1.xml'),
+        false);
+    expect(
+      utf8.decode(result.files
+          .singleWhere((file) => file.name == 'ppt/slides/slide42.xml')
+          .content as List<int>),
+      contains('Alterado'),
+    );
+  });
+
+  test('removes a deleted native shape from the saved slide', () {
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final document = PresentationDocument(source: source, slides: [
+      PresentationSlide(id: 's', source: source.slides.single, layers: []),
+    ]);
+    final zip = ZipDecoder().decodeBytes(
+      PptxDocumentWriter().write(original: _pptx(), document: document),
+    );
+    final slide = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    expect(
+      slide.descendants
+          .whereType<XmlElement>()
+          .where((element) => element.name.local == 'sp'),
+      isEmpty,
+    );
+  });
+
+  test('persists slide reorder and deletion in the PPTX manifest', () {
+    final original = _pptxTwoSlides();
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: []),
+        SlideData(index: 1, elements: []),
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final reordered = PresentationDocument(source: source, slides: [
+      PresentationSlide(id: 'two', source: source.slides[1], layers: []),
+      PresentationSlide(id: 'one', source: source.slides[0], layers: []),
+    ]);
+    final zip = ZipDecoder().decodeBytes(
+      PptxDocumentWriter().write(original: original, document: reordered),
+    );
+    final manifest = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/presentation.xml')
+        .content as List<int>));
+    final ids = manifest.descendants
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'sldId')
+        .map((element) => element.getAttribute('id'))
+        .toList();
+    expect(ids, ['257', '256']);
+
+    final deleted = PresentationDocument(source: source, slides: [
+      PresentationSlide(id: 'two', source: source.slides[1], layers: []),
+    ]);
+    final deletedZip = ZipDecoder().decodeBytes(
+      PptxDocumentWriter().write(original: original, document: deleted),
+    );
+    final deletedManifest = XmlDocument.parse(utf8.decode(deletedZip.files
+        .singleWhere((file) => file.name == 'ppt/presentation.xml')
+        .content as List<int>));
+    expect(
+      deletedManifest.descendants
+          .whereType<XmlElement>()
+          .where((element) => element.name.local == 'sldId')
+          .map((element) => element.getAttribute('id')),
+      ['257'],
+    );
+  });
+
+  test('writes a newly created slide as editable native PPTX part', () {
+    final source = PresentationData(
+      slides: const [SlideData(index: 0, elements: [])],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final document = PresentationDocument(source: source, slides: [
+      PresentationSlide(id: 'old', source: source.slides[0], layers: []),
+      PresentationSlide(
+          id: 'new',
+          source: const SlideData(index: -1, elements: []),
+          layers: []),
+    ]);
+    final zip = ZipDecoder().decodeBytes(
+      PptxDocumentWriter().write(original: _pptx(), document: document),
+      verify: true,
+    );
+    expect(zip.files.any((file) => file.name == 'ppt/slides/slide2.xml'), true);
+    final manifest = utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/presentation.xml')
+        .content as List<int>);
+    expect(manifest, contains('id="257"'));
+    expect(
+        utf8.decode(zip.files
+            .singleWhere(
+                (file) => file.name == 'ppt/_rels/presentation.xml.rels')
+            .content as List<int>),
+        contains('slides/slide2.xml'));
+    expect(
+        utf8.decode(zip.files
+            .singleWhere((file) => file.name == '[Content_Types].xml')
+            .content as List<int>),
+        contains('/ppt/slides/slide2.xml'));
+  });
+
   test(
       'keeps a PPTX package valid while writing text and invisible quiz marker',
       () {
@@ -31,15 +783,26 @@ void main() {
       ],
       bodyProps: TextBodyProperties(),
     );
+    final originalShape = shape.copyWith(paragraphs: const [
+      TextParagraph(
+        runs: [TextRun(text: 'Original', props: RunProperties.empty)],
+        props: ParagraphProperties(),
+      ),
+    ]);
     final source = PresentationData(
-      slides: const [
-        SlideData(index: 0, elements: [shape])
+      slides: [
+        SlideData(index: 0, elements: [originalShape])
       ],
       slideWidthEmu: 1280,
       slideHeightEmu: 720,
       theme: OOXMLTheme.defaultTheme,
     );
-    final document = PresentationDocument.fromPresentation(source);
+    final imported = PresentationDocument.fromPresentation(source);
+    final document = imported.withSlides([
+      imported.slides.single.copyWith(layers: [
+        imported.slides.single.layers.single.copyWith(content: shape),
+      ]),
+    ]);
     final bytes =
         PptxDocumentWriter().write(original: original, document: document);
 
@@ -211,7 +974,9 @@ void main() {
                 cyEmu: 1,
                 zOrder: 1,
                 imageBytes: Uint8List.fromList(const [137, 80, 78, 71]),
-                mimeType: 'image/png'),
+                mimeType: 'image/png',
+                adjustments: const ImageAdjustments(alpha: 0.6),
+                outline: const ShapeLine(color: Color(0xFF123ABC), widthPt: 2)),
           ),
         ])
       ],
@@ -228,6 +993,16 @@ void main() {
         .singleWhere((f) => f.name == 'ppt/slides/slide1.xml')
         .content as List<int>);
     expect(slide, contains('p:pic'));
+    final nodes = XmlDocument.parse(slide).descendants.whereType<XmlElement>();
+    expect(
+        nodes
+            .singleWhere((node) => node.name.local == 'alphaModFix')
+            .getAttribute('amt'),
+        '60000');
+    expect(slide, contains('a:srgbClr val="123ABC"'));
+    expect(
+        nodes.singleWhere((node) => node.name.local == 'ln').getAttribute('w'),
+        '25400');
     final contentTypes = utf8.decode(zip.files
         .singleWhere((f) => f.name == '[Content_Types].xml')
         .content as List<int>);
@@ -278,6 +1053,18 @@ void main() {
   });
 }
 
+Uint8List _replacePart(Uint8List original, String path, String content) {
+  final output = Archive();
+  for (final file
+      in ZipDecoder().decodeBytes(original).files.where((f) => f.isFile)) {
+    final bytes = file.name == path
+        ? utf8.encode(content)
+        : Uint8List.fromList(file.content as List<int>);
+    output.addFile(ArchiveFile(file.name, bytes.length, bytes));
+  }
+  return Uint8List.fromList(ZipEncoder().encodeBytes(output));
+}
+
 Uint8List _pptx() {
   const slide = '''<?xml version="1.0" encoding="UTF-8"?>
 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
@@ -294,18 +1081,27 @@ Uint8List _pptx() {
     contentTypesBytes,
   ));
   const presentation = '''<?xml version="1.0" encoding="UTF-8"?>
-<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>''';
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>''';
   final presentationBytes = utf8.encode(presentation);
   archive.addFile(ArchiveFile(
     'ppt/presentation.xml',
     presentationBytes.length,
     presentationBytes,
   ));
+  const presentationRels =
+      '''<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>''';
+  final presentationRelsBytes = utf8.encode(presentationRels);
+  archive.addFile(ArchiveFile(
+    'ppt/_rels/presentation.xml.rels',
+    presentationRelsBytes.length,
+    presentationRelsBytes,
+  ));
   final bytes = utf8.encode(slide);
   archive.addFile(ArchiveFile('ppt/slides/slide1.xml', bytes.length, bytes));
   const rels =
       '''<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
 </Relationships>''';
   final relBytes = utf8.encode(rels);
   archive.addFile(ArchiveFile(
@@ -318,4 +1114,28 @@ Uint8List _pptx() {
   const extra = [1, 2, 3];
   archive.addFile(ArchiveFile('ppt/media/kept.bin', extra.length, extra));
   return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+}
+
+Uint8List _pptxTwoSlides() {
+  final original = ZipDecoder().decodeBytes(_pptx());
+  final output = Archive();
+  for (final file in original.files.where((file) => file.isFile)) {
+    var bytes = Uint8List.fromList(file.content as List<int>);
+    if (file.name == 'ppt/presentation.xml') {
+      final xml = utf8.decode(bytes).replaceFirst(
+          '</p:sldIdLst>', '<p:sldId id="257" r:id="rId2"/></p:sldIdLst>');
+      bytes = Uint8List.fromList(utf8.encode(xml));
+    } else if (file.name == 'ppt/_rels/presentation.xml.rels') {
+      final xml = utf8.decode(bytes).replaceFirst('</Relationships>',
+          '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>');
+      bytes = Uint8List.fromList(utf8.encode(xml));
+    }
+    output.addFile(ArchiveFile(file.name, bytes.length, bytes));
+  }
+  const second =
+      '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>';
+  final secondBytes = utf8.encode(second);
+  output.addFile(
+      ArchiveFile('ppt/slides/slide2.xml', secondBytes.length, secondBytes));
+  return Uint8List.fromList(ZipEncoder().encodeBytes(output));
 }

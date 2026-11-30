@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart' show Color;
+import 'package:flutter/material.dart' show Color, RelativeRect;
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:image/image.dart' as img;
 import '../../models/pptx_models.dart';
+import '../../render/ooxml_geometry.dart';
 import '../domain/presentation_document.dart';
 import '../domain/animation_cue.dart';
 import '../infrastructure/legacy_adapter.dart';
@@ -165,6 +167,36 @@ class PresentationCommandBus extends ChangeNotifier {
     return next;
   }
 
+  ConnectorAttachment? _attachment(
+    Map<String, Object?> input,
+    String elementKey,
+    String siteKey,
+    List<PresentationLayer> layers,
+  ) {
+    if (!input.containsKey(elementKey)) return null;
+    final id = _string(input, elementKey, allowEmpty: true);
+    if (id.isEmpty) return null;
+    final target = layers.where((layer) => layer.id == id).firstOrNull;
+    if (target == null ||
+        target.content is! ShapeElement ||
+        (target.content as ShapeElement).isConnector) {
+      throw const CommandFailure('invalid_input',
+          'Conectores exigem uma forma válida no mesmo slide.');
+    }
+    final value = input[siteKey];
+    if (input.containsKey(siteKey) &&
+        (value is! int || value < 0 || value > 1000)) {
+      throw const CommandFailure('invalid_input', 'Ponto de conexão inválido.');
+    }
+    final site =
+        value is int ? value : (elementKey == 'startElementId' ? 3 : 1);
+    return ConnectorAttachment(
+      layerId: id,
+      shapeId: target.content.shapeId > 0 ? target.content.shapeId : null,
+      siteIndex: site,
+    );
+  }
+
   PresentationDocument _apply(PresentationDocument d, PresentationCommand c) {
     final a = c.input;
     final slides = [...d.slides];
@@ -172,7 +204,7 @@ class PresentationCommandBus extends ChangeNotifier {
       slides.add(
         PresentationSlide(
           id: _id(d),
-          source: SlideData(index: slides.length, elements: const []),
+          source: const SlideData(index: -1, elements: []),
           layers: [],
         ),
       );
@@ -186,15 +218,36 @@ class PresentationCommandBus extends ChangeNotifier {
     final slide = slides[si];
     if (c.name == 'slide.setBackground') {
       final color = _color(a, 'color');
-      final old = slide.source;
       slides[si] = slide.copyWith(
-        source: SlideData(
-          index: old.index,
-          elements: old.elements,
+        source: slide.source.copyWith(
           background: SlideBackground(fill: SolidFill(color)),
-          animSteps: old.animSteps,
-          transitionMs: old.transitionMs,
-          notes: old.notes,
+        ),
+      );
+      return d.withSlides(slides);
+    }
+    if (c.name == 'slide.setHidden') {
+      slides[si] = slide.copyWith(
+          source: slide.source.copyWith(hidden: _bool(a, 'hidden')));
+      return d.withSlides(slides);
+    }
+    if (c.name == 'slide.setTransition') {
+      final type = _string(a, 'type');
+      if (!const {'none', 'fade', 'wipe', 'push'}.contains(type)) {
+        throw const CommandFailure('invalid_input', 'Transição inválida.');
+      }
+      final duration = _number(a, 'durationMs', min: 0, max: 5000);
+      final advanceAfter = _number(a, 'advanceAfterMs', min: 0, max: 86400000);
+      if (duration != duration.roundToDouble() ||
+          advanceAfter != advanceAfter.roundToDouble()) {
+        throw const CommandFailure(
+            'invalid_input', 'Tempo inteiro obrigatório.');
+      }
+      slides[si] = slide.copyWith(
+        source: slide.source.copyWith(
+          transitionMs: duration.toInt(),
+          transitionType: type,
+          advanceOnClick: _bool(a, 'advanceOnClick'),
+          advanceAfterMs: advanceAfter.toInt(),
         ),
       );
       return d.withSlides(slides);
@@ -211,22 +264,25 @@ class PresentationCommandBus extends ChangeNotifier {
           throw const CommandFailure('locked', 'Camada bloqueada.');
         }
         try {
+          final existingIndex = c.name == 'animation.update'
+              ? cues.indexWhere((cue) => cue.id == _string(a, 'animationId'))
+              : -1;
+          if (c.name == 'animation.update' && existingIndex < 0) {
+            throw const CommandFailure(
+              'not_found',
+              'Animação não encontrada.',
+            );
+          }
           final cue = AnimationCue.fromJson({
             ...a,
             'id':
                 c.name == 'animation.add' ? _id(d) : _string(a, 'animationId'),
+            if (existingIndex >= 0) 'timingId': cues[existingIndex].timingId,
           });
           if (c.name == 'animation.add') {
             cues.add(cue);
           } else {
-            final index = cues.indexWhere((a) => a.id == cue.id);
-            if (index < 0) {
-              throw const CommandFailure(
-                'not_found',
-                'Animação não encontrada.',
-              );
-            }
-            cues[index] = cue;
+            cues[existingIndex] = cue;
           }
         } on ArgumentError {
           throw const CommandFailure(
@@ -321,15 +377,115 @@ class PresentationCommandBus extends ChangeNotifier {
       return d.withSlides(slides);
     }
     final layers = [...slide.layers];
-    if (c.name == 'shape.create' || c.name == 'image.create') {
+    if (c.name == 'element.pasteSnapshot') {
+      final snapshots = a['layers'];
+      if (snapshots is! List<PresentationLayer> || snapshots.isEmpty) {
+        throw const CommandFailure(
+            'invalid_input', 'Objetos copiados inválidos.');
+      }
+      final offsetX = _number(a, 'offsetX');
+      final offsetY = _number(a, 'offsetY');
+      final ids = {for (final layer in snapshots) layer.id: _id(d)};
+      ConnectorAttachment? remap(ConnectorAttachment? attachment) {
+        if (attachment == null) return null;
+        final target = attachment.layerId;
+        if (target != null && ids.containsKey(target)) {
+          return ConnectorAttachment(
+            layerId: ids[target],
+            siteIndex: attachment.siteIndex,
+          );
+        }
+        if (target != null && !layers.any((layer) => layer.id == target)) {
+          return null;
+        }
+        return attachment;
+      }
+
+      for (final snapshot in snapshots) {
+        var content = snapshot.content;
+        if (content is ShapeElement && content.isConnector) {
+          content = content.copyWith(
+            startConnection: remap(content.startConnection),
+            endConnection: remap(content.endConnection),
+            clearStartConnection: remap(content.startConnection) == null,
+            clearEndConnection: remap(content.endConnection) == null,
+          );
+        }
+        layers.add(snapshot.copyWith(
+          id: ids[snapshot.id],
+          content: content,
+          x: snapshot.x + offsetX,
+          y: snapshot.y + offsetY,
+          locked: false,
+        ));
+      }
+      _synchronizeConnectorBounds(layers);
+      slides[si] = slide.copyWith(layers: layers);
+      return d.withSlides(slides);
+    }
+    if (c.name == 'shape.create' ||
+        c.name == 'connector.create' ||
+        c.name == 'image.create') {
       final x = _number(a, 'x'), y = _number(a, 'y');
       final width = _number(a, 'width', min: 1),
           height = _number(a, 'height', min: 1);
       final SlideElement content;
       if (c.name == 'shape.create') {
         final geometry = _string(a, 'geometry');
-        if (!{'rect', 'roundRect', 'ellipse'}.contains(geometry)) {
+        if (!OoxmlGeometry.hasPreset(geometry)) {
           throw const CommandFailure('invalid_input', 'Forma não suportada.');
+        }
+        final isConnector = const {
+          'line',
+          'straightConnector1',
+          'bentConnector3',
+          'curvedConnector3',
+        }.contains(geometry);
+        content = ShapeElement(
+          xEmu: 0,
+          yEmu: 0,
+          cxEmu: 1,
+          cyEmu: 1,
+          zOrder: layers.length,
+          presetGeometry: geometry,
+          fill: isConnector ? NoFill() : SolidFill(_color(a, 'color')),
+          outline: isConnector
+              ? ShapeLine(color: _color(a, 'color'), widthPt: 2)
+              : null,
+          paragraphs: const [],
+          bodyProps: const TextBodyProperties(),
+          isConnector: isConnector,
+        );
+      } else if (c.name == 'connector.create') {
+        const geometries = {
+          'line': 'line',
+          'straight': 'straightConnector1',
+          'bent': 'bentConnector3',
+          'curved': 'curvedConnector3',
+        };
+        final geometry = geometries[_string(a, 'kind')];
+        if (geometry == null) {
+          throw const CommandFailure(
+              'invalid_input', 'Tipo de conector inválido.');
+        }
+        final dash = _string(a, 'dash');
+        if (!const {'solid', 'dot', 'dash', 'lgDash', 'dashDot'}
+            .contains(dash)) {
+          throw const CommandFailure('invalid_input', 'Tracejado inválido.');
+        }
+        final start = _string(a, 'startArrow');
+        final end = _string(a, 'endArrow');
+        const ends = {
+          'none',
+          'triangle',
+          'stealth',
+          'diamond',
+          'oval',
+          'arrow'
+        };
+        if (!ends.contains(start) || !ends.contains(end)) {
+          throw const CommandFailure(
+              'invalid_input', 'Ponta de seta inválida.');
         }
         content = ShapeElement(
           xEmu: 0,
@@ -338,25 +494,32 @@ class PresentationCommandBus extends ChangeNotifier {
           cyEmu: 1,
           zOrder: layers.length,
           presetGeometry: geometry,
-          fill: SolidFill(_color(a, 'color')),
+          fill: NoFill(),
+          outline: ShapeLine(
+            color: _color(a, 'color'),
+            widthPt: _number(a, 'widthPt', min: 0.1, max: 100),
+            dash: dash,
+            headEnd: LineEnd(type: start),
+            tailEnd: LineEnd(type: end),
+          ),
           paragraphs: const [],
           bodyProps: const TextBodyProperties(),
+          isConnector: true,
+          startConnection:
+              _attachment(a, 'startElementId', 'startSiteIndex', layers),
+          endConnection: _attachment(a, 'endElementId', 'endSiteIndex', layers),
         );
       } else {
         try {
-          final bytes = base64Decode(_string(a, 'base64'));
-          if (bytes.length > 25 * 1024 * 1024 ||
-              img.decodeImage(bytes) == null) {
-            throw const FormatException('Imagem inválida ou maior que 25 MB.');
-          }
+          final (bytes, mimeType) = _validatedImage(a);
           content = ImageElement(
             xEmu: 0,
             yEmu: 0,
             cxEmu: 1,
             cyEmu: 1,
             zOrder: layers.length,
-            imageBytes: bytes.asUnmodifiableView(),
-            mimeType: _string(a, 'mimeType'),
+            imageBytes: bytes,
+            mimeType: mimeType,
             altText: _string(a, 'description', allowEmpty: true),
           );
         } on FormatException {
@@ -421,21 +584,171 @@ class PresentationCommandBus extends ChangeNotifier {
         throw const CommandFailure('locked', 'Desbloqueie a camada primeiro.');
       }
       switch (c.name) {
+        case 'image.replace':
+          if (e.content is! ImageElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma imagem.');
+          }
+          try {
+            final (bytes, mimeType) = _validatedImage(a);
+            e = e.copyWith(
+              content: (e.content as ImageElement).copyWith(
+                imageBytes: bytes,
+                mimeType: mimeType,
+              ),
+            );
+          } on FormatException {
+            throw const CommandFailure(
+              'invalid_input',
+              'Imagem inválida ou maior que 25 MB.',
+            );
+          }
+        case 'image.setCrop':
+          if (e.content is! ImageElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma imagem.');
+          }
+          final left = _number(a, 'left', min: 0, max: 0.99);
+          final top = _number(a, 'top', min: 0, max: 0.99);
+          final right = _number(a, 'right', min: 0, max: 0.99);
+          final bottom = _number(a, 'bottom', min: 0, max: 0.99);
+          if (left + right >= 1 || top + bottom >= 1) {
+            throw const CommandFailure(
+              'invalid_input',
+              'O recorte deve deixar uma área visível da imagem.',
+            );
+          }
+          e = e.copyWith(
+            content: (e.content as ImageElement).copyWith(
+              crop: RelativeRect.fromLTRB(left, top, right, bottom),
+            ),
+          );
+        case 'image.setAlpha':
+          if (e.content is! ImageElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma imagem.');
+          }
+          final image = e.content as ImageElement;
+          e = e.copyWith(
+            content: image.copyWith(
+              adjustments: (image.adjustments ?? const ImageAdjustments())
+                  .copyWith(alpha: _number(a, 'alpha', min: 0, max: 1)),
+            ),
+          );
+        case 'image.setBorder':
+          if (e.content is! ImageElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma imagem.');
+          }
+          final image = e.content as ImageElement;
+          e = e.copyWith(
+            content: image.copyWith(
+              outline: (image.outline ?? const ShapeLine()).copyWith(
+                color: _color(a, 'color'),
+                widthPt: _number(a, 'widthPt', min: 0, max: 100),
+              ),
+            ),
+          );
+        case 'shape.setFill':
+          if (e.content is! ShapeElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma forma.');
+          }
+          e = e.copyWith(
+            content: (e.content as ShapeElement).copyWith(
+              fill: SolidFill(_color(a, 'color')),
+            ),
+          );
+        case 'shape.setOutline':
+          if (e.content is! ShapeElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma forma.');
+          }
+          final shape = e.content as ShapeElement;
+          final color = _color(a, 'color');
+          final width = _number(a, 'widthPt', min: 0, max: 100);
+          final dash = a.containsKey('dash') ? _string(a, 'dash') : null;
+          if (dash != null &&
+              !const {'solid', 'dot', 'dash', 'lgDash', 'dashDot'}
+                  .contains(dash)) {
+            throw const CommandFailure('invalid_input', 'Tracejado inválido.');
+          }
+          LineEnd? end(String key) {
+            if (!a.containsKey(key)) return null;
+            final value = _string(a, key);
+            if (!const {
+              'none',
+              'triangle',
+              'stealth',
+              'diamond',
+              'oval',
+              'arrow'
+            }.contains(value)) {
+              throw const CommandFailure(
+                  'invalid_input', 'Ponta de seta inválida.');
+            }
+            return LineEnd(type: value);
+          }
+          e = e.copyWith(
+            content: shape.copyWith(
+              outline: (shape.outline ?? const ShapeLine()).copyWith(
+                  color: color,
+                  widthPt: width,
+                  dash: dash,
+                  headEnd: end('startArrow'),
+                  tailEnd: end('endArrow')),
+            ),
+          );
+        case 'connector.attach':
+          if (e.content is! ShapeElement ||
+              !(e.content as ShapeElement).isConnector) {
+            throw const CommandFailure('wrong_type', 'Selecione um conector.');
+          }
+          final start =
+              _attachment(a, 'startElementId', 'startSiteIndex', layers);
+          final end = _attachment(a, 'endElementId', 'endSiteIndex', layers);
+          if (start != null && start.layerId == end?.layerId) {
+            throw const CommandFailure(
+                'invalid_input', 'Selecione duas formas diferentes.');
+          }
+          e = e.copyWith(
+            content: (e.content as ShapeElement).copyWith(
+              startConnection: start,
+              endConnection: end,
+              clearStartConnection: start == null,
+              clearEndConnection: end == null,
+            ),
+          );
         case 'text.changeStyle':
           if (e.content is! ShapeElement) {
             throw const CommandFailure('wrong_type', 'Selecione texto.');
           }
-          final size = _number(a, 'fontSize', min: 1, max: 400);
-          final color = _color(a, 'color');
-          final bold = _bool(a, 'bold');
+          if (!a.keys.any((key) => key != 'slideId' && key != 'elementId')) {
+            throw const CommandFailure(
+                'invalid_input', 'Informe um estilo de texto.');
+          }
+          final changes = <String, Object?>{};
+          if (a.containsKey('fontSize')) {
+            changes['fontSizePt'] = _number(a, 'fontSize', min: 1, max: 400);
+          }
+          if (a.containsKey('color')) {
+            changes['color'] = _color(a, 'color').toARGB32();
+          }
+          for (final key in ['bold', 'italic', 'underline', 'strikethrough']) {
+            if (a.containsKey(key)) changes[key] = _bool(a, key);
+          }
+          if (a.containsKey('underline')) {
+            changes['underlineStyle'] = _bool(a, 'underline') ? 'sng' : 'none';
+          }
+          if (a.containsKey('strikethrough')) {
+            changes['doubleStrikethrough'] = false;
+          }
+          if (a.containsKey('fontFamily')) {
+            final family = _string(a, 'fontFamily').trim();
+            if (family.isEmpty) {
+              throw const CommandFailure(
+                  'invalid_input', 'Informe a família da fonte.');
+            }
+            changes['fontFamily'] = family;
+          }
           final map = Map<String, dynamic>.from(encodeNative(e.content) as Map);
           for (final paragraph in map['paragraphs'] as List) {
             for (final run in paragraph['runs'] as List) {
-              (run['props'] as Map).addAll(<String, Object?>{
-                'fontSizePt': size,
-                'color': color.toARGB32(),
-                'bold': bold,
-              });
+              (run['props'] as Map).addAll(changes);
             }
           }
           e = e.copyWith(content: decodeNative(map) as ShapeElement);
@@ -474,6 +787,40 @@ class PresentationCommandBus extends ChangeNotifier {
               _string(a, 'text', allowEmpty: true),
             ),
           );
+        case 'text.updateRun':
+          if (e.content is! ShapeElement) {
+            throw const CommandFailure(
+              'wrong_type',
+              'Selecione uma caixa de texto.',
+            );
+          }
+          final shape = e.content as ShapeElement;
+          final paragraphIndex = a['paragraphIndex'];
+          final runIndex = a['runIndex'];
+          if (paragraphIndex is! int ||
+              paragraphIndex < 0 ||
+              paragraphIndex >= shape.paragraphs.length ||
+              runIndex is! int ||
+              runIndex < 0 ||
+              runIndex >= shape.paragraphs[paragraphIndex].runs.length) {
+            throw const CommandFailure(
+              'invalid_input',
+              'Trecho de texto inválido.',
+            );
+          }
+          final paragraphs = [...shape.paragraphs];
+          final paragraph = paragraphs[paragraphIndex];
+          final runs = [...paragraph.runs];
+          runs[runIndex] = TextRun(
+            text: _string(a, 'text', allowEmpty: true),
+            props: runs[runIndex].props,
+          );
+          paragraphs[paragraphIndex] = TextParagraph(
+            runs: runs,
+            props: paragraph.props,
+            endProps: paragraph.endProps,
+          );
+          e = e.copyWith(content: shape.copyWith(paragraphs: paragraphs));
         case 'element.setQuizMarker':
           final marker = _string(a, 'marker', allowEmpty: true);
           e = e.copyWith(content: _withAltText(e.content, marker));
@@ -508,6 +855,44 @@ class PresentationCommandBus extends ChangeNotifier {
         layers[ei] = e;
       }
     }
+    if (c.name == 'connector.create' ||
+        c.name == 'connector.attach' ||
+        ((c.name == 'element.move' || c.name == 'element.resize') &&
+            a['elementId'] is String &&
+            layers.any((layer) =>
+                layer.id == a['elementId'] &&
+                layer.content is ShapeElement &&
+                !(layer.content as ShapeElement).isConnector))) {
+      _synchronizeConnectorBounds(layers);
+    }
+    if (c.name == 'element.delete') {
+      final deletedId = a['elementId'];
+      final deletedShapeId = slide.layers
+          .where((layer) => layer.id == deletedId)
+          .firstOrNull
+          ?.content
+          .shapeId;
+      bool lostTarget(ConnectorAttachment? connection) =>
+          connection?.layerId == deletedId ||
+          (connection?.layerId == null &&
+              deletedShapeId != null &&
+              deletedShapeId > 0 &&
+              connection?.shapeId == deletedShapeId &&
+              !layers.any((layer) => layer.content.shapeId == deletedShapeId));
+      for (var index = 0; index < layers.length; index++) {
+        final content = layers[index].content;
+        if (content is! ShapeElement || !content.isConnector) continue;
+        if (lostTarget(content.startConnection) ||
+            lostTarget(content.endConnection)) {
+          layers[index] = layers[index].copyWith(
+            content: content.copyWith(
+              clearStartConnection: lostTarget(content.startConnection),
+              clearEndConnection: lostTarget(content.endConnection),
+            ),
+          );
+        }
+      }
+    }
     slides[si] = slide.copyWith(
       layers: layers,
       animations: slide.animations.where(
@@ -517,6 +902,51 @@ class PresentationCommandBus extends ChangeNotifier {
     return d.withSlides(slides);
   }
 
+  void _synchronizeConnectorBounds(List<PresentationLayer> layers) {
+    (double, double)? point(ConnectorAttachment? connection) {
+      if (connection == null || connection.siteIndex > 3) return null;
+      final target = layers
+          .where((layer) =>
+              layer.id == connection.layerId ||
+              (connection.layerId == null &&
+                  layer.content.shapeId == connection.shapeId))
+          .firstOrNull;
+      if (target == null || target.rotation.abs() > 0.001) return null;
+      final shape = target.content;
+      if (shape is! ShapeElement ||
+          shape.isConnector ||
+          !const {'rect', 'roundRect', 'ellipse'}
+              .contains(shape.presetGeometry)) {
+        return null;
+      }
+      return switch (connection.siteIndex) {
+        0 => (target.x + target.width / 2, target.y),
+        1 => (target.x, target.y + target.height / 2),
+        2 => (target.x + target.width / 2, target.y + target.height),
+        _ => (target.x + target.width, target.y + target.height / 2),
+      };
+    }
+
+    for (var index = 0; index < layers.length; index++) {
+      final layer = layers[index];
+      final shape = layer.content;
+      if (shape is! ShapeElement || !shape.isConnector) continue;
+      final start = point(shape.startConnection);
+      final end = point(shape.endConnection);
+      if (start == null || end == null) continue;
+      layers[index] = layer.copyWith(
+        x: math.min(start.$1, end.$1),
+        y: math.min(start.$2, end.$2),
+        width: math.max((start.$1 - end.$1).abs(), 1),
+        height: math.max((start.$2 - end.$2).abs(), 1),
+        content: shape.copyWith(
+          flipH: start.$1 > end.$1,
+          flipV: start.$2 > end.$2,
+        ),
+      );
+    }
+  }
+
   SlideElement _withAltText(SlideElement content, String marker) {
     return switch (content) {
       ShapeElement() => content.copyWith(altText: marker),
@@ -524,6 +954,31 @@ class PresentationCommandBus extends ChangeNotifier {
       _ =>
         throw const CommandFailure('wrong_type', 'Selecione texto ou imagem.'),
     };
+  }
+
+  (Uint8List, String) _validatedImage(Map<String, Object?> input) {
+    final bytes = Uint8List.fromList(base64Decode(_string(input, 'base64')));
+    if (bytes.isEmpty ||
+        bytes.length > 25 * 1024 * 1024 ||
+        img.decodeImage(bytes) == null) {
+      throw const FormatException('Imagem inválida ou maior que 25 MB.');
+    }
+    final expectedMime = switch (img.findFormatForData(bytes)) {
+      img.ImageFormat.png => 'image/png',
+      img.ImageFormat.jpg => 'image/jpeg',
+      img.ImageFormat.webp => 'image/webp',
+      img.ImageFormat.gif => 'image/gif',
+      img.ImageFormat.bmp => 'image/bmp',
+      img.ImageFormat.tiff => 'image/tiff',
+      _ => null,
+    };
+    final suppliedMime = _string(input, 'mimeType').toLowerCase();
+    if (expectedMime == null ||
+        (suppliedMime != expectedMime &&
+            !(expectedMime == 'image/jpeg' && suppliedMime == 'image/jpg'))) {
+      throw const FormatException('Formato ou MIME de imagem incompatível.');
+    }
+    return (bytes.asUnmodifiableView(), expectedMime);
   }
 
   Color _color(Map<String, Object?> input, String key) {

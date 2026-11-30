@@ -1,5 +1,5 @@
 // Captura telas do editor e do modo apresentador para revisão visual.
-// Uso: PPTX_PATH, OUT_DIR, FLUTTER_ROOT (para a fonte de ícones).
+// Uso: PPTX_PATH. Saída padrão: build/fidelity; OUT_DIR e FLUTTER_ROOT são opcionais.
 @Tags(['fidelity'])
 library;
 
@@ -21,12 +21,12 @@ import 'package:lasec_slide_flow/pptx_editor/render/image_cache.dart';
 
 void main() {
   final pptxPath = Platform.environment['PPTX_PATH'];
-  final outDir = Platform.environment['OUT_DIR'];
+  final outDir = Platform.environment['OUT_DIR'] ?? 'build/fidelity';
   final flutterRoot = Platform.environment['FLUTTER_ROOT'];
 
   testWidgets('editor and presenter snapshots', (tester) async {
-    if (pptxPath == null || outDir == null) {
-      markTestSkipped('Defina PPTX_PATH e OUT_DIR.');
+    if (pptxPath == null) {
+      markTestSkipped('Defina PPTX_PATH.');
       return;
     }
     final pres = PptxParser().parse(

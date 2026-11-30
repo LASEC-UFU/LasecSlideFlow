@@ -1,0 +1,856 @@
+import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart' show Color;
+import 'package:image/image.dart' as img;
+import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_tools.dart';
+import 'package:lasec_slide_flow/pptx_editor/parsers/pptx_parser.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_document_writer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_output_validator.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/presentation_package.dart';
+
+void main() {
+  test('copies a native image without flattening it in saved PPTX', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0));
+    bus.selectSlide(slide.id);
+    final image = slide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final tools = PresentationTools(bus);
+    expect(tools.call('element.select', {'elementId': image.id})['ok'], true);
+    expect(tools.call('element.copySelection', {})['ok'], true);
+    expect(tools.call('element.pasteSelection', {})['ok'], true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final copies = reopened.slides[slide.source.index].elements
+        .whereType<ImageElement>()
+        .where((item) =>
+            item.imageBytes != null &&
+            item.imageBytes!.length ==
+                (image.content as ImageElement).imageBytes!.length)
+        .toList();
+    expect(copies.length, greaterThanOrEqualTo(2));
+    expect(copies.last.shapeId, isNot(image.content.shapeId));
+    expect(copies.last.imageBytes, (image.content as ImageElement).imageBytes);
+    bus.dispose();
+  });
+
+  test('saves native image transparency and border without changing media', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(parsed));
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0));
+    final layer = slide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final bytes = (layer.content as ImageElement).imageBytes;
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('image.setAlpha', {
+          'slideId': slide.id,
+          'elementId': layer.id,
+          'alpha': 0.4,
+        })['ok'],
+        true);
+    expect(
+        tools.call('image.setBorder', {
+          'slideId': slide.id,
+          'elementId': layer.id,
+          'color': '#123ABC',
+          'widthPt': 2.5,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final image = reopened.slides[slide.source.index].elements
+        .whereType<ImageElement>()
+        .firstWhere((item) => item.shapeId == layer.content.shapeId);
+    expect(image.adjustments?.alpha, closeTo(0.4, 0.001));
+    expect(image.outline?.color, const Color(0xFF123ABC));
+    expect(image.outline?.widthPt, closeTo(2.5, 0.001));
+    expect(image.imageBytes, bytes);
+    bus.dispose();
+  });
+
+  test('keeps connector attachments to newly created shapes in PPTX', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final slideId = bus.document.slides.first.id;
+    final tools = PresentationTools(bus);
+    for (final x in [80, 520]) {
+      expect(
+          tools.call('shape.create', {
+            'slideId': slideId,
+            'geometry': 'rect',
+            'color': '#4472C4',
+            'x': x,
+            'y': 200,
+            'width': 180,
+            'height': 110,
+          })['ok'],
+          true);
+    }
+    final shapes = bus.document.slides.first.layers;
+    final startId = shapes[shapes.length - 2].id;
+    final endId = shapes.last.id;
+    expect(
+        tools.call('connector.create', {
+          'slideId': slideId,
+          'kind': 'bent',
+          'color': '#123ABC',
+          'widthPt': 2,
+          'dash': 'solid',
+          'startArrow': 'none',
+          'endArrow': 'triangle',
+          'x': 260,
+          'y': 255,
+          'width': 260,
+          'height': 20,
+          'startElementId': startId,
+          'endElementId': endId,
+          'startSiteIndex': 3,
+          'endSiteIndex': 1,
+        })['ok'],
+        true);
+    final attachedLayer = bus.document.slides.first.layers.last;
+    expect(attachedLayer.x, 260);
+    expect(attachedLayer.y, 255);
+    expect(attachedLayer.width, 260);
+    expect(
+        tools.call('element.move', {
+          'slideId': slideId,
+          'elementId': endId,
+          'x': 600,
+          'y': 250,
+        })['ok'],
+        true);
+    final following = bus.document.slides.first.layers.last;
+    expect(following.x, 260);
+    expect(following.y, 255);
+    expect(following.width, 340);
+    expect(following.height, 50);
+    final draft = PresentationPackage()
+        .decode(PresentationPackage().encode(bus.document));
+    final draftConnector =
+        draft.slides.first.layers.last.content as ShapeElement;
+    expect(draftConnector.startConnection?.layerId, startId);
+    expect(draftConnector.endConnection?.layerId, endId);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final reopened = PptxParser().parse(saved);
+    final created = reopened.slides.first.elements
+        .whereType<ShapeElement>()
+        .where((shape) => shape.shapeId > 0)
+        .toList();
+    final connector = created.firstWhere((shape) =>
+        shape.isConnector && shape.presetGeometry == 'bentConnector3');
+    expect(connector.startConnection?.shapeId,
+        created[created.length - 3].shapeId);
+    expect(
+        connector.endConnection?.shapeId, created[created.length - 2].shapeId);
+    expect(connector.startConnection?.siteIndex, 3);
+    expect(connector.endConnection?.siteIndex, 1);
+    bus.dispose();
+
+    final reopenedBus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(reopened));
+    final slide = reopenedBus.document.slides.first;
+    final layer = slide.layers
+        .firstWhere((layer) => layer.content.shapeId == connector.shapeId);
+    final startLayerId = slide.layers
+        .firstWhere((candidate) =>
+            candidate.content.shapeId == connector.startConnection!.shapeId)
+        .id;
+    final endLayerId = slide.layers
+        .firstWhere((candidate) =>
+            candidate.content.shapeId == connector.endConnection!.shapeId)
+        .id;
+    expect(
+        PresentationTools(reopenedBus).call('element.move', {
+          'slideId': slide.id,
+          'elementId': startLayerId,
+          'x': 100,
+          'y': 220,
+        })['ok'],
+        true);
+    final movedConnector = reopenedBus.document.slides.first.layers
+        .firstWhere((candidate) => candidate.id == layer.id);
+    expect(movedConnector.x, 280);
+    expect(movedConnector.y, 275);
+    expect(movedConnector.width, 320);
+    expect(movedConnector.height, 30);
+    expect(
+        PresentationTools(reopenedBus).call('connector.attach', {
+          'slideId': slide.id,
+          'elementId': layer.id,
+          'startElementId': '',
+          'endElementId': endLayerId,
+          'startSiteIndex': 3,
+          'endSiteIndex': 1,
+        })['ok'],
+        true);
+    final edited = PptxDocumentWriter()
+        .write(original: saved, document: reopenedBus.document);
+    final editedPresentation = PptxParser().parse(edited);
+    final detached = editedPresentation.slides.first.elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) => shape.shapeId == connector.shapeId);
+    expect(detached.startConnection, null);
+    expect(detached.endConnection?.shapeId, connector.endConnection?.shapeId);
+    expect(editedPresentation.emuToPx(detached.xEmu), closeTo(280, 1));
+    expect(editedPresentation.emuToPx(detached.cxEmu), closeTo(320, 1));
+    expect(
+        PresentationTools(reopenedBus).call('element.delete', {
+          'slideId': slide.id,
+          'elementId': endLayerId,
+        })['ok'],
+        true);
+    final remaining = reopenedBus.document.slides.first.layers
+        .firstWhere((candidate) => candidate.id == layer.id)
+        .content as ShapeElement;
+    expect(remaining.endConnection, null);
+    reopenedBus.dispose();
+  });
+
+  test('creates and edits a native curved connector across two PPTX saves', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slideId = bus.document.slides.first.id;
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('connector.create', {
+          'slideId': slideId,
+          'kind': 'curved',
+          'color': '#123ABC',
+          'widthPt': 3,
+          'dash': 'dash',
+          'startArrow': 'none',
+          'endArrow': 'triangle',
+          'x': 120,
+          'y': 180,
+          'width': 300,
+          'height': 150,
+        })['ok'],
+        true);
+    final first = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    PptxOutputValidator()
+        .validate(first, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(first);
+    final connector = reopened.slides.first.elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) =>
+            shape.isConnector && shape.presetGeometry == 'curvedConnector3');
+    expect(connector.outline?.dash, 'dash');
+    expect(connector.outline?.tailEnd?.type, 'triangle');
+    expect(connector.outline?.color, const Color(0xFF123ABC));
+    bus.dispose();
+
+    final secondBus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(reopened),
+    );
+    final secondSlide = secondBus.document.slides.first;
+    final layer = secondSlide.layers
+        .firstWhere((layer) => layer.content.shapeId == connector.shapeId);
+    expect(
+        PresentationTools(secondBus).call('shape.setOutline', {
+          'slideId': secondSlide.id,
+          'elementId': layer.id,
+          'color': '#123ABC',
+          'widthPt': 4,
+          'dash': 'dot',
+          'startArrow': 'diamond',
+          'endArrow': 'oval',
+        })['ok'],
+        true);
+    final second = PptxDocumentWriter().write(
+      original: first,
+      document: secondBus.document,
+    );
+    final edited = PptxParser()
+        .parse(second)
+        .slides
+        .first
+        .elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) => shape.shapeId == connector.shapeId);
+    expect(edited.isConnector, true);
+    expect(edited.outline?.widthPt, 4);
+    expect(edited.outline?.dash, 'dot');
+    expect(edited.outline?.headEnd?.type, 'diamond');
+    expect(edited.outline?.tailEnd?.type, 'oval');
+    secondBus.dispose();
+  });
+
+  test('replaces native PPTX image media while preserving its shape', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0));
+    final layer = slide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final replacement = Uint8List.fromList(
+      img.encodePng(img.Image(width: 4, height: 3)),
+    );
+    final tools = PresentationTools(bus);
+    expect(
+      tools.call('image.replace', {
+        'slideId': slide.id,
+        'elementId': layer.id,
+        'base64': base64Encode(replacement),
+        'mimeType': 'image/png',
+      })['ok'],
+      true,
+    );
+    expect(
+      tools.call('image.replace', {
+        'slideId': slide.id,
+        'elementId': layer.id,
+        'base64': base64Encode(replacement),
+        'mimeType': 'image/jpeg',
+      })['ok'],
+      false,
+    );
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final image = reopened.slides[slide.source.index].elements
+        .whereType<ImageElement>()
+        .firstWhere((item) => item.shapeId == layer.content.shapeId);
+    expect(image.imageBytes, replacement);
+    expect(image.mimeType, 'image/png');
+    expect(image.crop, (layer.content as ImageElement).crop);
+    bus.dispose();
+  });
+
+  test('crops a native PPTX image without changing its media bytes', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0));
+    final layer = slide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final originalBytes = (layer.content as ImageElement).imageBytes;
+    final tools = PresentationTools(bus);
+    final input = <String, Object?>{
+      'slideId': slide.id,
+      'elementId': layer.id,
+      'left': 0.1,
+      'top': 0.2,
+      'right': 0.05,
+      'bottom': 0.15,
+    };
+    expect(tools.call('image.setCrop', input)['ok'], true);
+    expect(
+      bus.document.slides[slide.source.index].layers
+          .firstWhere((item) => item.id == layer.id)
+          .describe()['imageCrop'],
+      {'left': 0.1, 'top': 0.2, 'right': 0.05, 'bottom': 0.15},
+    );
+    expect(
+      tools.call('image.setCrop', {
+        ...input,
+        'right': 0.95,
+      })['ok'],
+      false,
+    );
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final image = reopened.slides[slide.source.index].elements
+        .whereType<ImageElement>()
+        .firstWhere((item) => item.shapeId == layer.content.shapeId);
+    expect(image.crop!.left, 0.1);
+    expect(image.crop!.top, 0.2);
+    expect(image.crop!.right, 0.05);
+    expect(image.crop!.bottom, 0.15);
+    expect(image.imageBytes, originalBytes);
+    bus.dispose();
+  });
+
+  test('agent imports, edits and exports a valid native PPTX', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    final tools = PresentationTools(bus);
+    expect(tools.call('export.pptx', {})['code'], 'missing_pptx_source');
+    expect(tools.call('import.pptx', {'base64': base64Encode(original)})['ok'],
+        true);
+    final slideId = bus.document.slides.first.id;
+    expect(
+        tools.call('slide.setHidden', {
+          'slideId': slideId,
+          'hidden': true,
+        })['ok'],
+        true);
+    final result = tools.call('export.pptx', {});
+    expect(result['ok'], true);
+    final reopened =
+        PptxParser().parse(base64Decode(result['base64'] as String));
+    expect(reopened.slides.first.hidden, true);
+    bus.dispose();
+  });
+
+  test('hides and restores a native layer through two PPTX saves', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ShapeElement && layer.content.shapeId > 0));
+    final layer = slide.layers.firstWhere(
+        (layer) => layer.content is ShapeElement && layer.content.shapeId > 0);
+    bus.execute(PresentationCommand('element.setVisible', {
+      'slideId': slide.id,
+      'elementId': layer.id,
+      'visible': false,
+    }));
+    final hiddenPptx = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final hiddenDocument =
+        PresentationDocument.fromPresentation(PptxParser().parse(hiddenPptx));
+    final hiddenLayer = hiddenDocument.slides[slide.source.index].layers
+        .firstWhere((item) => item.content.shapeId == layer.content.shapeId);
+    expect(hiddenLayer.visible, false);
+    final reopenedBus = PresentationCommandBus(hiddenDocument);
+    reopenedBus.execute(PresentationCommand('element.setVisible', {
+      'slideId': hiddenDocument.slides[slide.source.index].id,
+      'elementId': hiddenLayer.id,
+      'visible': true,
+    }));
+    final visiblePptx = PptxDocumentWriter().write(
+      original: hiddenPptx,
+      document: reopenedBus.document,
+    );
+    final visibleDocument =
+        PresentationDocument.fromPresentation(PptxParser().parse(visiblePptx));
+    final visibleLayer = visibleDocument.slides[slide.source.index].layers
+        .firstWhere((item) => item.content.shapeId == layer.content.shapeId);
+    expect(visibleLayer.visible, true);
+    reopenedBus.dispose();
+    bus.dispose();
+  });
+
+  test('creates an editable preset arrow and reopens its native geometry', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.first;
+    final priorCount = parsed.slides.first.elements
+        .whereType<ShapeElement>()
+        .where((shape) => shape.presetGeometry == 'rightArrow')
+        .length;
+    bus.execute(PresentationCommand('shape.create', {
+      'slideId': slide.id,
+      'geometry': 'rightArrow',
+      'color': '#123ABC',
+      'x': 100,
+      'y': 120,
+      'width': 300,
+      'height': 100,
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final arrows = reopened.slides.first.elements
+        .whereType<ShapeElement>()
+        .where((shape) => shape.presetGeometry == 'rightArrow')
+        .toList();
+    expect(arrows, hasLength(priorCount + 1));
+    expect(arrows.last.fill, isA<SolidFill>());
+    expect((arrows.last.fill as SolidFill).color, const Color(0xFF123ABC));
+    bus.dispose();
+  });
+
+  test('changes a native shape outline and reopens its color and width', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ShapeElement && layer.content.shapeId > 0));
+    final layer = slide.layers.firstWhere(
+        (layer) => layer.content is ShapeElement && layer.content.shapeId > 0);
+    bus.execute(PresentationCommand('shape.setOutline', {
+      'slideId': slide.id,
+      'elementId': layer.id,
+      'color': '#123ABC',
+      'widthPt': 2.5,
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final shape = reopened.slides[slide.source.index].elements
+        .whereType<ShapeElement>()
+        .firstWhere((item) => item.shapeId == layer.content.shapeId);
+    expect(shape.outline?.color, const Color(0xFF123ABC));
+    expect(shape.outline?.widthPt, closeTo(2.5, 0.01));
+    bus.dispose();
+  });
+
+  test('edits one native text run and reopens it', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) =>
+            layer.content is ShapeElement &&
+            layer.content.shapeId > 0 &&
+            (layer.content as ShapeElement).paragraphs.any((paragraph) =>
+                paragraph.runs.any((run) => run.text.isNotEmpty))));
+    final layer = slide.layers.firstWhere((layer) =>
+        layer.content is ShapeElement &&
+        layer.content.shapeId > 0 &&
+        (layer.content as ShapeElement).paragraphs.any(
+            (paragraph) => paragraph.runs.any((run) => run.text.isNotEmpty)));
+    final shape = layer.content as ShapeElement;
+    final paragraphIndex = shape.paragraphs.indexWhere(
+        (paragraph) => paragraph.runs.any((run) => run.text.isNotEmpty));
+    final runIndex = shape.paragraphs[paragraphIndex].runs
+        .indexWhere((run) => run.text.isNotEmpty);
+    const replacement = 'Trecho editado pelo SlideFlow';
+    bus.execute(PresentationCommand('text.updateRun', {
+      'slideId': slide.id,
+      'elementId': layer.id,
+      'paragraphIndex': paragraphIndex,
+      'runIndex': runIndex,
+      'text': replacement,
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final reopenedShape = reopened.slides[slide.source.index].elements
+        .whereType<ShapeElement>()
+        .firstWhere((item) => item.shapeId == shape.shapeId);
+    expect(reopenedShape.paragraphs[paragraphIndex].runs[runIndex].text,
+        replacement);
+    bus.dispose();
+  });
+
+  test('changes text style and reopens it as native rich text', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) =>
+            layer.content is ShapeElement &&
+            layer.content.shapeId > 0 &&
+            (layer.content as ShapeElement).paragraphs.any((paragraph) =>
+                paragraph.runs.any((run) => run.text.isNotEmpty))));
+    final layer = slide.layers.firstWhere((layer) =>
+        layer.content is ShapeElement &&
+        layer.content.shapeId > 0 &&
+        (layer.content as ShapeElement).paragraphs.any(
+            (paragraph) => paragraph.runs.any((run) => run.text.isNotEmpty)));
+    bus.execute(PresentationCommand('text.changeStyle', {
+      'slideId': slide.id,
+      'elementId': layer.id,
+      'fontSize': 27,
+      'color': '#123ABC',
+      'bold': true,
+      'italic': true,
+      'underline': true,
+      'strikethrough': true,
+      'fontFamily': 'Aptos',
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final shape = reopened.slides[slide.source.index].elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) => shape.shapeId == layer.content.shapeId);
+    final run = shape.paragraphs
+        .expand((paragraph) => paragraph.runs)
+        .firstWhere((run) => run.text.isNotEmpty);
+    expect(run.props.fontSizePt, 27);
+    expect(run.props.color, const Color(0xFF123ABC));
+    expect(run.props.bold, true);
+    expect(run.props.italic, true);
+    expect(run.props.underline, true);
+    expect(run.props.strikethrough, true);
+    expect(run.props.fontFamily, 'Aptos');
+    bus.dispose();
+  });
+
+  test('recolors a native shape and keeps it editable after reopening', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ShapeElement && layer.content.shapeId > 0));
+    final layer = slide.layers.firstWhere(
+        (layer) => layer.content is ShapeElement && layer.content.shapeId > 0);
+    bus.execute(PresentationCommand('shape.setFill', {
+      'slideId': slide.id,
+      'elementId': layer.id,
+      'color': '#123ABC',
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final shape = reopened.slides[slide.source.index].elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) => shape.shapeId == layer.content.shapeId);
+    expect(shape.fill, isA<SolidFill>());
+    expect((shape.fill as SolidFill).color, const Color(0xFF123ABC));
+    bus.dispose();
+  });
+
+  test('hides a slide in native PPTX and reopens it', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.first;
+    bus.execute(PresentationCommand('slide.setHidden', {
+      'slideId': slide.id,
+      'hidden': true,
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    expect(reopened.slides[slide.source.index].hidden, true);
+    bus.dispose();
+  });
+
+  test('changes the slide background and reopens its native color', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.first;
+    bus.execute(PresentationCommand('slide.setBackground', {
+      'slideId': slide.id,
+      'color': '#123ABC',
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final fill = reopened.slides[slide.source.index].background?.fill;
+    expect(fill, isA<SolidFill>());
+    expect((fill as SolidFill).color, const Color(0xFF123ABC));
+    bus.dispose();
+  });
+
+  test('changes a native transition and reopens its timing', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.first;
+    bus.execute(PresentationCommand('slide.setTransition', {
+      'slideId': slide.id,
+      'type': 'fade',
+      'durationMs': 850,
+      'advanceOnClick': false,
+      'advanceAfterMs': 4000,
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    final transition = reopened.slides[slide.source.index];
+    expect(transition.transitionType, 'fade');
+    expect(transition.transitionMs, 850);
+    expect(transition.advanceOnClick, false);
+    expect(transition.advanceAfterMs, 4000);
+    bus.dispose();
+  });
+
+  test('edits native PPTX text and finds it after reopening', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(parsed),
+    );
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) =>
+            layer.content is ShapeElement &&
+            layer.content.shapeId > 0 &&
+            layer.text.isNotEmpty));
+    final layer = slide.layers.firstWhere((layer) =>
+        layer.content is ShapeElement &&
+        layer.content.shapeId > 0 &&
+        layer.text.isNotEmpty);
+    const replacement = 'Texto editado no LasecSlideFlow';
+    bus.execute(PresentationCommand('text.update', {
+      'slideId': slide.id,
+      'elementId': layer.id,
+      'text': replacement,
+    }));
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PptxParser().parse(saved);
+    expect(
+      reopened.slides[slide.source.index].elements
+          .whereType<ShapeElement>()
+          .any((shape) =>
+              shape.shapeId == layer.content.shapeId &&
+              shape.paragraphs.any((paragraph) =>
+                  paragraph.runs.any((run) => run.text.contains(replacement)))),
+      true,
+    );
+    bus.dispose();
+  });
+
+  test('adds a native slide to a real PPTX and imports it again', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) {
+      return;
+    }
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final parsed = PptxParser().parse(original);
+    final document = PresentationDocument.fromPresentation(parsed);
+    const text = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 1,
+      cyEmu: 1,
+      zOrder: 0,
+      paragraphs: [
+        TextParagraph(
+          runs: [
+            TextRun(text: 'SlideFlow round-trip', props: RunProperties.empty)
+          ],
+          props: ParagraphProperties(),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final withSlide = document.withSlides([
+      ...document.slides,
+      document.slides.first.copyWith(id: 'roundtrip-duplicated-slide'),
+      PresentationSlide(
+        id: 'roundtrip-created-slide',
+        source: const SlideData(index: -1, elements: []),
+        layers: const [
+          PresentationLayer(
+            id: 'roundtrip-text',
+            content: text,
+            x: 100,
+            y: 100,
+            width: 400,
+            height: 100,
+          ),
+        ],
+      ),
+    ]);
+
+    final saved = PptxDocumentWriter().write(
+      original: original,
+      document: withSlide,
+    );
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: withSlide.slides.length);
+    final reopened = PptxParser().parse(saved);
+    expect(reopened.slides.length, parsed.slides.length + 2);
+    expect(reopened.slides[parsed.slides.length].elements.length,
+        parsed.slides.first.elements.length);
+    expect(
+      reopened.slides.last.elements.whereType<ShapeElement>().any((shape) =>
+          shape.paragraphs.any((paragraph) => paragraph.runs
+              .any((run) => run.text.contains('SlideFlow round-trip')))),
+      true,
+    );
+  });
+}

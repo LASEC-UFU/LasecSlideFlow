@@ -30,21 +30,25 @@ class LocalPresentationProjectStore implements PresentationProjectStore {
 /// Serialized writes prevent older saves from overwriting newer edits.
 class PresentationAutosave extends ChangeNotifier {
   final PresentationCommandBus bus;
-  final PresentationProjectStore store;
+  PresentationProjectStore store;
   final codec = PresentationPackage();
   Timer? _timer;
   Future<void> _pending = Future.value();
   PresentationDocument? _observed;
   String? error;
   bool saving = false;
+  bool dirty;
   bool _disposed = false;
-  PresentationAutosave(this.bus, this.store) {
+  PresentationAutosave(this.bus, this.store, {bool restored = false})
+      : dirty = !restored {
     _observed = bus.document;
     bus.addListener(_changed);
   }
   void _changed() {
     if (identical(bus.document, _observed)) return;
     _observed = bus.document;
+    dirty = true;
+    if (!_disposed) notifyListeners();
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 500), flush);
   }
@@ -52,12 +56,17 @@ class PresentationAutosave extends ChangeNotifier {
   Future<void> flush() {
     _timer?.cancel();
     final document = bus.document;
+    final destination = store;
     _pending = _pending.then((_) async {
       saving = true;
       if (!_disposed) notifyListeners();
       try {
-        await store.write(base64Encode(codec.encode(document)));
+        await destination.write(base64Encode(codec.encode(document)));
         error = null;
+        if (identical(bus.document, document) &&
+            identical(store, destination)) {
+          dirty = false;
+        }
       } catch (e) {
         error = 'Falha no autosave: $e';
       }
@@ -65,6 +74,16 @@ class PresentationAutosave extends ChangeNotifier {
       if (!_disposed) notifyListeners();
     });
     return _pending;
+  }
+
+  /// Saves already queued snapshots to their original destination, then
+  /// writes the newly opened presentation under its own project key.
+  Future<void> switchStore(PresentationProjectStore next) {
+    _timer?.cancel();
+    store = next;
+    dirty = true;
+    if (!_disposed) notifyListeners();
+    return flush();
   }
 
   @override
