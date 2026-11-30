@@ -1476,39 +1476,43 @@ class _PresentationEditorState extends State<PresentationEditor> {
             Container(
               color: const Color(0xFFF3F3F3),
               height: 32,
-              child: Row(
-                children: [
-                  for (var i = 0; i < _tabs.length; i++)
-                    InkWell(
-                      onTap: () => setState(() => _ribbonTab = i),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: i == 0
-                              ? _accent
-                              : i == _ribbonTab
-                                  ? Colors.white
-                                  : null,
-                          border: i == _ribbonTab && i != 0
-                              ? const Border(
-                                  bottom: BorderSide(color: _accent, width: 3),
-                                )
-                              : null,
-                        ),
-                        child: Text(
-                          _tabs[i],
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: i == 0 ? Colors.white : null,
-                            fontWeight: i == _ribbonTab
-                                ? FontWeight.w600
-                                : FontWeight.normal,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _tabs.length; i++)
+                      InkWell(
+                        onTap: () => setState(() => _ribbonTab = i),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: i == 0
+                                ? _accent
+                                : i == _ribbonTab
+                                    ? Colors.white
+                                    : null,
+                            border: i == _ribbonTab && i != 0
+                                ? const Border(
+                                    bottom:
+                                        BorderSide(color: _accent, width: 3),
+                                  )
+                                : null,
+                          ),
+                          child: Text(
+                            _tabs[i],
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: i == 0 ? Colors.white : null,
+                              fontWeight: i == _ribbonTab
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
             SizedBox(
