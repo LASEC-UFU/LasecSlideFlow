@@ -2863,6 +2863,41 @@ class _PresentationEditorState extends State<PresentationEditor> {
         for (var row = 0; row < table.rows.length; row++)
           for (var cell = 0; cell < table.rows[row].cells.length; cell++)
             if (!table.rows[row].cells[cell].hMerge &&
+                !table.rows[row].cells[cell].vMerge) ...[
+              TextFormField(
+                key: ValueKey(
+                    '${layer.id}-cell-$row-$cell-fill-${table.rows[row].cells[cell].fill}'),
+                initialValue: switch (table.rows[row].cells[cell].fill) {
+                  SolidFill(:final color) =>
+                    '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0')}',
+                  _ => '#FFFFFF',
+                },
+                enabled: !layer.locked,
+                decoration: InputDecoration(
+                    labelText: 'L${row + 1} C${cell + 1}, cor (#RRGGBB)'),
+                onFieldSubmitted: (color) => _call('table.setCellFill', {
+                  ..._target(layer),
+                  'rowIndex': row,
+                  'cellIndex': cell,
+                  'color': color,
+                }),
+              ),
+              if (table.rows[row].cells[cell].fill is SolidFill)
+                _number(
+                  layer,
+                  'L${row + 1} C${cell + 1}, opacidade (0 a 1)',
+                  (table.rows[row].cells[cell].fill as SolidFill).color.a,
+                  (alpha) => _call('table.setCellFillAlpha', {
+                    ..._target(layer),
+                    'rowIndex': row,
+                    'cellIndex': cell,
+                    'alpha': alpha,
+                  }),
+                ),
+            ],
+        for (var row = 0; row < table.rows.length; row++)
+          for (var cell = 0; cell < table.rows[row].cells.length; cell++)
+            if (!table.rows[row].cells[cell].hMerge &&
                 !table.rows[row].cells[cell].vMerge)
               if (table.rows[row].cells[cell].paragraphs
                   .every((paragraph) => paragraph.runs.isEmpty))

@@ -1427,6 +1427,8 @@ class PresentationCommandBus extends ChangeNotifier {
           e = e.copyWith(content: shape.copyWith(paragraphs: paragraphs));
         case 'table.updateCellRun':
         case 'table.fillEmptyCell':
+        case 'table.setCellFill':
+        case 'table.setCellFillAlpha':
           if (e.content is! TableElement) {
             throw const CommandFailure('wrong_type', 'Selecione uma tabela.');
           }
@@ -1448,6 +1450,29 @@ class PresentationCommandBus extends ChangeNotifier {
           if (cell.hMerge || cell.vMerge) {
             throw const CommandFailure(
                 'invalid_input', 'Edite a célula principal da mesclagem.');
+          }
+          if (c.name == 'table.setCellFill' ||
+              c.name == 'table.setCellFillAlpha') {
+            final ShapeFill fill;
+            if (c.name == 'table.setCellFill') {
+              final current = cell.fill;
+              fill = SolidFill(_color(a, 'color').withValues(
+                alpha: current is SolidFill ? current.color.a : 1,
+              ));
+            } else {
+              if (cell.fill is! SolidFill) {
+                throw const CommandFailure('wrong_type',
+                    'A célula precisa ter uma cor sólida para alterar a opacidade.');
+              }
+              fill = SolidFill((cell.fill as SolidFill)
+                  .color
+                  .withValues(alpha: _number(a, 'alpha', min: 0, max: 1)));
+            }
+            cells[cellIndex] = cell.copyWith(fill: fill);
+            rows[rowIndex] =
+                SlideTableRow(cells: cells, heightEmu: row.heightEmu);
+            e = e.copyWith(content: table.copyWith(rows: rows));
+            break;
           }
           final value = _string(a, 'text', allowEmpty: true);
           final paragraphs = [...cell.paragraphs];

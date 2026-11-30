@@ -45,6 +45,9 @@ de linhas/colunas definidos pelo usuário. Cada célula é um objeto editável d
 estrutura `a:tbl`, com preenchimento e bordas nativas. Os testes cobrem criação,
 edição de célula, redimensionamento, dois salvamentos e reabertura, além de
 inserção em PPTX real sem remover os objetos existentes.
+O painel de propriedades e o agente alteram a cor e a opacidade de cada célula.
+Em tabelas importadas, o gravador modifica somente o preenchimento local de
+`a:tcPr`, conservando texto, margens e XML das células vizinhas.
 
 Grupos importados agora mantêm o ID nativo de cada filho e os IDs ancestrais
 separados. Texto e geometria dos filhos podem ser gravados no `p:grpSp` sem

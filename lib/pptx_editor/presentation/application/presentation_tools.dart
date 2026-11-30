@@ -280,6 +280,20 @@ class PresentationTools {
       'cellIndex': 'integer',
       'text': 'string',
     },
+    'table.setCellFill': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'rowIndex': 'integer',
+      'cellIndex': 'integer',
+      'color': 'string',
+    },
+    'table.setCellFillAlpha': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'rowIndex': 'integer',
+      'cellIndex': 'integer',
+      'alpha': 'number',
+    },
     'element.move': {
       'slideId': 'string',
       'elementId': 'string',

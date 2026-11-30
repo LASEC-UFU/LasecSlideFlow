@@ -96,6 +96,15 @@ class PresentationLayer {
                     'cellIndex': cell,
                     'hMerge': rows[row].cells[cell].hMerge,
                     'vMerge': rows[row].cells[cell].vMerge,
+                    'fillColor': switch (rows[row].cells[cell].fill) {
+                      SolidFill(:final color) =>
+                        '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                      _ => null,
+                    },
+                    'fillAlpha': switch (rows[row].cells[cell].fill) {
+                      SolidFill(:final color) => color.a,
+                      _ => null,
+                    },
                     'paragraphs': [
                       for (var p = 0;
                           p < rows[row].cells[cell].paragraphs.length;

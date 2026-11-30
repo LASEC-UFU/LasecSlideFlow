@@ -101,6 +101,19 @@ void main() {
         .single;
     expect(cell.paragraphs.single.runs.single.text, 'Atualizado');
     expect(cell.paragraphs.single.runs.single.props.bold, true);
+    final fillField = find.byKey(
+        ValueKey('${bus.currentSlide!.layers.single.id}-cell-0-0-fill-null'));
+    await tester.ensureVisible(fillField);
+    await tester.pumpAndSettle();
+    await tester.enterText(fillField, '#123456');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final filledCell = (bus.currentSlide!.layers.single.content as TableElement)
+        .rows
+        .single
+        .cells
+        .single;
+    expect((filledCell.fill as SolidFill).color.toARGB32(), 0xff123456);
   });
   testWidgets('paragraph panel edits only the chosen paragraph',
       (tester) async {

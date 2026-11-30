@@ -2544,6 +2544,7 @@ class PptxDocumentWriter {
             'Estrutura de células da tabela divergente.');
       }
       for (var cell = 0; cell < nextCells.length; cell++) {
+        _applyTableCellFill(xmlCells[cell], nextCells[cell], oldCells[cell]);
         final oldParagraphs = oldCells[cell].paragraphs;
         final nextParagraphs = nextCells[cell].paragraphs;
         final oldEmpty = oldParagraphs.every((p) => p.runs.isEmpty);
@@ -2626,6 +2627,52 @@ class PptxDocumentWriter {
         }
       }
     }
+  }
+
+  void _applyTableCellFill(
+      XmlElement node, SlideTableCell content, SlideTableCell original) {
+    if (jsonEncode(encodeNative(content.fill)) ==
+        jsonEncode(encodeNative(original.fill))) {
+      return;
+    }
+    final xml = _shapeFillXml(content.fill);
+    if (xml.isEmpty) {
+      throw UnsupportedError('Preenchimento de célula não editável em PPTX.');
+    }
+    var props = node.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'tcPr')
+        .firstOrNull;
+    if (props == null) {
+      props = XmlDocument.parse(
+              '<a:tcPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>')
+          .rootElement;
+      props.remove();
+      node.children.add(props);
+    }
+    for (final previous in props.children
+        .whereType<XmlElement>()
+        .where((element) => const {
+              'noFill',
+              'solidFill',
+              'gradFill',
+              'blipFill',
+              'pattFill',
+              'grpFill',
+            }.contains(element.localName))
+        .toList()) {
+      previous.remove();
+    }
+    final fill = XmlDocument.parse(
+            '<root xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">$xml</root>')
+        .rootElement
+        .childElements
+        .single;
+    fill.remove();
+    final before = props.children.indexWhere((child) =>
+        child is XmlElement &&
+        const {'headers', 'extLst'}.contains(child.localName));
+    props.children.insert(before < 0 ? props.children.length : before, fill);
   }
 
   int _applyRunHyperlinks(XmlElement node, SlideElement content,

@@ -16,6 +16,68 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:xml/xml.dart';
 
 void main() {
+  test('changes one imported table cell fill and keeps adjacent native XML',
+      () {
+    final base = _pptx();
+    const slidePath = 'ppt/slides/slide1.xml';
+    final slideSource = utf8.decode(ZipDecoder()
+        .decodeBytes(base)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>);
+    const nativeTable =
+        '''<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="7" name="Tabela"/></p:nvGraphicFramePr><p:xfrm><a:off x="100" y="200"/><a:ext cx="400" cy="100"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="200"/><a:gridCol w="200"/></a:tblGrid><a:tr h="100"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr b="1"/><a:t>Um</a:t></a:r></a:p></a:txBody><a:tcPr marL="42"><a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill></a:tcPr></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr i="1"/><a:t>Dois</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="DDEEFF"/></a:solidFill></a:tcPr></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>''';
+    final original = _replacePart(
+        base,
+        slidePath,
+        slideSource.replaceFirst(
+            RegExp(r'<p:sp>.*?</p:sp>', dotAll: true), nativeTable));
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final target = {
+      'slideId': bus.currentSlideId!,
+      'elementId': bus.currentSlide!.layers.single.id,
+      'rowIndex': 0,
+      'cellIndex': 0,
+    };
+    expect(
+        tools.call('table.setCellFill', {...target, 'color': '#123456'})['ok'],
+        true);
+    expect(
+        tools.call('table.setCellFillAlpha', {...target, 'alpha': 0.5})['ok'],
+        true);
+    final output =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(output, expectedSlides: 1);
+    final xml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(output)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>));
+    final cells = xml.descendants
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'tc')
+        .toList();
+    expect(cells[0].getElement('a:tcPr')?.getAttribute('marL'), '42');
+    expect(cells[0].toXmlString(), contains('val="123456"'));
+    expect(cells[0].toXmlString(), contains('val="50000"'));
+    expect(cells[0].toXmlString(), contains('b="1"'));
+    expect(cells[1].toXmlString(), contains('val="DDEEFF"'));
+    expect(cells[1].toXmlString(), contains('i="1"'));
+    final parsed = PptxParser().parse(output);
+    final fill = parsed.slides.single.elements
+        .whereType<TableElement>()
+        .single
+        .rows
+        .single
+        .cells
+        .first
+        .fill as SolidFill;
+    expect(fill.color.a, closeTo(0.5, 0.001));
+  });
+
   test('creates, edits and resizes a native PPTX table across two saves', () {
     final original = _pptx();
     final bus = PresentationCommandBus(
@@ -44,6 +106,29 @@ void main() {
           'text': 'Lasec',
         })['ok'],
         true);
+    expect(
+        tools.call('table.setCellFill', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layer.id,
+          'rowIndex': 1,
+          'cellIndex': 2,
+          'color': '#2468AC',
+        })['ok'],
+        true);
+    expect(
+        tools.call('table.setCellFillAlpha', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layer.id,
+          'rowIndex': 1,
+          'cellIndex': 2,
+          'alpha': 0.4,
+        })['ok'],
+        true);
+    final describedCell =
+        (bus.currentSlide!.layers.last.describe()['tableCells'] as List).last
+            as Map;
+    expect(describedCell['fillColor'], '#2468AC');
+    expect(describedCell['fillAlpha'], closeTo(0.4, 0.001));
     final first =
         PptxDocumentWriter().write(original: original, document: bus.document);
     PptxOutputValidator().validate(first, expectedSlides: 1);
@@ -54,6 +139,8 @@ void main() {
     expect(table.rows.first.cells, hasLength(3));
     expect(
         table.rows.last.cells.last.paragraphs.single.runs.single.text, 'Lasec');
+    expect((table.rows.last.cells.last.fill as SolidFill).color.a,
+        closeTo(0.4, 0.001));
     expect(table.rows.first.cells.first.fill, isA<SolidFill>());
     expect(table.rows.first.cells.first.borderLeft, isNotNull);
     final reopenedBus =
