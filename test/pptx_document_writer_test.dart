@@ -16,6 +16,99 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:xml/xml.dart';
 
 void main() {
+  test('groups and ungroups editable native shapes across two PPTX saves', () {
+    const path = 'ppt/slides/slide1.xml';
+    final base = _pptx();
+    final slide = utf8.decode(ZipDecoder()
+        .decodeBytes(base)
+        .files
+        .singleWhere((file) => file.name == path)
+        .content as List<int>);
+    final withSecond = slide.replaceFirst(
+        '</p:spTree>',
+        '<p:sp><p:nvSpPr><p:cNvPr id="8" name="Second"/></p:nvSpPr>'
+            '<p:spPr><a:xfrm><a:off x="10000" y="20000"/>'
+            '<a:ext cx="3000" cy="4000"/></a:xfrm></p:spPr>'
+            '<p:txBody><a:p><a:r><a:t>Second</a:t></a:r></a:p></p:txBody>'
+            '</p:sp></p:spTree>');
+    final original = _replacePart(base, path, withSecond);
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final initial = bus.currentSlide!.layers;
+    expect(initial, hasLength(2));
+    expect(
+        tools.call('element.selectMany', {
+          'elementIds': initial.map((layer) => layer.id).toList(),
+        })['ok'],
+        true);
+    expect(tools.call('element.groupSelection', {})['ok'], true);
+    final newGroupId = bus.currentSlide!.layers.first.content.groupIds.single;
+    expect(newGroupId, lessThan(0));
+    expect(bus.currentSlide!.layers.last.content.groupIds, [newGroupId]);
+    final grouped =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(grouped, expectedSlides: 1);
+    final groupedXml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(grouped)
+        .files
+        .singleWhere((file) => file.name == path)
+        .content as List<int>));
+    final nativeGroup = groupedXml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSp');
+    expect(
+        nativeGroup.children
+            .whereType<XmlElement>()
+            .where((element) => element.name.local == 'sp'),
+        hasLength(2));
+    final groupedSource = PptxParser().parse(grouped);
+    final groupMembers = groupedSource.slides.single.elements;
+    expect(groupMembers.map((element) => element.groupIds.single).toSet(),
+        hasLength(1));
+    expect(groupMembers[0].xEmu,
+        closeTo(source.slides.single.elements[0].xEmu, 1));
+    expect(groupMembers[1].xEmu,
+        closeTo(source.slides.single.elements[1].xEmu, 1));
+    final reopenedBus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(groupedSource));
+    addTearDown(reopenedBus.dispose);
+    final reopenedTools = PresentationTools(reopenedBus);
+    expect(
+        reopenedTools.call('element.select', {
+          'elementId': reopenedBus.currentSlide!.layers.first.id,
+        })['ok'],
+        true);
+    expect(reopenedTools.call('element.ungroupSelection', {})['ok'], true);
+    expect(
+        reopenedBus.currentSlide!.layers
+            .every((layer) => layer.content.groupIds.isEmpty),
+        true);
+    final ungrouped = PptxDocumentWriter()
+        .write(original: grouped, document: reopenedBus.document);
+    PptxOutputValidator().validate(ungrouped, expectedSlides: 1);
+    final ungroupedXml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(ungrouped)
+        .files
+        .singleWhere((file) => file.name == path)
+        .content as List<int>));
+    expect(
+        ungroupedXml.descendants
+            .whereType<XmlElement>()
+            .where((element) => element.name.local == 'grpSp'),
+        isEmpty);
+    final ungroupedElements =
+        PptxParser().parse(ungrouped).slides.single.elements;
+    expect(ungroupedElements, hasLength(2));
+    expect(
+        ungroupedElements.every((element) => element.groupIds.isEmpty), true);
+    expect(ungroupedElements[0].xEmu,
+        closeTo(source.slides.single.elements[0].xEmu, 1));
+    expect(ungroupedElements[1].xEmu,
+        closeTo(source.slides.single.elements[1].xEmu, 1));
+  });
   test('edits a grouped child by its own native ID without flattening group',
       () {
     final base = _pptx();
@@ -117,6 +210,24 @@ void main() {
         PptxParser().parse(duplicated).slides.single.elements;
     expect(duplicateElements, hasLength(3));
     expect(duplicateElements.where((e) => e.groupIds.isEmpty), hasLength(1));
+    final ungroupBus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(ungroupBus.dispose);
+    final ungroupTools = PresentationTools(ungroupBus);
+    expect(
+        ungroupTools.call('element.select', {
+          'elementId': ungroupBus.currentSlide!.layers.first.id,
+        })['ok'],
+        true);
+    expect(ungroupTools.call('element.ungroupSelection', {})['ok'], true);
+    final flat = PptxDocumentWriter()
+        .write(original: original, document: ungroupBus.document);
+    final flatElements = PptxParser().parse(flat).slides.single.elements;
+    expect(flatElements.every((element) => element.groupIds.isEmpty), true);
+    expect(flatElements.first.xEmu,
+        closeTo(source.slides.single.elements.first.xEmu, 2));
+    expect(flatElements.last.xEmu,
+        closeTo(source.slides.single.elements.last.xEmu, 2));
   });
   test('edits native table runs and fills an empty cell without flattening',
       () {

@@ -256,6 +256,8 @@ class PptxDocumentWriter {
       _applyConnectorAttachments(xml, slide, assignedIds);
       if (tree != null) {
         _applyLayerOrder(tree, slide.layers, assignedIds);
+        nextShapeId = _applyGroupStructure(
+            tree, slide, assignedIds, document.source, nextShapeId);
       }
       final originalIndex = slide.source.index;
       _applyTransition(
@@ -768,6 +770,129 @@ class PptxDocumentWriter {
     for (final node in wanted) {
       tree.children.add(node);
     }
+  }
+
+  int _applyGroupStructure(XmlElement tree, PresentationSlide slide,
+      Map<String, int> assignedIds, PresentationData source, int nextShapeId) {
+    final originalGroups = <int>{
+      for (final element in slide.source.elements)
+        if (element.groupIds.length == 1) element.groupIds.single,
+    };
+    final directKinds = {'sp', 'pic', 'cxnSp', 'graphicFrame'};
+    int? nodeId(XmlElement node) =>
+        _descendants(node, 'cNvPr').firstOrNull == null
+            ? null
+            : int.tryParse(
+                _descendants(node, 'cNvPr').first.getAttribute('id') ?? '');
+    for (final groupId in originalGroups) {
+      final originalMembers = slide.source.elements
+          .where((element) =>
+              element.groupIds.length == 1 &&
+              element.groupIds.single == groupId)
+          .toList();
+      final currentMembers = slide.layers
+          .where((layer) =>
+              originalMembers
+                  .any((element) => element.shapeId == layer.content.shapeId) &&
+              layer.nativeSourceSlideIndex == null)
+          .toList();
+      if (currentMembers.length != originalMembers.length &&
+          currentMembers.isNotEmpty &&
+          currentMembers
+              .every((layer) => !layer.content.groupIds.contains(groupId))) {
+        throw UnsupportedError(
+            'Não foi possível desagrupar objetos duplicados ou removidos do grupo.');
+      }
+      if (currentMembers.length != originalMembers.length ||
+          currentMembers
+              .any((layer) => layer.content.groupIds.contains(groupId))) {
+        continue;
+      }
+      final group = tree.children
+          .whereType<XmlElement>()
+          .where((node) => node.localName == 'grpSp' && nodeId(node) == groupId)
+          .firstOrNull;
+      if (group == null) throw const FormatException('Grupo nativo ausente.');
+      if (group.children.whereType<XmlElement>().any((node) =>
+          !directKinds.contains(node.localName) &&
+          !const {'nvGrpSpPr', 'grpSpPr'}.contains(node.localName))) {
+        throw UnsupportedError(
+            'Grupo contém objetos ou metadados não reconhecidos; não foi desagrupado.');
+      }
+      final membersById = {
+        for (final layer in currentMembers) assignedIds[layer.id]: layer,
+      };
+      final nativeChildren = group.children
+          .whereType<XmlElement>()
+          .where((node) => directKinds.contains(node.localName))
+          .toList();
+      if (nativeChildren.length != currentMembers.length ||
+          nativeChildren
+              .any((node) => !membersById.containsKey(nodeId(node)))) {
+        throw UnsupportedError(
+            'Grupo contém objetos não editáveis; não foi desagrupado.');
+      }
+      var insertAt = tree.children.indexOf(group);
+      for (final child in nativeChildren) {
+        final layer = membersById[nodeId(child)]!;
+        child.remove();
+        tree.children.insert(insertAt++, child);
+        _applyGeometry(child, layer, source);
+      }
+      group.remove();
+    }
+    final pending = <int>{
+      for (final layer in slide.layers)
+        for (final id in layer.content.groupIds)
+          if (id < 0) id,
+    };
+    for (final groupId in pending) {
+      final members = slide.layers
+          .where((layer) => layer.content.groupIds.contains(groupId))
+          .toList();
+      if (members.length < 2) {
+        throw const FormatException('Grupo precisa de ao menos dois objetos.');
+      }
+      final nodes = <XmlElement>[];
+      for (final layer in members) {
+        final nativeId = assignedIds[layer.id];
+        final node = tree.children
+            .whereType<XmlElement>()
+            .where((child) =>
+                directKinds.contains(child.localName) &&
+                nodeId(child) == nativeId)
+            .firstOrNull;
+        if (node == null) {
+          throw FormatException('Objeto nativo ausente do grupo: ${layer.id}');
+        }
+        nodes.add(node);
+      }
+      final first = nodes.map(tree.children.indexOf).reduce(math.min);
+      final scale = source.slideWidthEmu / source.canvasWidth * _emuPerCanvasPx;
+      final left = members.map((layer) => layer.x).reduce(math.min);
+      final top = members.map((layer) => layer.y).reduce(math.min);
+      final right =
+          members.map((layer) => layer.x + layer.width).reduce(math.max);
+      final bottom =
+          members.map((layer) => layer.y + layer.height).reduce(math.max);
+      final x = (left * scale).round(), y = (top * scale).round();
+      final cx = math.max(1, ((right - left) * scale).round());
+      final cy = math.max(1, ((bottom - top) * scale).round());
+      final group = XmlDocument.parse(
+              '<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+              '<p:nvGrpSpPr><p:cNvPr id="${nextShapeId++}" name="SlideFlow group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+              '<p:grpSpPr><a:xfrm><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/>'
+              '<a:chOff x="$x" y="$y"/><a:chExt cx="$cx" cy="$cy"/></a:xfrm></p:grpSpPr>'
+              '</p:grpSp>')
+          .rootElement;
+      group.remove();
+      for (final node in nodes) {
+        node.remove();
+        group.children.add(node);
+      }
+      tree.children.insert(first, group);
+    }
+    return nextShapeId;
   }
 
   int _nextShapeId(XmlDocument document) {

@@ -77,6 +77,24 @@ void main() {
     expect(
         tools.call('element.distributeSelection', {'axis': 'diagonal'})['code'],
         'invalid_input');
+    expect(tools.call('element.groupSelection', {})['ok'], true);
+    expect(
+        bus.currentSlide!.layers
+            .map((layer) => layer.content.groupIds.single)
+            .toSet(),
+        hasLength(1));
+    expect(bus.history.last.commands, ['element.groupSelection']);
+    bus.undo();
+    expect(
+        bus.currentSlide!.layers
+            .every((layer) => layer.content.groupIds.isEmpty),
+        true);
+    bus.redo();
+    expect(tools.call('element.ungroupSelection', {})['ok'], true);
+    expect(
+        bus.currentSlide!.layers
+            .every((layer) => layer.content.groupIds.isEmpty),
+        true);
   });
   test('agent formats one paragraph without altering neighboring runs', () {
     const shape = ShapeElement(

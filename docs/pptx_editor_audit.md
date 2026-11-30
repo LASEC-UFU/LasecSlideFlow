@@ -45,8 +45,12 @@ separados. Texto e geometria dos filhos podem ser gravados no `p:grpSp` sem
 desagrupar o PPTX; o gravador converte a posição visual para as coordenadas
 locais do grupo. Cópias e duplicações saem do grupo como objetos independentes.
 Uma animação importada que aponta para o ID do grupo afeta todos os membros na
-apresentação. Agrupar e desagrupar por comando ainda permanecem pendentes, assim
-como uma manipulação visual do grupo como uma unidade.
+apresentação. A interface e o agente agora agrupam objetos ainda sem grupo em
+um novo `p:grpSp` e desagrupam grupos simples importados, preservando a posição
+após salvar e reabrir. Grupos aninhados, grupos com objetos não reconhecidos e
+desagrupamento de grupos com animação nativa ainda exigem tratamento específico.
+A manipulação visual de um grupo inteiro com um único controle também permanece
+pendente.
 
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.

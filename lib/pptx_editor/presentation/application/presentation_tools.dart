@@ -173,6 +173,8 @@ class PresentationTools {
     'element.moveSelection': {'dx': 'number', 'dy': 'number'},
     'element.alignSelection': {'mode': 'string'},
     'element.distributeSelection': {'axis': 'string'},
+    'element.groupSelection': {},
+    'element.ungroupSelection': {},
     'element.copySelection': {},
     'element.cutSelection': {},
     'element.pasteSelection': {},
@@ -493,6 +495,14 @@ class PresentationTools {
         case 'element.alignSelection':
         case 'element.distributeSelection':
           _arrangeSelection(name, input, origin);
+        case 'element.groupSelection':
+        case 'element.ungroupSelection':
+          bus.execute(
+              PresentationCommand(name, {
+                'slideId': bus.currentSlideId,
+                'elementIds': bus.selection.toList(),
+              }),
+              origin: origin);
         case 'element.copySelection':
         case 'element.cutSelection':
           final slide = bus.currentSlide;

@@ -377,6 +377,76 @@ class PresentationCommandBus extends ChangeNotifier {
       return d.withSlides(slides);
     }
     final layers = [...slide.layers];
+    if (c.name == 'element.groupSelection' ||
+        c.name == 'element.ungroupSelection') {
+      final ids = (a['elementIds'] as List?)?.cast<String>().toSet() ?? {};
+      if (ids.isEmpty ||
+          !layers.map((layer) => layer.id).toSet().containsAll(ids)) {
+        throw const CommandFailure('invalid_selection',
+            'Selecione objetos deste slide para organizar.');
+      }
+      final selected = layers.where((layer) => ids.contains(layer.id)).toList();
+      if (c.name == 'element.groupSelection') {
+        if (selected.length < 2) {
+          throw const CommandFailure('invalid_selection',
+              'Selecione pelo menos dois objetos para agrupar.');
+        }
+        if (selected.any(
+            (layer) => layer.locked || layer.content.groupIds.isNotEmpty)) {
+          throw const CommandFailure('invalid_selection',
+              'Desbloqueie e desagrupe os objetos selecionados primeiro.');
+        }
+        final used = [
+          for (final item in layers) ...item.content.groupIds,
+        ];
+        final groupId = used.where((id) => id < 0).fold<int>(0, math.min) - 1;
+        for (var index = 0; index < layers.length; index++) {
+          if (ids.contains(layers[index].id)) {
+            final layer = layers[index];
+            layers[index] = layer.copyWith(
+                content: layer.content.copyWith(groupIds: [groupId]));
+          }
+        }
+      } else {
+        final groupIds =
+            selected.map((layer) => layer.content.groupIds).toList();
+        if (groupIds.any((groups) => groups.length != 1) ||
+            groupIds.map((groups) => groups.single).toSet().length != 1) {
+          throw const CommandFailure('invalid_selection',
+              'Selecione membros de um único grupo simples.');
+        }
+        final groupId = groupIds.first.single;
+        if (slide.animations.any((cue) => cue.targetGroupId == groupId)) {
+          throw const CommandFailure(
+              'unsupported', 'Remova a animação do grupo antes de desagrupar.');
+        }
+        if (layers.any((layer) =>
+            layer.content is ShapeElement &&
+            ((layer.content as ShapeElement).startConnection?.shapeId ==
+                    groupId ||
+                (layer.content as ShapeElement).endConnection?.shapeId ==
+                    groupId))) {
+          throw const CommandFailure('unsupported',
+              'Desconecte os objetos ligados ao grupo antes de desagrupar.');
+        }
+        final members = layers
+            .where((layer) => layer.content.groupIds.contains(groupId))
+            .toList();
+        if (members.any((layer) => layer.locked)) {
+          throw const CommandFailure(
+              'locked', 'Desbloqueie todos os membros do grupo.');
+        }
+        for (var index = 0; index < layers.length; index++) {
+          if (layers[index].content.groupIds.contains(groupId)) {
+            final layer = layers[index];
+            layers[index] = layer.copyWith(
+                content: layer.content.copyWith(groupIds: const []));
+          }
+        }
+      }
+      slides[si] = slide.copyWith(layers: layers);
+      return d.withSlides(slides);
+    }
     if (c.name == 'element.pasteSnapshot') {
       final snapshots = a['layers'];
       if (snapshots is! List<PresentationLayer> || snapshots.isEmpty) {

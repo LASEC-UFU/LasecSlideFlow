@@ -257,6 +257,19 @@ void main() {
     bus.undo();
     expect(bus.currentSlide!.layers.map((layer) => layer.x).toList(), oldX);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Agrupar'));
+    await tester.pumpAndSettle();
+    final groupIds = bus.currentSlide!.layers
+        .map((layer) => layer.content.groupIds.single)
+        .toSet();
+    expect(groupIds, hasLength(1));
+    await tester.tap(find.text('Desagrupar'));
+    await tester.pumpAndSettle();
+    expect(
+        bus.currentSlide!.layers
+            .every((layer) => layer.content.groupIds.isEmpty),
+        true);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Alinhar objetos selecionados'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Alinhar à esquerda'));

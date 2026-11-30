@@ -1134,6 +1134,19 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   () {
                 if (!_editingText) _call('element.pasteSelection');
               },
+              const SingleActivator(LogicalKeyboardKey.keyG, control: true):
+                  () {
+                if (!_editingText && bus.selection.length >= 2) {
+                  _call('element.groupSelection');
+                }
+              },
+              const SingleActivator(LogicalKeyboardKey.keyG,
+                  control: true, shift: true): () {
+                if (!_editingText &&
+                    _selectedLayer?.content.groupIds.isNotEmpty == true) {
+                  _call('element.ungroupSelection');
+                }
+              },
               const SingleActivator(LogicalKeyboardKey.delete): () {
                 if (!_editingText) _deleteSelection();
               },
@@ -1535,6 +1548,18 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 Icons.image_outlined, 'Imagem', hasSlide ? _insertImage : null),
           ]),
           _RibbonGroup('Organizar', [
+            _RibbonButton(
+                Icons.group_work_outlined,
+                'Agrupar',
+                bus.selection.length >= 2
+                    ? () => _call('element.groupSelection')
+                    : null),
+            _RibbonButton(
+                Icons.workspaces_outline,
+                'Desagrupar',
+                _selectedLayer?.content.groupIds.isNotEmpty == true
+                    ? () => _call('element.ungroupSelection')
+                    : null),
             _RibbonButton(
               Icons.flip_to_front,
               'Trazer para Frente',
