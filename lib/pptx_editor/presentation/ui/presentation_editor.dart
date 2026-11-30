@@ -2851,6 +2851,72 @@ class _PresentationEditorState extends State<PresentationEditor> {
     );
   }
 
+  Future<void> _mergeTableCells(
+      PresentationLayer layer, int rowIndex, int cellIndex) async {
+    final table = layer.content as TableElement;
+    final availableRows = table.rows.length - rowIndex;
+    final availableColumns = table.rows
+        .skip(rowIndex)
+        .map((row) => row.cells.length - cellIndex)
+        .reduce(math.min);
+    if (availableRows * availableColumns < 2) return;
+    var rowSpan = availableColumns > 1 ? 1 : 2;
+    var columnSpan = availableColumns > 1 ? 2 : 1;
+    final size = await showDialog<(int, int)>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Mesclar a partir de L${rowIndex + 1} C${cellIndex + 1}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Linhas'),
+              DropdownButton<int>(
+                value: rowSpan,
+                items: [
+                  for (var n = 1; n <= availableRows; n++)
+                    DropdownMenuItem(value: n, child: Text('$n')),
+                ],
+                onChanged: (value) =>
+                    setDialogState(() => rowSpan = value ?? rowSpan),
+              ),
+              const Text('Colunas'),
+              DropdownButton<int>(
+                value: columnSpan,
+                items: [
+                  for (var n = 1; n <= availableColumns; n++)
+                    DropdownMenuItem(value: n, child: Text('$n')),
+                ],
+                onChanged: (value) =>
+                    setDialogState(() => columnSpan = value ?? columnSpan),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: rowSpan * columnSpan < 2
+                  ? null
+                  : () => Navigator.pop(dialogContext, (rowSpan, columnSpan)),
+              child: const Text('Mesclar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || size == null) return;
+    _call('table.mergeCells', {
+      ..._target(layer),
+      'rowIndex': rowIndex,
+      'cellIndex': cellIndex,
+      'rowSpan': size.$1,
+      'columnSpan': size.$2,
+    });
+  }
+
   Widget _tableCellFields(PresentationLayer layer) {
     final table = layer.content as TableElement;
     final canRestructure = !table.rows.any((row) => row.cells.any((cell) =>
@@ -2922,6 +2988,36 @@ class _PresentationEditorState extends State<PresentationEditor> {
               ),
             ],
           ),
+        for (var row = 0; row < table.rows.length; row++)
+          for (var cell = 0; cell < table.rows[row].cells.length; cell++)
+            if (!table.rows[row].cells[cell].hMerge &&
+                !table.rows[row].cells[cell].vMerge)
+              Wrap(
+                spacing: 8,
+                children: [
+                  Text('L${row + 1} C${cell + 1}'),
+                  if (table.rows[row].cells[cell].gridSpan > 1 ||
+                      table.rows[row].cells[cell].rowSpan > 1)
+                    TextButton(
+                      onPressed: layer.locked
+                          ? null
+                          : () => _call('table.unmergeCell', {
+                                ..._target(layer),
+                                'rowIndex': row,
+                                'cellIndex': cell,
+                              }),
+                      child: const Text('Separar células'),
+                    )
+                  else if (row < table.rows.length - 1 ||
+                      cell < table.rows[row].cells.length - 1)
+                    TextButton(
+                      onPressed: layer.locked
+                          ? null
+                          : () => _mergeTableCells(layer, row, cell),
+                      child: const Text('Mesclar células'),
+                    ),
+                ],
+              ),
         for (var row = 0; row < table.rows.length; row++)
           for (var cell = 0; cell < table.rows[row].cells.length; cell++)
             if (!table.rows[row].cells[cell].hMerge &&

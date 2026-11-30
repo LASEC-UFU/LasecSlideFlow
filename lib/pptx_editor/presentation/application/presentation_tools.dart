@@ -314,6 +314,20 @@ class PresentationTools {
       'elementId': 'string',
       'index': 'integer',
     },
+    'table.mergeCells': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'rowIndex': 'integer',
+      'cellIndex': 'integer',
+      'rowSpan': 'integer',
+      'columnSpan': 'integer',
+    },
+    'table.unmergeCell': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'rowIndex': 'integer',
+      'cellIndex': 'integer',
+    },
     'element.move': {
       'slideId': 'string',
       'elementId': 'string',

@@ -687,14 +687,21 @@ class SlideTableCell {
     this.vert,
   });
 
-  SlideTableCell copyWith({List<TextParagraph>? paragraphs, ShapeFill? fill}) =>
+  SlideTableCell copyWith({
+    List<TextParagraph>? paragraphs,
+    ShapeFill? fill,
+    int? gridSpan,
+    int? rowSpan,
+    bool? hMerge,
+    bool? vMerge,
+  }) =>
       SlideTableCell(
         paragraphs: paragraphs ?? this.paragraphs,
         fill: fill ?? this.fill,
-        gridSpan: gridSpan,
-        rowSpan: rowSpan,
-        hMerge: hMerge,
-        vMerge: vMerge,
+        gridSpan: gridSpan ?? this.gridSpan,
+        rowSpan: rowSpan ?? this.rowSpan,
+        hMerge: hMerge ?? this.hMerge,
+        vMerge: vMerge ?? this.vMerge,
         borderLeft: borderLeft,
         borderRight: borderRight,
         borderTop: borderTop,

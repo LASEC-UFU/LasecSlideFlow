@@ -82,6 +82,15 @@ void main() {
           'text': 'Estrutura',
         })['ok'],
         true);
+    expect(
+        secondTools.call('table.mergeCells', {
+          ...target,
+          'rowIndex': 1,
+          'cellIndex': 1,
+          'rowSpan': 2,
+          'columnSpan': 2,
+        })['ok'],
+        true);
     final secondOutput = PptxDocumentWriter()
         .write(original: output, document: secondBus.document);
     PptxOutputValidator()
@@ -95,6 +104,10 @@ void main() {
     expect(editedTable.rows.first.cells, hasLength(3));
     expect(editedTable.rows[1].cells[1].paragraphs.first.runs.first.text,
         'Estrutura');
+    expect(editedTable.rows[1].cells[1].gridSpan, 2);
+    expect(editedTable.rows[1].cells[1].rowSpan, 2);
+    expect(editedTable.rows[2].cells[2].hMerge, true);
+    expect(editedTable.rows[2].cells[2].vMerge, true);
   });
 
   test('roundtrips an editable image shadow in a real PPTX', () {

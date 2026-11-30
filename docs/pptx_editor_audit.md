@@ -55,6 +55,11 @@ editor implemente a atualização segura da mesclagem.
 O mesmo fluxo insere e exclui colunas, atualizando `a:tblGrid` e as células de
 cada linha. O projeto mantém a sequência de mudanças estruturais para que
 uma tabela editada continue exportável após salvar e reabrir o projeto.
+O painel e o agente mesclam uma área retangular de células e separam a célula
+principal. O gravador usa `gridSpan`, `rowSpan`, `hMerge` e `vMerge` em cada
+`a:tc`, preservando o texto das células cobertas para recuperá-lo ao separar.
+O teste reabre a tabela após cada uma das três gravações e confere a grade e
+o conteúdo de todas as células.
 
 Grupos importados agora mantêm o ID nativo de cada filho e os IDs ancestrais
 separados. Texto e geometria dos filhos podem ser gravados no `p:grpSp` sem

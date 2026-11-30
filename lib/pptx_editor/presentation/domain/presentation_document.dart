@@ -107,6 +107,8 @@ class PresentationLayer {
                     'cellIndex': cell,
                     'hMerge': rows[row].cells[cell].hMerge,
                     'vMerge': rows[row].cells[cell].vMerge,
+                    'columnSpan': rows[row].cells[cell].gridSpan,
+                    'rowSpan': rows[row].cells[cell].rowSpan,
                     'fillColor': switch (rows[row].cells[cell].fill) {
                       SolidFill(:final color) =>
                         '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',

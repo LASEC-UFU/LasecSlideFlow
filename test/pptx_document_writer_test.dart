@@ -16,6 +16,106 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:xml/xml.dart';
 
 void main() {
+  test('merges and separates native table cells across three PPTX saves', () {
+    final original = _pptx();
+    final creator = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    addTearDown(creator.dispose);
+    final creatorTools = PresentationTools(creator);
+    expect(
+        creatorTools.call('table.create', {
+          'slideId': creator.currentSlideId!,
+          'rows': 2,
+          'columns': 3,
+          'x': 100,
+          'y': 100,
+          'width': 450,
+          'height': 160,
+        })['ok'],
+        true);
+    final createdId = creator.currentSlide!.layers.last.id;
+    for (var row = 0; row < 2; row++) {
+      for (var col = 0; col < 3; col++) {
+        expect(
+            creatorTools.call('table.fillEmptyCell', {
+              'slideId': creator.currentSlideId!,
+              'elementId': createdId,
+              'rowIndex': row,
+              'cellIndex': col,
+              'text': 'R${row}C$col',
+            })['ok'],
+            true);
+      }
+    }
+    final first = PptxDocumentWriter()
+        .write(original: original, document: creator.document);
+    final merger = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(first)));
+    addTearDown(merger.dispose);
+    final tools = PresentationTools(merger);
+    final layer = merger.currentSlide!.layers
+        .singleWhere((layer) => layer.content is TableElement);
+    final target = {'slideId': merger.currentSlideId!, 'elementId': layer.id};
+    expect(
+        tools.call('table.mergeCells', {
+          ...target,
+          'rowIndex': 0,
+          'cellIndex': 0,
+          'rowSpan': 2,
+          'columnSpan': 3,
+        })['ok'],
+        true);
+    final merged =
+        PptxDocumentWriter().write(original: first, document: merger.document);
+    PptxOutputValidator().validate(merged, expectedSlides: 1);
+    final parsedMerged = PptxParser().parse(merged);
+    final mergedTable =
+        parsedMerged.slides.single.elements.whereType<TableElement>().single;
+    expect(mergedTable.rows[0].cells[0].gridSpan, 3);
+    expect(mergedTable.rows[0].cells[0].rowSpan, 2);
+    expect(mergedTable.rows[0].cells[1].hMerge, true);
+    expect(mergedTable.rows[0].cells[1].rowSpan, 2);
+    expect(mergedTable.rows[1].cells[0].vMerge, true);
+    expect(mergedTable.rows[1].cells[0].gridSpan, 3);
+    expect(mergedTable.rows[1].cells[1].hMerge, true);
+    expect(mergedTable.rows[1].cells[1].vMerge, true);
+    final separator = PresentationCommandBus(
+        PresentationDocument.fromPresentation(parsedMerged));
+    addTearDown(separator.dispose);
+    final separatorTools = PresentationTools(separator);
+    final mergedId = separator.currentSlide!.layers
+        .singleWhere((layer) => layer.content is TableElement)
+        .id;
+    expect(
+        separatorTools.call('table.unmergeCell', {
+          'slideId': separator.currentSlideId!,
+          'elementId': mergedId,
+          'rowIndex': 0,
+          'cellIndex': 0,
+        })['ok'],
+        true);
+    final separated = PptxDocumentWriter()
+        .write(original: merged, document: separator.document);
+    PptxOutputValidator().validate(separated, expectedSlides: 1);
+    final finalTable = PptxParser()
+        .parse(separated)
+        .slides
+        .single
+        .elements
+        .whereType<TableElement>()
+        .single;
+    for (var row = 0; row < 2; row++) {
+      for (var col = 0; col < 3; col++) {
+        final cell = finalTable.rows[row].cells[col];
+        expect(cell.gridSpan, 1);
+        expect(cell.rowSpan, 1);
+        expect(cell.hMerge, false);
+        expect(cell.vMerge, false);
+        expect(cell.paragraphs.single.runs.single.text, 'R${row}C$col');
+      }
+    }
+  });
+
   test('inserts and deletes imported table rows without flattening cells', () {
     final original = _pptx();
     final creator = PresentationCommandBus(
@@ -199,6 +299,16 @@ void main() {
     final layer = bus.currentSlide!.layers.last;
     expect(layer.content, isA<TableElement>());
     expect(
+        tools.call('table.mergeCells', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layer.id,
+          'rowIndex': 0,
+          'cellIndex': 0,
+          'rowSpan': 1,
+          'columnSpan': 2,
+        })['ok'],
+        true);
+    expect(
         tools.call('table.fillEmptyCell', {
           'slideId': bus.currentSlideId!,
           'elementId': layer.id,
@@ -238,6 +348,8 @@ void main() {
         opened.slides.single.elements.whereType<TableElement>().single;
     expect(table.rows, hasLength(2));
     expect(table.rows.first.cells, hasLength(3));
+    expect(table.rows.first.cells.first.gridSpan, 2);
+    expect(table.rows.first.cells[1].hMerge, true);
     expect(
         table.rows.last.cells.last.paragraphs.single.runs.single.text, 'Lasec');
     expect((table.rows.last.cells.last.fill as SolidFill).color.a,

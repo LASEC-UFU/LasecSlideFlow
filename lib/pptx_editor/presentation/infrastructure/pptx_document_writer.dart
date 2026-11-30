@@ -1227,7 +1227,12 @@ class PptxDocumentWriter {
           '${border('lnT', value.borderTop)}'
           '${border('lnB', value.borderBottom)}'
           '$fill</a:tcPr>';
-      return '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>$paragraphs'
+      return '<a:tc'
+          '${value.gridSpan > 1 ? ' gridSpan="${value.gridSpan}"' : ''}'
+          '${value.rowSpan > 1 ? ' rowSpan="${value.rowSpan}"' : ''}'
+          '${value.hMerge ? ' hMerge="1"' : ''}'
+          '${value.vMerge ? ' vMerge="1"' : ''}>'
+          '<a:txBody><a:bodyPr/><a:lstStyle/>$paragraphs'
           '</a:txBody>$props</a:tc>';
     }
 
@@ -2545,6 +2550,7 @@ class PptxDocumentWriter {
             'Estrutura de células da tabela divergente.');
       }
       for (var cell = 0; cell < nextCells.length; cell++) {
+        _applyTableCellMerge(xmlCells[cell], nextCells[cell], oldCells[cell]);
         _applyTableCellFill(xmlCells[cell], nextCells[cell], oldCells[cell]);
         final oldParagraphs = oldCells[cell].paragraphs;
         final nextParagraphs = nextCells[cell].paragraphs;
@@ -2628,6 +2634,36 @@ class PptxDocumentWriter {
         }
       }
     }
+  }
+
+  void _applyTableCellMerge(
+      XmlElement node, SlideTableCell content, SlideTableCell original) {
+    if (content.gridSpan == original.gridSpan &&
+        content.rowSpan == original.rowSpan &&
+        content.hMerge == original.hMerge &&
+        content.vMerge == original.vMerge) {
+      return;
+    }
+    void span(String attribute, int value) {
+      if (value > 1) {
+        node.setAttribute(attribute, value.toString());
+      } else {
+        node.removeAttribute(attribute);
+      }
+    }
+
+    void merge(String attribute, bool value) {
+      if (value) {
+        node.setAttribute(attribute, '1');
+      } else {
+        node.removeAttribute(attribute);
+      }
+    }
+
+    span('gridSpan', content.gridSpan);
+    span('rowSpan', content.rowSpan);
+    merge('hMerge', content.hMerge);
+    merge('vMerge', content.vMerge);
   }
 
   TableElement _applyTableStructureEdits(

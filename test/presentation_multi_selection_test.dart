@@ -64,6 +64,23 @@ void main() {
     expect(
         (bus.currentSlide!.layers.single.content as TableElement).colWidthsEmu,
         hasLength(4));
+    final merge = find.text('Mesclar células').first;
+    await tester.ensureVisible(merge);
+    await tester.tap(merge);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('Mesclar')));
+    await tester.pumpAndSettle();
+    final merged = bus.currentSlide!.layers.single.content as TableElement;
+    expect(merged.rows.first.cells.first.gridSpan, 2);
+    expect(merged.rows.first.cells[1].hMerge, true);
+    final unmerge = find.text('Separar células').first;
+    await tester.ensureVisible(unmerge);
+    await tester.tap(unmerge);
+    await tester.pumpAndSettle();
+    final separated = bus.currentSlide!.layers.single.content as TableElement;
+    expect(separated.rows.first.cells.first.gridSpan, 1);
+    expect(separated.rows.first.cells[1].hMerge, false);
   });
 
   testWidgets('table cell panel edits a native text run', (tester) async {

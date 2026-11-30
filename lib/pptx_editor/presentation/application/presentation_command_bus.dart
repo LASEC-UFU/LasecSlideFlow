@@ -1425,6 +1425,82 @@ class PresentationCommandBus extends ChangeNotifier {
             endProps: paragraph.endProps,
           );
           e = e.copyWith(content: shape.copyWith(paragraphs: paragraphs));
+        case 'table.mergeCells':
+        case 'table.unmergeCell':
+          if (e.content is! TableElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma tabela.');
+          }
+          final table = e.content as TableElement;
+          final rowIndex = a['rowIndex'], cellIndex = a['cellIndex'];
+          if (rowIndex is! int ||
+              cellIndex is! int ||
+              rowIndex < 0 ||
+              rowIndex >= table.rows.length ||
+              cellIndex < 0 ||
+              cellIndex >= table.rows[rowIndex].cells.length) {
+            throw const CommandFailure('invalid_input', 'Célula inválida.');
+          }
+          final anchor = table.rows[rowIndex].cells[cellIndex];
+          final int rowsToMerge, columnsToMerge;
+          if (c.name == 'table.mergeCells') {
+            final rowSpan = a['rowSpan'], columnSpan = a['columnSpan'];
+            if (rowSpan is! int ||
+                columnSpan is! int ||
+                rowSpan < 1 ||
+                columnSpan < 1 ||
+                rowSpan * columnSpan < 2) {
+              throw const CommandFailure(
+                  'invalid_input', 'Selecione ao menos duas células.');
+            }
+            rowsToMerge = rowSpan;
+            columnsToMerge = columnSpan;
+          } else {
+            if (anchor.hMerge ||
+                anchor.vMerge ||
+                (anchor.gridSpan == 1 && anchor.rowSpan == 1)) {
+              throw const CommandFailure('invalid_input',
+                  'Selecione a célula principal da mesclagem.');
+            }
+            rowsToMerge = anchor.rowSpan;
+            columnsToMerge = anchor.gridSpan;
+          }
+          if (rowIndex + rowsToMerge > table.rows.length ||
+              table.rows.skip(rowIndex).take(rowsToMerge).any(
+                  (row) => cellIndex + columnsToMerge > row.cells.length)) {
+            throw const CommandFailure(
+                'invalid_input', 'A mesclagem ultrapassa a grade da tabela.');
+          }
+          final rows = [...table.rows];
+          for (var r = rowIndex; r < rowIndex + rowsToMerge; r++) {
+            final cells = [...rows[r].cells];
+            for (var col = cellIndex; col < cellIndex + columnsToMerge; col++) {
+              final cell = cells[col];
+              final top = r == rowIndex, left = col == cellIndex;
+              if (c.name == 'table.mergeCells') {
+                if (cell.gridSpan != 1 ||
+                    cell.rowSpan != 1 ||
+                    cell.hMerge ||
+                    cell.vMerge) {
+                  throw const CommandFailure(
+                      'unsupported', 'A área já contém células mescladas.');
+                }
+              } else if (!top || !left) {
+                if (cell.hMerge != !left || cell.vMerge != !top) {
+                  throw const CommandFailure(
+                      'unsupported', 'A mesclagem existente é irregular.');
+                }
+              }
+              cells[col] = cell.copyWith(
+                gridSpan:
+                    c.name == 'table.mergeCells' && left ? columnsToMerge : 1,
+                rowSpan: c.name == 'table.mergeCells' && top ? rowsToMerge : 1,
+                hMerge: c.name == 'table.mergeCells' && !left,
+                vMerge: c.name == 'table.mergeCells' && !top,
+              );
+            }
+            rows[r] = SlideTableRow(cells: cells, heightEmu: rows[r].heightEmu);
+          }
+          e = e.copyWith(content: table.copyWith(rows: rows));
         case 'table.insertRow':
         case 'table.deleteRow':
         case 'table.insertColumn':
