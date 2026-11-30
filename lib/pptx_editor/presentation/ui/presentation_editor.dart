@@ -3271,7 +3271,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                       onPressed: layer.locked
                           ? null
                           : () => _mergeTableCells(layer, row, cell),
-                      child: const Text('Mesclar cÃ©lulas'),
+                      child: const Text('Mesclar células'),
                     ),
                 ],
               ),
