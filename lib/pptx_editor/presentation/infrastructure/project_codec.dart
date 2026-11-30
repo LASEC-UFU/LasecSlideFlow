@@ -17,6 +17,8 @@ class PresentationProjectCodec {
               'source': encodeNative(slide.source),
               'notes': slide.notes,
               'animations': slide.animations.map((a) => a.toJson()).toList(),
+              'groupRotations': slide.groupRotations
+                  .map((id, rotation) => MapEntry('$id', rotation)),
               'layers': [
                 for (final layer in slide.layers)
                   {...layer.describe(), 'content': encodeNative(layer.content)},
@@ -62,6 +64,28 @@ class PresentationProjectCodec {
         return v.toDouble();
       }
 
+      Map<int, double> groupRotations(Object? raw) {
+        if (raw == null) return const {};
+        if (raw is! Map) {
+          throw const FormatException('Rotações de grupo inválidas.');
+        }
+        final rotations = <int, double>{};
+        for (final entry in raw.entries) {
+          final groupId = int.tryParse('${entry.key}');
+          final angle = entry.value;
+          if (groupId == null ||
+              groupId >= 0 ||
+              angle is! num ||
+              !angle.isFinite ||
+              angle < 0 ||
+              angle >= 360) {
+            throw const FormatException('Rotação de grupo inválida.');
+          }
+          rotations[groupId] = angle.toDouble();
+        }
+        return rotations;
+      }
+
       final document = PresentationDocument(
         source: source,
         slides: [
@@ -74,6 +98,7 @@ class PresentationProjectCodec {
                 for (final cue in raw['animations'] as List? ?? [])
                   AnimationCue.fromJson(cue as Map<String, dynamic>),
               ],
+              groupRotations: groupRotations(raw['groupRotations']),
               layers: [
                 for (final item in raw['layers'] as List)
                   PresentationLayer(
@@ -96,6 +121,15 @@ class PresentationProjectCodec {
       );
       for (final slide in document.slides) {
         final layerIds = slide.layers.map((e) => e.id).toSet();
+        for (final groupId in slide.groupRotations.keys) {
+          if (slide.layers
+                  .where((layer) => layer.content.groupIds.contains(groupId))
+                  .length <
+              2) {
+            throw const FormatException(
+                'Grupo rotacionado sem membros suficientes.');
+          }
+        }
         for (final layer in slide.layers) {
           final sourceIndex = layer.nativeSourceSlideIndex;
           if (sourceIndex != null &&

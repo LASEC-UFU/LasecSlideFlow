@@ -33,6 +33,79 @@ void main() {
             '</p:sp></p:spTree>');
     final original = _replacePart(base, path, withSecond);
     final source = PptxParser().parse(original);
+    final rotatedBus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(rotatedBus.dispose);
+    final rotatedTools = PresentationTools(rotatedBus);
+    final rotateMembers = rotatedBus.currentSlide!.layers;
+    expect(
+        rotatedTools.call('element.selectMany', {
+          'elementIds': rotateMembers.map((layer) => layer.id).toList(),
+        })['ok'],
+        true);
+    expect(rotatedTools.call('element.groupSelection', {})['ok'], true);
+    expect(
+        rotatedTools.call('element.rotateGroup', {
+          'slideId': rotatedBus.currentSlideId!,
+          'elementId': rotateMembers.first.id,
+          'deltaDeg': 45,
+        })['ok'],
+        true);
+    final pendingGroupId =
+        rotatedBus.currentSlide!.layers.first.content.groupIds.single;
+    expect(pendingGroupId, lessThan(0));
+    expect(rotatedBus.currentSlide!.groupRotations[pendingGroupId], 45);
+    rotatedBus.undo();
+    expect(rotatedBus.currentSlide!.groupRotations, isEmpty);
+    expect(rotatedBus.currentSlide!.layers.first.rotation,
+        closeTo(rotateMembers.first.rotation, 0.0001));
+    rotatedBus.redo();
+    expect(rotatedBus.currentSlide!.groupRotations[pendingGroupId], 45);
+    final project = PresentationProjectCodec().encode(rotatedBus.document);
+    final restoredProject = PresentationProjectCodec().decode(project);
+    expect(restoredProject.slides.single.groupRotations[pendingGroupId], 45);
+    final deletionBus = PresentationCommandBus(restoredProject);
+    addTearDown(deletionBus.dispose);
+    expect(
+        PresentationTools(deletionBus).call('element.delete', {
+          'slideId': deletionBus.currentSlideId!,
+          'elementId': deletionBus.currentSlide!.layers.first.id,
+        })['ok'],
+        true);
+    expect(deletionBus.currentSlide!.groupRotations, isEmpty);
+    expect(deletionBus.currentSlide!.layers.single.content.groupIds, isEmpty);
+    expect(
+        () => PresentationProjectCodec()
+            .decode(PresentationProjectCodec().encode(deletionBus.document)),
+        returnsNormally);
+    final rotated = PptxDocumentWriter()
+        .write(original: original, document: rotatedBus.document);
+    PptxOutputValidator().validate(rotated, expectedSlides: 1);
+    final rotatedXml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(rotated)
+        .files
+        .singleWhere((file) => file.name == path)
+        .content as List<int>));
+    final newGroup = rotatedXml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSp');
+    final newGroupXfrm = newGroup.children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSpPr')
+        .children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'xfrm');
+    expect(newGroupXfrm.getAttribute('rot'), '2700000');
+    final reopenedRotated = PptxParser().parse(rotated).slides.single.elements;
+    for (var i = 0; i < reopenedRotated.length; i++) {
+      expect(source.emuToPx(reopenedRotated[i].xEmu),
+          closeTo(rotatedBus.currentSlide!.layers[i].x, 0.01));
+      expect(source.emuToPx(reopenedRotated[i].yEmu),
+          closeTo(rotatedBus.currentSlide!.layers[i].y, 0.01));
+      expect(reopenedRotated[i].rotationDeg ?? 0,
+          closeTo(rotatedBus.currentSlide!.layers[i].rotation, 0.01));
+      expect(reopenedRotated[i].groupIds.single, greaterThan(0));
+    }
     final bus =
         PresentationCommandBus(PresentationDocument.fromPresentation(source));
     addTearDown(bus.dispose);

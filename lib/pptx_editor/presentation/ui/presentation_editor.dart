@@ -2135,8 +2135,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 (value) => applyFrame(width: value)),
             _number(layer, 'Altura do grupo', bottom - top,
                 (value) => applyFrame(height: value)),
-            if (layer.content.groupIds.length == 1 &&
-                layer.content.groupIds.single > 0)
+            if (layer.content.groupIds.length == 1)
               TextFormField(
                 key: ValueKey(
                     '${layer.id}-group-rotate-${groupMembers.map((member) => member.rotation).join('-')}'),

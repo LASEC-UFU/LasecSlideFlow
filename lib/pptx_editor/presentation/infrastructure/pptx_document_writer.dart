@@ -1117,13 +1117,30 @@ class PptxDocumentWriter {
           members.map((layer) => layer.x + layer.width).reduce(math.max);
       final bottom =
           members.map((layer) => layer.y + layer.height).reduce(math.max);
-      final x = (left * scale).round(), y = (top * scale).round();
-      final cx = math.max(1, ((right - left) * scale).round());
-      final cy = math.max(1, ((bottom - top) * scale).round());
+      final rotation = slide.groupRotations[groupId] ?? 0;
+      final pivotX = (left + right) / 2, pivotY = (top + bottom) / 2;
+      final angle = -rotation * math.pi / 180;
+      var halfWidth = 0.0, halfHeight = 0.0;
+      for (final layer in members) {
+        final centerX = layer.x + layer.width / 2;
+        final centerY = layer.y + layer.height / 2;
+        final dx = centerX - pivotX, dy = centerY - pivotY;
+        final unrotatedX = dx * math.cos(angle) - dy * math.sin(angle);
+        final unrotatedY = dx * math.sin(angle) + dy * math.cos(angle);
+        halfWidth = math.max(halfWidth, unrotatedX.abs() + layer.width / 2);
+        halfHeight = math.max(halfHeight, unrotatedY.abs() + layer.height / 2);
+      }
+      final x = ((pivotX - halfWidth) * scale).round();
+      final y = ((pivotY - halfHeight) * scale).round();
+      final cx = math.max(1, (2 * halfWidth * scale).round());
+      final cy = math.max(1, (2 * halfHeight * scale).round());
+      final rot = rotation.abs() < 0.000001
+          ? ''
+          : ' rot="${(rotation * 60000).round()}"';
       final group = XmlDocument.parse(
               '<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
               '<p:nvGrpSpPr><p:cNvPr id="${nextShapeId++}" name="SlideFlow group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
-              '<p:grpSpPr><a:xfrm><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/>'
+              '<p:grpSpPr><a:xfrm$rot><a:off x="$x" y="$y"/><a:ext cx="$cx" cy="$cy"/>'
               '<a:chOff x="$x" y="$y"/><a:chExt cx="$cx" cy="$cy"/></a:xfrm></p:grpSpPr>'
               '</p:grpSp>')
           .rootElement;
@@ -1133,6 +1150,9 @@ class PptxDocumentWriter {
         group.children.add(node);
       }
       tree.children.insert(first, group);
+      for (var index = 0; index < nodes.length; index++) {
+        _applyGeometry(nodes[index], members[index], source);
+      }
     }
     return nextShapeId;
   }

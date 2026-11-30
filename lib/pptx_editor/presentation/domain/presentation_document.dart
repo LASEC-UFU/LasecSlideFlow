@@ -277,15 +277,20 @@ class PresentationSlide {
   final List<PresentationLayer> layers;
   final String notes;
   final List<AnimationCue> animations;
+
+  /// Rotação nativa pendente de grupos criados neste editor (IDs negativos).
+  final Map<int, double> groupRotations;
   PresentationSlide({
     required this.id,
     required this.source,
     required Iterable<PresentationLayer> layers,
     String? notes,
     Iterable<AnimationCue> animations = const [],
+    Map<int, double> groupRotations = const {},
   })  : layers = List.unmodifiable(layers),
         notes = notes ?? source.notes ?? '',
-        animations = List.unmodifiable(animations);
+        animations = List.unmodifiable(animations),
+        groupRotations = Map.unmodifiable(groupRotations);
 
   PresentationSlide copyWith({
     String? id,
@@ -293,6 +298,7 @@ class PresentationSlide {
     Iterable<PresentationLayer>? layers,
     String? notes,
     Iterable<AnimationCue>? animations,
+    Map<int, double>? groupRotations,
   }) =>
       PresentationSlide(
         id: id ?? this.id,
@@ -300,6 +306,7 @@ class PresentationSlide {
         layers: layers ?? this.layers,
         notes: notes ?? this.notes,
         animations: animations ?? this.animations,
+        groupRotations: groupRotations ?? this.groupRotations,
       );
 
   Map<String, Object?> describe() => {
@@ -320,6 +327,8 @@ class PresentationSlide {
         'layers': layers.map((e) => e.describe()).toList(),
         'importedAnimationSteps': source.animSteps,
         'animations': animations.map((a) => a.toJson()).toList(),
+        'groupRotations':
+            groupRotations.map((id, rotation) => MapEntry('$id', rotation)),
       };
 }
 
