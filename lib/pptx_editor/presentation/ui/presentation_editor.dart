@@ -2103,6 +2103,20 @@ class _PresentationEditorState extends State<PresentationEditor> {
     }
     final groupMembers = _selectedGroupMembers;
     if (groupMembers.length > 1) {
+      final left = groupMembers.map((item) => item.x).reduce(math.min);
+      final top = groupMembers.map((item) => item.y).reduce(math.min);
+      final right =
+          groupMembers.map((item) => item.x + item.width).reduce(math.max);
+      final bottom =
+          groupMembers.map((item) => item.y + item.height).reduce(math.max);
+      void applyFrame({double? x, double? y, double? width, double? height}) =>
+          _call('element.setGroupFrame', {
+            ..._target(layer),
+            'x': x ?? left,
+            'y': y ?? top,
+            'width': width ?? right - left,
+            'height': height ?? bottom - top,
+          });
       return ListView(
         padding: const EdgeInsets.all(12),
         children: [
@@ -2114,6 +2128,14 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   'Use Alt+clique no slide ou escolha um objeto abaixo para editá-lo.'
               : 'Arraste qualquer membro para mover o grupo. '
                   'Use Alt+clique no slide ou escolha um objeto abaixo para editá-lo.'),
+          if (groupMembers.every((member) => !member.locked)) ...[
+            _number(layer, 'Grupo X', left, (value) => applyFrame(x: value)),
+            _number(layer, 'Grupo Y', top, (value) => applyFrame(y: value)),
+            _number(layer, 'Largura do grupo', right - left,
+                (value) => applyFrame(width: value)),
+            _number(layer, 'Altura do grupo', bottom - top,
+                (value) => applyFrame(height: value)),
+          ],
           const SizedBox(height: 8),
           for (final member in groupMembers)
             OutlinedButton(

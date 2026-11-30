@@ -57,6 +57,9 @@ class PptxDocumentWriter {
                   allowMalformed: true),
             );
       final tree = _descendants(xml, 'spTree').firstOrNull;
+      if (tree != null) {
+        _applyImportedGroupFrames(tree, slide, document.source);
+      }
       var nextShapeId = _nextShapeId(xml);
       final assignedIds = <String, int>{};
       final seenShapeIds = <int>{};
@@ -769,6 +772,114 @@ class PptxDocumentWriter {
     }
     for (final node in wanted) {
       tree.children.add(node);
+    }
+  }
+
+  void _applyImportedGroupFrames(
+      XmlElement tree, PresentationSlide slide, PresentationData source) {
+    final ids = <int>{
+      for (final element in slide.source.elements)
+        if (element.groupIds.length == 1) element.groupIds.single,
+    };
+    for (final id in ids) {
+      final originals = slide.source.elements
+          .where((element) =>
+              element.groupIds.length == 1 && element.groupIds.single == id)
+          .toList();
+      final members = slide.layers
+          .where((layer) =>
+              layer.nativeSourceSlideIndex == null &&
+              layer.content.groupIds.length == 1 &&
+              layer.content.groupIds.single == id &&
+              originals
+                  .any((element) => element.shapeId == layer.content.shapeId))
+          .toList();
+      if (members.length != originals.length || members.length < 2) continue;
+      final originalById = {
+        for (final element in originals) element.shapeId: element
+      };
+      if (originalById.length != members.length) continue;
+      final oldLeft =
+          originals.map((e) => source.emuToPx(e.xEmu)).reduce(math.min);
+      final oldTop =
+          originals.map((e) => source.emuToPx(e.yEmu)).reduce(math.min);
+      final oldRight = originals
+          .map((e) => source.emuToPx(e.xEmu + e.cxEmu))
+          .reduce(math.max);
+      final oldBottom = originals
+          .map((e) => source.emuToPx(e.yEmu + e.cyEmu))
+          .reduce(math.max);
+      final newLeft = members.map((e) => e.x).reduce(math.min);
+      final newTop = members.map((e) => e.y).reduce(math.min);
+      final newRight = members.map((e) => e.x + e.width).reduce(math.max);
+      final newBottom = members.map((e) => e.y + e.height).reduce(math.max);
+      if (oldRight <= oldLeft || oldBottom <= oldTop) continue;
+      final sx = (newRight - newLeft) / (oldRight - oldLeft);
+      final sy = (newBottom - newTop) / (oldBottom - oldTop);
+      bool close(double a, double b) => (a - b).abs() < 0.0001;
+      final uniform = members.every((layer) {
+        final original = originalById[layer.content.shapeId]!;
+        return close(layer.x,
+                newLeft + (source.emuToPx(original.xEmu) - oldLeft) * sx) &&
+            close(layer.y,
+                newTop + (source.emuToPx(original.yEmu) - oldTop) * sy) &&
+            close(layer.width, source.emuToPx(original.cxEmu) * sx) &&
+            close(layer.height, source.emuToPx(original.cyEmu) * sy);
+      });
+      if (!uniform ||
+          (close(sx, 1) &&
+              close(sy, 1) &&
+              close(newLeft, oldLeft) &&
+              close(newTop, oldTop))) {
+        continue;
+      }
+      final group = tree.children
+          .whereType<XmlElement>()
+          .where((node) =>
+              node.localName == 'grpSp' &&
+              _descendants(node, 'cNvPr').firstOrNull?.getAttribute('id') ==
+                  '$id')
+          .firstOrNull;
+      final properties = group?.children
+          .whereType<XmlElement>()
+          .where((node) => node.localName == 'grpSpPr')
+          .firstOrNull;
+      final xfrm = properties?.children
+          .whereType<XmlElement>()
+          .where((node) => node.localName == 'xfrm')
+          .firstOrNull;
+      XmlElement? child(String name) => xfrm?.children
+          .whereType<XmlElement>()
+          .where((node) => node.localName == name)
+          .firstOrNull;
+      final off = child('off'), ext = child('ext');
+      if (off == null || ext == null) {
+        continue;
+      }
+      if (xfrm!.getAttribute('rot') != null ||
+          xfrm.getAttribute('flipH') == '1' ||
+          xfrm.getAttribute('flipV') == '1') {
+        continue;
+      }
+      final ox = double.tryParse(off.getAttribute('x') ?? '');
+      final oy = double.tryParse(off.getAttribute('y') ?? '');
+      final cx = double.tryParse(ext.getAttribute('cx') ?? '');
+      final cy = double.tryParse(ext.getAttribute('cy') ?? '');
+      if (ox == null ||
+          oy == null ||
+          cx == null ||
+          cy == null ||
+          cx <= 0 ||
+          cy <= 0) {
+        continue;
+      }
+      final scale = source.slideWidthEmu / source.canvasWidth * _emuPerCanvasPx;
+      off.setAttribute(
+          'x', (ox * sx + (newLeft - oldLeft * sx) * scale).round().toString());
+      off.setAttribute(
+          'y', (oy * sy + (newTop - oldTop * sy) * scale).round().toString());
+      ext.setAttribute('cx', (cx * sx).round().toString());
+      ext.setAttribute('cy', (cy * sy).round().toString());
     }
   }
 

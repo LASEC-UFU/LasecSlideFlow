@@ -50,8 +50,10 @@ um novo `p:grpSp` e desagrupam grupos simples importados, preservando a posiçã
 após salvar e reabrir. Grupos aninhados, grupos com objetos não reconhecidos e
 desagrupamento de grupos com animação nativa ainda exigem tratamento específico.
 Um clique e arraste seleciona e move o grupo inteiro; Alt+clique ou o painel
-permitem editar um filho. Redimensionamento e rotação do grupo como unidade
-continuam pendentes.
+permitem editar um filho. O painel Formatar e `element.setGroupFrame` ajustam
+posição e tamanho do grupo como unidade. Para transformações uniformes de
+grupos simples importados, o gravador atualiza o `a:xfrm` do `p:grpSp` e
+preserva os filhos nativos. Rotação do grupo como unidade continua pendente.
 
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.

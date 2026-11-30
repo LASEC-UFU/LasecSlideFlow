@@ -377,6 +377,49 @@ class PresentationCommandBus extends ChangeNotifier {
       return d.withSlides(slides);
     }
     final layers = [...slide.layers];
+    if (c.name == 'element.setGroupFrame') {
+      final targetId = _string(a, 'elementId');
+      final target = layers.where((layer) => layer.id == targetId).firstOrNull;
+      if (target == null || target.content.groupIds.length != 1) {
+        throw const CommandFailure(
+            'invalid_selection', 'Selecione um membro de um grupo simples.');
+      }
+      final groupId = target.content.groupIds.single;
+      final members = layers
+          .where((layer) => layer.content.groupIds.contains(groupId))
+          .toList();
+      if (members.any((layer) => layer.locked)) {
+        throw const CommandFailure(
+            'locked', 'Desbloqueie todos os membros do grupo.');
+      }
+      final left = members.map((layer) => layer.x).reduce(math.min);
+      final top = members.map((layer) => layer.y).reduce(math.min);
+      final right =
+          members.map((layer) => layer.x + layer.width).reduce(math.max);
+      final bottom =
+          members.map((layer) => layer.y + layer.height).reduce(math.max);
+      final oldWidth = right - left, oldHeight = bottom - top;
+      if (oldWidth <= 0 || oldHeight <= 0) {
+        throw const CommandFailure(
+            'invalid_selection', 'O grupo precisa ter dimensões positivas.');
+      }
+      final x = _number(a, 'x'), y = _number(a, 'y');
+      final width = _number(a, 'width', min: 1);
+      final height = _number(a, 'height', min: 1);
+      final scaleX = width / oldWidth, scaleY = height / oldHeight;
+      for (var index = 0; index < layers.length; index++) {
+        final layer = layers[index];
+        if (!layer.content.groupIds.contains(groupId)) continue;
+        layers[index] = layer.copyWith(
+          x: x + (layer.x - left) * scaleX,
+          y: y + (layer.y - top) * scaleY,
+          width: layer.width * scaleX,
+          height: layer.height * scaleY,
+        );
+      }
+      slides[si] = slide.copyWith(layers: layers);
+      return d.withSlides(slides);
+    }
     if (c.name == 'element.groupSelection' ||
         c.name == 'element.ungroupSelection') {
       final ids = (a['elementIds'] as List?)?.cast<String>().toSet() ?? {};

@@ -179,6 +179,57 @@ void main() {
             .single
             .text,
         'Editado');
+    final beforeFrame = bus.currentSlide!.layers;
+    final left =
+        beforeFrame.map((layer) => layer.x).reduce((a, b) => a < b ? a : b);
+    final top =
+        beforeFrame.map((layer) => layer.y).reduce((a, b) => a < b ? a : b);
+    final right = beforeFrame
+        .map((layer) => layer.x + layer.width)
+        .reduce((a, b) => a > b ? a : b);
+    final bottom = beforeFrame
+        .map((layer) => layer.y + layer.height)
+        .reduce((a, b) => a > b ? a : b);
+    expect(
+        tools.call('element.setGroupFrame', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layers.first.id,
+          'x': left + 20,
+          'y': top + 10,
+          'width': (right - left) * 2,
+          'height': (bottom - top) * 2,
+        })['ok'],
+        true);
+    final resized =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(resized, expectedSlides: 1);
+    final resizedXml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(resized)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>));
+    final resizedGroup = resizedXml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSp');
+    final groupExt = resizedGroup.children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSpPr')
+        .descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'ext');
+    expect(groupExt.getAttribute('cx'), '80000');
+    expect(groupExt.getAttribute('cy'), '60000');
+    final resizedElements = PptxParser().parse(resized).slides.single.elements;
+    expect(
+        resizedElements.first.xEmu,
+        closeTo(
+            source.slides.single.elements.first.xEmu +
+                20 * source.slideWidthEmu / source.canvasWidth,
+            2));
+    expect(resizedElements.first.cxEmu,
+        closeTo(source.slides.single.elements.first.cxEmu * 2, 2));
+    bus.undo();
+    expect(bus.currentSlide!.layers.first.x, closeTo(layers.first.x, 0.0001));
     expect(
         tools.call('element.move', {
           'slideId': bus.currentSlideId!,
