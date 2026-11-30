@@ -68,6 +68,7 @@ class PptxDocumentWriter {
       final tree = _descendants(xml, 'spTree').firstOrNull;
       if (tree != null) {
         _applyImportedGroupFrames(tree, slide, document.source);
+        _applyImportedGroupRotations(tree, slide, document.source);
       }
       var nextShapeId = _nextShapeId(xml);
       final assignedIds = <String, int>{};
@@ -781,6 +782,127 @@ class PptxDocumentWriter {
     }
     for (final node in wanted) {
       tree.children.add(node);
+    }
+  }
+
+  void _applyImportedGroupRotations(
+      XmlElement tree, PresentationSlide slide, PresentationData source) {
+    final ids = <int>{
+      for (final element in slide.source.elements)
+        if (element.groupIds.length == 1) element.groupIds.single,
+    };
+    final scale = source.slideWidthEmu / source.canvasWidth * _emuPerCanvasPx;
+    for (final id in ids) {
+      final originals = slide.source.elements
+          .where((element) =>
+              element.groupIds.length == 1 && element.groupIds.single == id)
+          .toList();
+      final byId = {for (final element in originals) element.shapeId: element};
+      final members = slide.layers
+          .where((layer) =>
+              layer.nativeSourceSlideIndex == null &&
+              layer.content.groupIds.length == 1 &&
+              layer.content.groupIds.single == id &&
+              byId.containsKey(layer.content.shapeId))
+          .toList();
+      if (members.length < 2 ||
+          members.length != originals.length ||
+          byId.length != members.length) {
+        continue;
+      }
+      final first = members.first;
+      final firstOriginal = byId[first.content.shapeId]!;
+      final delta =
+          ((first.rotation - (firstOriginal.rotationDeg ?? 0)) % 360 + 360) %
+              360;
+      if (delta.abs() < 0.000001) {
+        continue;
+      }
+      final radians = delta * math.pi / 180;
+      final cosine = math.cos(radians), sine = math.sin(radians);
+      double oldCenterX(SlideElement e) => source.emuToPx(e.xEmu + e.cxEmu / 2);
+      double oldCenterY(SlideElement e) => source.emuToPx(e.yEmu + e.cyEmu / 2);
+      final tx = first.x +
+          first.width / 2 -
+          (oldCenterX(firstOriginal) * cosine -
+              oldCenterY(firstOriginal) * sine);
+      final ty = first.y +
+          first.height / 2 -
+          (oldCenterX(firstOriginal) * sine +
+              oldCenterY(firstOriginal) * cosine);
+      bool close(double a, double b) => (a - b).abs() < 0.01;
+      final rigid = members.every((layer) {
+        final original = byId[layer.content.shapeId]!;
+        final angle =
+            ((layer.rotation - (original.rotationDeg ?? 0)) % 360 + 360) % 360;
+        return close(angle, delta) &&
+            close(layer.width, source.emuToPx(original.cxEmu)) &&
+            close(layer.height, source.emuToPx(original.cyEmu)) &&
+            layer.content.flipH == original.flipH &&
+            layer.content.flipV == original.flipV &&
+            close(
+                layer.x + layer.width / 2,
+                oldCenterX(original) * cosine -
+                    oldCenterY(original) * sine +
+                    tx) &&
+            close(
+                layer.y + layer.height / 2,
+                oldCenterX(original) * sine +
+                    oldCenterY(original) * cosine +
+                    ty);
+      });
+      if (!rigid) continue;
+      final group = tree.children
+          .whereType<XmlElement>()
+          .where((node) =>
+              node.localName == 'grpSp' &&
+              _descendants(node, 'cNvPr').firstOrNull?.getAttribute('id') ==
+                  '$id')
+          .firstOrNull;
+      final properties = group?.children
+          .whereType<XmlElement>()
+          .where((node) => node.localName == 'grpSpPr')
+          .firstOrNull;
+      final xfrm = properties?.children
+          .whereType<XmlElement>()
+          .where((node) => node.localName == 'xfrm')
+          .firstOrNull;
+      if (xfrm == null ||
+          xfrm.getAttribute('flipH') == '1' ||
+          xfrm.getAttribute('flipV') == '1') {
+        throw UnsupportedError('Grupo não pode ser rotacionado nativamente.');
+      }
+      XmlElement? child(String name) => xfrm.children
+          .whereType<XmlElement>()
+          .where((node) => node.localName == name)
+          .firstOrNull;
+      final off = child('off'), ext = child('ext');
+      final oldX = double.tryParse(off?.getAttribute('x') ?? '');
+      final oldY = double.tryParse(off?.getAttribute('y') ?? '');
+      final width = double.tryParse(ext?.getAttribute('cx') ?? '');
+      final height = double.tryParse(ext?.getAttribute('cy') ?? '');
+      if (off == null ||
+          oldX == null ||
+          oldY == null ||
+          width == null ||
+          height == null ||
+          width <= 0 ||
+          height <= 0) {
+        throw UnsupportedError('Transformação nativa do grupo inválida.');
+      }
+      final oldGroupCenterX = (oldX + width / 2) / scale;
+      final oldGroupCenterY = (oldY + height / 2) / scale;
+      final newGroupCenterX =
+          oldGroupCenterX * cosine - oldGroupCenterY * sine + tx;
+      final newGroupCenterY =
+          oldGroupCenterX * sine + oldGroupCenterY * cosine + ty;
+      off.setAttribute(
+          'x', (newGroupCenterX * scale - width / 2).round().toString());
+      off.setAttribute(
+          'y', (newGroupCenterY * scale - height / 2).round().toString());
+      final oldRotation = double.tryParse(xfrm.getAttribute('rot') ?? '0') ?? 0;
+      xfrm.setAttribute('rot',
+          ((oldRotation / 60000 + delta) % 360 * 60000).round().toString());
     }
   }
 

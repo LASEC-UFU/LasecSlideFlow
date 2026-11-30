@@ -205,6 +205,11 @@ class PresentationTools {
       'width': 'number',
       'height': 'number',
     },
+    'element.rotateGroup': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'deltaDeg': 'number',
+    },
     'element.groupSelection': {},
     'element.ungroupSelection': {},
     'element.copySelection': {},

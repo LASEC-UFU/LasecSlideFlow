@@ -179,6 +179,70 @@ void main() {
             .single
             .text,
         'Editado');
+    expect(
+        tools.call('element.rotateGroup', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layers.first.id,
+          'deltaDeg': 90,
+        })['ok'],
+        true);
+    final rotatedLayers = bus.currentSlide!.layers;
+    final rotated =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(rotated, expectedSlides: 1);
+    final rotatedXml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(rotated)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>));
+    final rotatedGroup = rotatedXml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSp');
+    final groupXfrm = rotatedGroup.children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSpPr')
+        .children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'xfrm');
+    expect(groupXfrm.getAttribute('rot'), '5400000');
+    final rotatedElements = PptxParser().parse(rotated).slides.single.elements;
+    for (var i = 0; i < rotatedElements.length; i++) {
+      expect(source.emuToPx(rotatedElements[i].xEmu),
+          closeTo(rotatedLayers[i].x, 0.01));
+      expect(source.emuToPx(rotatedElements[i].yEmu),
+          closeTo(rotatedLayers[i].y, 0.01));
+      expect(rotatedElements[i].rotationDeg ?? 0,
+          closeTo(rotatedLayers[i].rotation, 0.01));
+      expect(rotatedElements[i].groupIds, [8]);
+    }
+    expect(
+        tools.call('element.rotateGroup', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layers.first.id,
+          'deltaDeg': -30,
+        })['ok'],
+        true);
+    final twiceRotated =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final twiceXml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(twiceRotated)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>));
+    final twiceGroup = twiceXml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSp');
+    final twiceXfrm = twiceGroup.children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'grpSpPr')
+        .children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'xfrm');
+    expect(twiceXfrm.getAttribute('rot'), '3600000');
+    bus.undo();
+    bus.undo();
+    expect(bus.currentSlide!.layers.first.rotation,
+        closeTo(layers.first.rotation, 0.0001));
     final beforeFrame = bus.currentSlide!.layers;
     final left =
         beforeFrame.map((layer) => layer.x).reduce((a, b) => a < b ? a : b);
@@ -238,6 +302,13 @@ void main() {
           'y': layers.first.y,
         })['ok'],
         true);
+    expect(
+        tools.call('element.rotateGroup', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layers.first.id,
+          'deltaDeg': 30,
+        })['ok'],
+        false);
     final moved =
         PptxDocumentWriter().write(original: original, document: bus.document);
     final movedElements = PptxParser().parse(moved).slides.single.elements;

@@ -15,6 +15,71 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_ou
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/presentation_package.dart';
 
 void main() {
+  test('rotates an imported native group in a real PPTX', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    PresentationSlide? chosenSlide;
+    PresentationLayer? chosenLayer;
+    for (final slide in bus.document.slides) {
+      for (final layer in slide.layers) {
+        if (layer.content.groupIds.length != 1 ||
+            layer.content.groupIds.single <= 0) {
+          continue;
+        }
+        final members = slide.layers
+            .where((candidate) =>
+                candidate.content.groupIds.length == 1 &&
+                candidate.content.groupIds.single ==
+                    layer.content.groupIds.single)
+            .toList();
+        if (members.length < 2 ||
+            members.any((member) => member.content is! ShapeElement)) {
+          continue;
+        }
+        final result = tools.call('element.rotateGroup', {
+          'slideId': slide.id,
+          'elementId': layer.id,
+          'deltaDeg': 30,
+        });
+        if (result['ok'] == true) {
+          chosenSlide = slide;
+          chosenLayer = layer;
+          break;
+        }
+      }
+      if (chosenSlide != null) break;
+    }
+    expect(chosenSlide, isNotNull);
+    expect(chosenLayer, isNotNull);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(saved, expectedSlides: source.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final groupId = chosenLayer!.content.groupIds.single;
+    final currentMembers = bus.document.slides
+        .singleWhere((slide) => slide.id == chosenSlide!.id)
+        .layers
+        .where((layer) => layer.content.groupIds.contains(groupId))
+        .toList();
+    final reopenedMembers = reopened.slides[chosenSlide!.source.index].elements
+        .where((element) => element.groupIds.contains(groupId))
+        .toList();
+    expect(reopenedMembers, hasLength(currentMembers.length));
+    for (final layer in currentMembers) {
+      final element = reopenedMembers.singleWhere(
+          (candidate) => candidate.shapeId == layer.content.shapeId);
+      expect(source.emuToPx(element.xEmu), closeTo(layer.x, 0.05));
+      expect(source.emuToPx(element.yEmu), closeTo(layer.y, 0.05));
+      expect(element.rotationDeg ?? 0, closeTo(layer.rotation, 0.05));
+    }
+  });
+
   test('roundtrips an editable gradient in a real PPTX', () {
     final pptxPath = Platform.environment['PPTX_PATH'];
     if (pptxPath == null || !File(pptxPath).existsSync()) return;

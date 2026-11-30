@@ -53,7 +53,12 @@ Um clique e arraste seleciona e move o grupo inteiro; Alt+clique ou o painel
 permitem editar um filho. O painel Formatar e `element.setGroupFrame` ajustam
 posição e tamanho do grupo como unidade. Para transformações uniformes de
 grupos simples importados, o gravador atualiza o `a:xfrm` do `p:grpSp` e
-preserva os filhos nativos. Rotação do grupo como unidade continua pendente.
+preserva os filhos nativos. Grupos simples importados sem alterações individuais
+de geometria também podem ser girados como unidade; o gravador atualiza
+`a:xfrm/@rot` no `p:grpSp` nativo. O ciclo foi verificado em PPTX sintético e
+real. Rotação de grupos novos antes do primeiro salvamento, grupos aninhados ou
+grupos com geometria individual já alterada ainda exige extensão do modelo de
+transformações de grupo.
 
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.

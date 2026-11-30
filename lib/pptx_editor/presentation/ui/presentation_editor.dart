@@ -2135,6 +2135,26 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 (value) => applyFrame(width: value)),
             _number(layer, 'Altura do grupo', bottom - top,
                 (value) => applyFrame(height: value)),
+            if (layer.content.groupIds.length == 1 &&
+                layer.content.groupIds.single > 0)
+              TextFormField(
+                key: ValueKey(
+                    '${layer.id}-group-rotate-${groupMembers.map((member) => member.rotation).join('-')}'),
+                initialValue: '0',
+                decoration: const InputDecoration(
+                    labelText: 'Girar grupo (graus relativos)'),
+                keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true, signed: true),
+                onFieldSubmitted: (text) {
+                  final delta = double.tryParse(text.replaceAll(',', '.'));
+                  if (delta != null && delta.isFinite) {
+                    _call('element.rotateGroup', {
+                      ..._target(layer),
+                      'deltaDeg': delta,
+                    });
+                  }
+                },
+              ),
           ],
           const SizedBox(height: 8),
           for (final member in groupMembers)

@@ -377,6 +377,109 @@ class PresentationCommandBus extends ChangeNotifier {
       return d.withSlides(slides);
     }
     final layers = [...slide.layers];
+    if (c.name == 'element.rotateGroup') {
+      final targetId = _string(a, 'elementId');
+      final target = layers.where((layer) => layer.id == targetId).firstOrNull;
+      if (target == null ||
+          target.content.groupIds.length != 1 ||
+          target.content.groupIds.single <= 0) {
+        throw const CommandFailure('invalid_selection',
+            'Selecione um grupo simples importado de PPTX.');
+      }
+      final groupId = target.content.groupIds.single;
+      final members = layers
+          .where((layer) =>
+              layer.content.groupIds.length == 1 &&
+              layer.content.groupIds.single == groupId)
+          .toList();
+      final originals = slide.source.elements
+          .where((element) =>
+              element.groupIds.length == 1 &&
+              element.groupIds.single == groupId)
+          .toList();
+      final originalsById = {
+        for (final element in originals) element.shapeId: element,
+      };
+      if (members.length < 2 ||
+          members.length != originals.length ||
+          originalsById.length != members.length ||
+          members.any((layer) =>
+              layer.locked ||
+              layer.nativeSourceSlideIndex != null ||
+              !originalsById.containsKey(layer.content.shapeId))) {
+        throw const CommandFailure('unsupported',
+            'A rotação exige todos os membros originais desbloqueados do grupo.');
+      }
+      final first = members.first;
+      final firstOriginal = originalsById[first.content.shapeId]!;
+      double normalized(double angle) => (angle % 360 + 360) % 360;
+      final currentAngle =
+          normalized(first.rotation - (firstOriginal.rotationDeg ?? 0));
+      final currentRadians = currentAngle * math.pi / 180;
+      final cosine = math.cos(currentRadians), sine = math.sin(currentRadians);
+      double originalCenterX(SlideElement element) =>
+          d.source.emuToPx(element.xEmu + element.cxEmu / 2);
+      double originalCenterY(SlideElement element) =>
+          d.source.emuToPx(element.yEmu + element.cyEmu / 2);
+      final tx = first.x +
+          first.width / 2 -
+          (originalCenterX(firstOriginal) * cosine -
+              originalCenterY(firstOriginal) * sine);
+      final ty = first.y +
+          first.height / 2 -
+          (originalCenterX(firstOriginal) * sine +
+              originalCenterY(firstOriginal) * cosine);
+      bool close(double a, double b) => (a - b).abs() < 0.01;
+      if (members.any((layer) {
+        final original = originalsById[layer.content.shapeId]!;
+        return original.flipH ||
+            original.flipV ||
+            !close(layer.width, d.source.emuToPx(original.cxEmu)) ||
+            !close(layer.height, d.source.emuToPx(original.cyEmu)) ||
+            !close(normalized(layer.rotation - (original.rotationDeg ?? 0)),
+                currentAngle) ||
+            !close(
+                layer.x + layer.width / 2,
+                originalCenterX(original) * cosine -
+                    originalCenterY(original) * sine +
+                    tx) ||
+            !close(
+                layer.y + layer.height / 2,
+                originalCenterX(original) * sine +
+                    originalCenterY(original) * cosine +
+                    ty);
+      })) {
+        throw const CommandFailure('unsupported',
+            'Gire o grupo antes de redimensionar ou editar a geometria de seus membros.');
+      }
+      final delta = _number(a, 'deltaDeg', min: -360, max: 360);
+      final angle = delta * math.pi / 180;
+      final left = members.map((layer) => layer.x).reduce(math.min);
+      final top = members.map((layer) => layer.y).reduce(math.min);
+      final right =
+          members.map((layer) => layer.x + layer.width).reduce(math.max);
+      final bottom =
+          members.map((layer) => layer.y + layer.height).reduce(math.max);
+      final pivotX = (left + right) / 2, pivotY = (top + bottom) / 2;
+      for (var index = 0; index < layers.length; index++) {
+        final layer = layers[index];
+        if (!layer.content.groupIds.contains(groupId)) continue;
+        final centerX = layer.x + layer.width / 2;
+        final centerY = layer.y + layer.height / 2;
+        final offsetX = centerX - pivotX, offsetY = centerY - pivotY;
+        final nextCenterX =
+            pivotX + offsetX * math.cos(angle) - offsetY * math.sin(angle);
+        final nextCenterY =
+            pivotY + offsetX * math.sin(angle) + offsetY * math.cos(angle);
+        layers[index] = layer.copyWith(
+          x: nextCenterX - layer.width / 2,
+          y: nextCenterY - layer.height / 2,
+          rotation: (layer.rotation + delta) % 360,
+        );
+      }
+      slides[si] = slide.copyWith(layers: layers);
+      return d.withSlides(slides);
+    }
     if (c.name == 'element.setGroupFrame') {
       final targetId = _string(a, 'elementId');
       final target = layers.where((layer) => layer.id == targetId).firstOrNull;
