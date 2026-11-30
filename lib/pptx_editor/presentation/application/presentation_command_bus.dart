@@ -1425,6 +1425,66 @@ class PresentationCommandBus extends ChangeNotifier {
             endProps: paragraph.endProps,
           );
           e = e.copyWith(content: shape.copyWith(paragraphs: paragraphs));
+        case 'table.insertRow':
+        case 'table.deleteRow':
+        case 'table.insertColumn':
+        case 'table.deleteColumn':
+          if (e.content is! TableElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma tabela.');
+          }
+          final table = e.content as TableElement;
+          if (table.rows.any((row) => row.cells.any((cell) =>
+              cell.gridSpan != 1 ||
+              cell.rowSpan != 1 ||
+              cell.hMerge ||
+              cell.vMerge))) {
+            throw const CommandFailure('unsupported',
+                'Desfaça as mesclagens antes de alterar a tabela.');
+          }
+          if (c.name == 'table.insertRow' && table.rows.length >= 30) {
+            throw const CommandFailure(
+                'invalid_input', 'A tabela pode ter no máximo 30 linhas.');
+          }
+          if (c.name == 'table.insertColumn' &&
+              table.colWidthsEmu.length >= 30) {
+            throw const CommandFailure(
+                'invalid_input', 'A tabela pode ter no máximo 30 colunas.');
+          }
+          if (c.name.endsWith('Column') &&
+              (table.colWidthsEmu.isEmpty ||
+                  table.rows.any((row) =>
+                      row.cells.length != table.colWidthsEmu.length))) {
+            throw const CommandFailure(
+                'unsupported', 'A grade de colunas desta tabela é irregular.');
+          }
+          final index = a['index'];
+          final edit = TableStructureEdit(
+              c.name.substring('table.'.length), index is int ? index : -1);
+          List<SlideTableRow> nextRows;
+          List<double> nextWidths;
+          try {
+            nextRows = edit.applyToRows(table.rows);
+            nextWidths = edit.applyToColumns(table.colWidthsEmu);
+          } on FormatException {
+            throw const CommandFailure('invalid_input', 'Índice inválido.');
+          }
+          final oldHeight =
+              table.rows.fold<double>(0, (sum, row) => sum + row.heightEmu);
+          final newHeight =
+              nextRows.fold<double>(0, (sum, row) => sum + row.heightEmu);
+          final oldWidth =
+              table.colWidthsEmu.fold<double>(0, (sum, width) => sum + width);
+          final newWidth =
+              nextWidths.fold<double>(0, (sum, width) => sum + width);
+          e = e.copyWith(
+            height: oldHeight > 0 ? e.height * newHeight / oldHeight : e.height,
+            width: oldWidth > 0 ? e.width * newWidth / oldWidth : e.width,
+            content: table.copyWith(
+              rows: nextRows,
+              colWidthsEmu: nextWidths,
+              structureEdits: [...table.structureEdits, edit],
+            ),
+          );
         case 'table.updateCellRun':
         case 'table.fillEmptyCell':
         case 'table.setCellFill':

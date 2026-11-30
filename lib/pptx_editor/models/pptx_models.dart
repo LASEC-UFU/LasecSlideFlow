@@ -485,6 +485,7 @@ class ImageElement extends SlideElement {
 class TableElement extends SlideElement {
   final List<SlideTableRow> rows;
   final List<double> colWidthsEmu;
+  final List<TableStructureEdit> structureEdits;
 
   const TableElement({
     required super.xEmu,
@@ -500,6 +501,7 @@ class TableElement extends SlideElement {
     super.effects,
     required this.rows,
     this.colWidthsEmu = const [],
+    this.structureEdits = const [],
   });
 
   @override
@@ -519,6 +521,8 @@ class TableElement extends SlideElement {
     String? commandText,
     bool clearCommandText = false,
     List<SlideTableRow>? rows,
+    List<double>? colWidthsEmu,
+    List<TableStructureEdit>? structureEdits,
   }) =>
       TableElement(
         xEmu: xEmu ?? this.xEmu,
@@ -534,8 +538,98 @@ class TableElement extends SlideElement {
             clearCommandText ? null : (commandText ?? this.commandText),
         effects: effects,
         rows: rows ?? this.rows,
-        colWidthsEmu: colWidthsEmu,
+        colWidthsEmu: colWidthsEmu ?? this.colWidthsEmu,
+        structureEdits: structureEdits ?? this.structureEdits,
       );
+}
+
+/// Ordered native table changes, relative to the table at the last PPTX open.
+class TableStructureEdit {
+  final String kind;
+  final int index;
+
+  const TableStructureEdit(this.kind, this.index);
+
+  List<SlideTableRow> applyToRows(List<SlideTableRow> source) {
+    final rows = [...source];
+    if (kind == 'insertRow') {
+      if (rows.isEmpty || index < 0 || index > rows.length) {
+        throw const FormatException('Índice de inserção de linha inválido.');
+      }
+      final template = rows[index == 0 ? 0 : index - 1];
+      rows.insert(
+        index,
+        SlideTableRow(
+          heightEmu: template.heightEmu,
+          cells: [
+            for (final cell in template.cells) _blankCell(cell),
+          ],
+        ),
+      );
+    } else if (kind == 'deleteRow') {
+      if (rows.length <= 1 || index < 0 || index >= rows.length) {
+        throw const FormatException('Índice de remoção de linha inválido.');
+      }
+      rows.removeAt(index);
+    } else if (kind == 'insertColumn' || kind == 'deleteColumn') {
+      if (rows.isEmpty || rows.any((row) => row.cells.isEmpty)) {
+        throw const FormatException('Tabela sem células editáveis.');
+      }
+      final count = rows.first.cells.length;
+      if (rows.any((row) => row.cells.length != count)) {
+        throw const FormatException('Grade da tabela irregular.');
+      }
+      if (kind == 'insertColumn' && (index < 0 || index > count)) {
+        throw const FormatException('Índice de inserção de coluna inválido.');
+      }
+      if (kind == 'deleteColumn' &&
+          (count <= 1 || index < 0 || index >= count)) {
+        throw const FormatException('Índice de remoção de coluna inválido.');
+      }
+      for (var row = 0; row < rows.length; row++) {
+        final cells = [...rows[row].cells];
+        if (kind == 'insertColumn') {
+          final template = cells[index == 0 ? 0 : index - 1];
+          cells.insert(index, _blankCell(template));
+        } else {
+          cells.removeAt(index);
+        }
+        rows[row] = SlideTableRow(cells: cells, heightEmu: rows[row].heightEmu);
+      }
+    } else {
+      throw FormatException('Operação de tabela desconhecida: $kind');
+    }
+    return rows;
+  }
+
+  SlideTableCell _blankCell(SlideTableCell source) {
+    final paragraph = source.paragraphs.isEmpty
+        ? const TextParagraph(runs: [], props: ParagraphProperties())
+        : source.paragraphs.first;
+    return source.copyWith(paragraphs: [
+      TextParagraph(
+        runs: const [],
+        props: paragraph.props,
+        endProps: paragraph.endProps,
+      ),
+    ]);
+  }
+
+  List<double> applyToColumns(List<double> source) {
+    final widths = [...source];
+    if (kind == 'insertColumn') {
+      if (widths.isEmpty || index < 0 || index > widths.length) {
+        throw const FormatException('Grade de colunas inválida.');
+      }
+      widths.insert(index, widths[index == 0 ? 0 : index - 1]);
+    } else if (kind == 'deleteColumn') {
+      if (widths.length <= 1 || index < 0 || index >= widths.length) {
+        throw const FormatException('Grade de colunas inválida.');
+      }
+      widths.removeAt(index);
+    }
+    return widths;
+  }
 }
 
 class SlideTableRow {

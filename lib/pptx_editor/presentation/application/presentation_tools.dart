@@ -294,6 +294,26 @@ class PresentationTools {
       'cellIndex': 'integer',
       'alpha': 'number',
     },
+    'table.insertRow': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'index': 'integer',
+    },
+    'table.deleteRow': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'index': 'integer',
+    },
+    'table.insertColumn': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'index': 'integer',
+    },
+    'table.deleteColumn': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'index': 'integer',
+    },
     'element.move': {
       'slideId': 'string',
       'elementId': 'string',

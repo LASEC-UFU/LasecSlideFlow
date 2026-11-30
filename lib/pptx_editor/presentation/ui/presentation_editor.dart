@@ -2853,6 +2853,12 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Widget _tableCellFields(PresentationLayer layer) {
     final table = layer.content as TableElement;
+    final canRestructure = !table.rows.any((row) => row.cells.any((cell) =>
+        cell.gridSpan != 1 || cell.rowSpan != 1 || cell.hMerge || cell.vMerge));
+    final canChangeColumns = canRestructure &&
+        table.colWidthsEmu.isNotEmpty &&
+        table.rows
+            .every((row) => row.cells.length == table.colWidthsEmu.length);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2860,6 +2866,62 @@ class _PresentationEditorState extends State<PresentationEditor> {
           padding: EdgeInsets.only(top: 8),
           child: Text('Texto das células da tabela'),
         ),
+        for (var row = 0; row < table.rows.length; row++)
+          Wrap(
+            spacing: 8,
+            children: [
+              Text('Linha ${row + 1}'),
+              TextButton(
+                onPressed:
+                    layer.locked || !canRestructure || table.rows.length >= 30
+                        ? null
+                        : () => _call('table.insertRow', {
+                              ..._target(layer),
+                              'index': row + 1,
+                            }),
+                child: const Text('Inserir linha abaixo'),
+              ),
+              TextButton(
+                onPressed:
+                    layer.locked || !canRestructure || table.rows.length <= 1
+                        ? null
+                        : () => _call('table.deleteRow', {
+                              ..._target(layer),
+                              'index': row,
+                            }),
+                child: const Text('Excluir linha'),
+              ),
+            ],
+          ),
+        for (var column = 0; column < table.colWidthsEmu.length; column++)
+          Wrap(
+            spacing: 8,
+            children: [
+              Text('Coluna ${column + 1}'),
+              TextButton(
+                onPressed: layer.locked ||
+                        !canChangeColumns ||
+                        table.colWidthsEmu.length >= 30
+                    ? null
+                    : () => _call('table.insertColumn', {
+                          ..._target(layer),
+                          'index': column + 1,
+                        }),
+                child: const Text('Inserir coluna à direita'),
+              ),
+              TextButton(
+                onPressed: layer.locked ||
+                        !canChangeColumns ||
+                        table.colWidthsEmu.length <= 1
+                    ? null
+                    : () => _call('table.deleteColumn', {
+                          ..._target(layer),
+                          'index': column,
+                        }),
+                child: const Text('Excluir coluna'),
+              ),
+            ],
+          ),
         for (var row = 0; row < table.rows.length; row++)
           for (var cell = 0; cell < table.rows[row].cells.length; cell++)
             if (!table.rows[row].cells[cell].hMerge &&

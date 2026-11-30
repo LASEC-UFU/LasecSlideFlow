@@ -2522,11 +2522,12 @@ class PptxDocumentWriter {
     if (table == null) {
       throw const FormatException('Tabela nativa ausente no PPTX.');
     }
+    final baseline = _applyTableStructureEdits(table, original, content);
     final xmlRows = table.children
         .whereType<XmlElement>()
         .where((element) => element.localName == 'tr')
         .toList();
-    if (original.rows.length != content.rows.length ||
+    if (baseline.rows.length != content.rows.length ||
         xmlRows.length != content.rows.length) {
       throw const FormatException('Estrutura de linhas da tabela divergente.');
     }
@@ -2536,7 +2537,7 @@ class PptxDocumentWriter {
           .whereType<XmlElement>()
           .where((element) => element.localName == 'tc')
           .toList();
-      final oldCells = original.rows[row].cells;
+      final oldCells = baseline.rows[row].cells;
       final nextCells = content.rows[row].cells;
       if (oldCells.length != nextCells.length ||
           xmlCells.length != nextCells.length) {
@@ -2627,6 +2628,132 @@ class PptxDocumentWriter {
         }
       }
     }
+  }
+
+  TableElement _applyTableStructureEdits(
+      XmlElement table, TableElement original, TableElement content) {
+    var baseline = original;
+    for (final edit in content.structureEdits) {
+      final rows = table.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'tr')
+          .toList();
+      if (rows.length != baseline.rows.length) {
+        throw const FormatException('Linhas nativas da tabela divergentes.');
+      }
+      final nextRows = edit.applyToRows(baseline.rows);
+      final nextWidths = edit.applyToColumns(baseline.colWidthsEmu);
+      if (edit.kind == 'insertRow') {
+        final template = rows[edit.index == 0 ? 0 : edit.index - 1];
+        final row = XmlDocument.parse(template.toXmlString()).rootElement;
+        row.remove();
+        _removeClonedTableExtensions(row);
+        for (final cell in row.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'tc')) {
+          _clearNativeTableCellText(cell);
+        }
+        final position = edit.index < rows.length
+            ? table.children.indexOf(rows[edit.index])
+            : table.children.indexOf(rows.last) + 1;
+        table.children.insert(position, row);
+      } else if (edit.kind == 'deleteRow') {
+        rows[edit.index].remove();
+      } else if (edit.kind == 'insertColumn' || edit.kind == 'deleteColumn') {
+        final grid = table.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'tblGrid')
+            .firstOrNull;
+        final columns = grid?.children
+                .whereType<XmlElement>()
+                .where((element) => element.localName == 'gridCol')
+                .toList() ??
+            const <XmlElement>[];
+        if (grid == null || columns.length != baseline.colWidthsEmu.length) {
+          throw const FormatException('Grade nativa da tabela divergente.');
+        }
+        if (edit.kind == 'insertColumn') {
+          final template = columns[edit.index == 0 ? 0 : edit.index - 1];
+          final column = XmlDocument.parse(template.toXmlString()).rootElement;
+          column.remove();
+          final position = edit.index < columns.length
+              ? grid.children.indexOf(columns[edit.index])
+              : grid.children.indexOf(columns.last) + 1;
+          grid.children.insert(position, column);
+        } else {
+          columns[edit.index].remove();
+        }
+        for (final row in rows) {
+          final cells = row.children
+              .whereType<XmlElement>()
+              .where((element) => element.localName == 'tc')
+              .toList();
+          if (cells.length != baseline.colWidthsEmu.length) {
+            throw const FormatException(
+                'Células nativas da tabela divergentes.');
+          }
+          if (edit.kind == 'insertColumn') {
+            final template = cells[edit.index == 0 ? 0 : edit.index - 1];
+            final cell = XmlDocument.parse(template.toXmlString()).rootElement;
+            cell.remove();
+            _removeClonedTableExtensions(cell);
+            _clearNativeTableCellText(cell);
+            final position = edit.index < cells.length
+                ? row.children.indexOf(cells[edit.index])
+                : row.children.indexOf(cells.last) + 1;
+            row.children.insert(position, cell);
+          } else {
+            cells[edit.index].remove();
+          }
+        }
+      }
+      baseline = baseline.copyWith(rows: nextRows, colWidthsEmu: nextWidths);
+    }
+    return baseline;
+  }
+
+  void _removeClonedTableExtensions(XmlElement node) {
+    for (final extension in node.descendants
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'extLst')
+        .toList()) {
+      extension.remove();
+    }
+  }
+
+  void _clearNativeTableCellText(XmlElement cell) {
+    final body = cell.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'txBody')
+        .firstOrNull;
+    if (body == null) return;
+    final paragraphs = body.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'p')
+        .toList();
+    if (paragraphs.isNotEmpty) {
+      for (final node in paragraphs.first.children
+          .whereType<XmlElement>()
+          .where(
+              (element) => const {'r', 'fld', 'br'}.contains(element.localName))
+          .toList()) {
+        node.remove();
+      }
+      for (final paragraph in paragraphs.skip(1)) {
+        paragraph.remove();
+      }
+      return;
+    }
+    final empty = XmlDocument.parse(
+            '<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>')
+        .rootElement;
+    empty.remove();
+    final ext = body.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'extLst')
+        .firstOrNull;
+    body.children.insert(
+        ext == null ? body.children.length : body.children.indexOf(ext), empty);
   }
 
   void _applyTableCellFill(

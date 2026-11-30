@@ -87,6 +87,17 @@ class PresentationLayer {
         'nativeSourceSlideIndex': nativeSourceSlideIndex,
         'groupIds': content.groupIds,
         'text': text,
+        'tableRowCount': switch (content) {
+          TableElement(:final rows) => rows.length,
+          _ => null,
+        },
+        'tableColumnCount': switch (content) {
+          TableElement(:final rows, :final colWidthsEmu) =>
+            colWidthsEmu.isNotEmpty
+                ? colWidthsEmu.length
+                : (rows.isEmpty ? 0 : rows.first.cells.length),
+          _ => null,
+        },
         'tableCells': switch (content) {
           TableElement(:final rows) => [
               for (var row = 0; row < rows.length; row++)

@@ -16,6 +16,107 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:xml/xml.dart';
 
 void main() {
+  test('inserts and deletes imported table rows without flattening cells', () {
+    final original = _pptx();
+    final creator = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    addTearDown(creator.dispose);
+    final creatorTools = PresentationTools(creator);
+    expect(
+        creatorTools.call('table.create', {
+          'slideId': creator.currentSlideId!,
+          'rows': 2,
+          'columns': 2,
+          'x': 100,
+          'y': 120,
+          'width': 400,
+          'height': 120,
+        })['ok'],
+        true);
+    final createdId = creator.currentSlide!.layers.last.id;
+    for (final (row, label) in [(0, 'Primeira'), (1, 'Segunda')]) {
+      expect(
+          creatorTools.call('table.fillEmptyCell', {
+            'slideId': creator.currentSlideId!,
+            'elementId': createdId,
+            'rowIndex': row,
+            'cellIndex': 0,
+            'text': label,
+          })['ok'],
+          true);
+      expect(
+          creatorTools.call('table.setCellFill', {
+            'slideId': creator.currentSlideId!,
+            'elementId': createdId,
+            'rowIndex': row,
+            'cellIndex': 0,
+            'color': row == 0 ? '#ABCDEF' : '#123456',
+          })['ok'],
+          true);
+    }
+    final first = PptxDocumentWriter()
+        .write(original: original, document: creator.document);
+    final editor = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(first)));
+    addTearDown(editor.dispose);
+    final tools = PresentationTools(editor);
+    final layer = editor.currentSlide!.layers
+        .singleWhere((item) => item.content is TableElement);
+    final target = {'slideId': editor.currentSlideId!, 'elementId': layer.id};
+    expect(tools.call('table.insertRow', {...target, 'index': 1})['ok'], true);
+    expect(
+        tools.call('table.fillEmptyCell', {
+          ...target,
+          'rowIndex': 1,
+          'cellIndex': 0,
+          'text': 'Inserida',
+        })['ok'],
+        true);
+    expect(tools.call('table.deleteRow', {...target, 'index': 0})['ok'], true);
+    expect(tools.call('table.insertRow', {...target, 'index': 2})['ok'], true);
+    expect(
+        tools.call('table.insertColumn', {...target, 'index': 2})['ok'], true);
+    expect(
+        tools.call('table.fillEmptyCell', {
+          ...target,
+          'rowIndex': 0,
+          'cellIndex': 2,
+          'text': 'Coluna',
+        })['ok'],
+        true);
+    expect(
+        tools.call('table.deleteColumn', {...target, 'index': 1})['ok'], true);
+    expect(
+        editor.currentSlide!.layers
+            .singleWhere((item) => item.id == layer.id)
+            .height,
+        closeTo(180, 0.01));
+    final project = PresentationProjectCodec().encode(editor.document);
+    final restored = PresentationProjectCodec().decode(project);
+    final restoredTable = restored.slides.single.layers
+        .singleWhere((item) => item.content is TableElement)
+        .content as TableElement;
+    expect(restoredTable.structureEdits, hasLength(5));
+    final output =
+        PptxDocumentWriter().write(original: first, document: restored);
+    PptxOutputValidator().validate(output, expectedSlides: 1);
+    final parsed = PptxParser().parse(output);
+    final table =
+        parsed.slides.single.elements.whereType<TableElement>().single;
+    expect(table.rows, hasLength(3));
+    expect(
+        table.rows[0].cells[0].paragraphs.single.runs.single.text, 'Inserida');
+    expect(
+        table.rows[1].cells[0].paragraphs.single.runs.single.text, 'Segunda');
+    expect(table.rows[2].cells[0].paragraphs.single.runs, isEmpty);
+    expect(table.rows[0].cells[1].paragraphs.single.runs.single.text, 'Coluna');
+    expect((table.rows[0].cells[0].fill as SolidFill).color.toARGB32(),
+        0xffabcdef);
+    expect((table.rows[1].cells[0].fill as SolidFill).color.toARGB32(),
+        0xff123456);
+    expect(table.rows.every((row) => row.cells.length == 2), true);
+  });
+
   test('changes one imported table cell fill and keeps adjacent native XML',
       () {
     final base = _pptx();

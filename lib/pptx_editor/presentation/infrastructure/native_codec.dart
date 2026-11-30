@@ -116,6 +116,12 @@ Object? encodeNative(Object? value) {
         ..._frame(value),
         'rows': value.rows,
         'colWidthsEmu': value.colWidthsEmu,
+        'structureEdits': value.structureEdits,
+      },
+    TableStructureEdit() => {
+        'type': 'TableStructureEdit',
+        'kind': value.kind,
+        'index': value.index,
       },
     ChartElement() => {
         'type': 'ChartElement',
@@ -619,6 +625,11 @@ Object decodeNative(Object? value) {
         effects: _o<ShapeEffects>(m['effects']),
         rows: _list<SlideTableRow>(m['rows']),
         colWidthsEmu: _doubles(m['colWidthsEmu']),
+        structureEdits: _list<TableStructureEdit>(m['structureEdits']),
+      ),
+    'TableStructureEdit' => TableStructureEdit(
+        m['kind'] as String,
+        _i(m['index'], 0),
       ),
     'ChartElement' => ChartElement(
         xEmu: _d(m['xEmu'], 0),

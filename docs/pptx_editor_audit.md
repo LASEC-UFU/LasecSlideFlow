@@ -48,6 +48,13 @@ inserção em PPTX real sem remover os objetos existentes.
 O painel de propriedades e o agente alteram a cor e a opacidade de cada célula.
 Em tabelas importadas, o gravador modifica somente o preenchimento local de
 `a:tcPr`, conservando texto, margens e XML das células vizinhas.
+O painel e o agente também inserem e excluem linhas sem transformar a tabela em
+imagem: o projeto registra as operações e o gravador as aplica aos nós `a:tr`
+da tabela original. Células mescladas impedem a mudança estrutural até que o
+editor implemente a atualização segura da mesclagem.
+O mesmo fluxo insere e exclui colunas, atualizando `a:tblGrid` e as células de
+cada linha. O projeto mantém a sequência de mudanças estruturais para que
+uma tabela editada continue exportável após salvar e reabrir o projeto.
 
 Grupos importados agora mantêm o ID nativo de cada filho e os IDs ancestrais
 separados. Texto e geometria dos filhos podem ser gravados no `p:grpSp` sem

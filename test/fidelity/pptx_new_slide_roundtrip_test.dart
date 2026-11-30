@@ -59,6 +59,42 @@ void main() {
     expect(table.rows.first.cells, hasLength(2));
     expect(table.rows.first.cells.first.paragraphs.first.runs.first.text,
         'Teste nativo');
+    final secondBus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(reopened));
+    addTearDown(secondBus.dispose);
+    final secondTools = PresentationTools(secondBus);
+    final reopenedLayer = secondBus.document.slides.first.layers
+        .lastWhere((layer) => layer.content is TableElement);
+    final target = {
+      'slideId': secondBus.document.slides.first.id,
+      'elementId': reopenedLayer.id,
+    };
+    expect(secondTools.call('table.insertRow', {...target, 'index': 1})['ok'],
+        true);
+    expect(
+        secondTools.call('table.insertColumn', {...target, 'index': 1})['ok'],
+        true);
+    expect(
+        secondTools.call('table.fillEmptyCell', {
+          ...target,
+          'rowIndex': 1,
+          'cellIndex': 1,
+          'text': 'Estrutura',
+        })['ok'],
+        true);
+    final secondOutput = PptxDocumentWriter()
+        .write(original: output, document: secondBus.document);
+    PptxOutputValidator()
+        .validate(secondOutput, expectedSlides: source.slides.length);
+    final secondReopened = PptxParser().parse(secondOutput);
+    expect(secondReopened.slides.first.elements.length,
+        source.slides.first.elements.length + 1);
+    final editedTable =
+        secondReopened.slides.first.elements.whereType<TableElement>().last;
+    expect(editedTable.rows, hasLength(4));
+    expect(editedTable.rows.first.cells, hasLength(3));
+    expect(editedTable.rows[1].cells[1].paragraphs.first.runs.first.text,
+        'Estrutura');
   });
 
   test('roundtrips an editable image shadow in a real PPTX', () {

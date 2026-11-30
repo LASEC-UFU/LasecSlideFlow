@@ -36,6 +36,34 @@ void main() {
     final table = bus.currentSlide!.layers.single.content as TableElement;
     expect(table.rows, hasLength(2));
     expect(table.rows.first.cells, hasLength(4));
+    bus.selectElements([bus.currentSlide!.layers.single.id]);
+    await tester.pumpAndSettle();
+    final insertRow = find.text('Inserir linha abaixo').first;
+    await tester.ensureVisible(insertRow);
+    await tester.tap(insertRow);
+    await tester.pumpAndSettle();
+    expect((bus.currentSlide!.layers.single.content as TableElement).rows,
+        hasLength(3));
+    final deleteRow = find.text('Excluir linha').first;
+    await tester.ensureVisible(deleteRow);
+    await tester.tap(deleteRow);
+    await tester.pumpAndSettle();
+    expect((bus.currentSlide!.layers.single.content as TableElement).rows,
+        hasLength(2));
+    final insertColumn = find.text('Inserir coluna à direita').first;
+    await tester.ensureVisible(insertColumn);
+    await tester.tap(insertColumn);
+    await tester.pumpAndSettle();
+    expect(
+        (bus.currentSlide!.layers.single.content as TableElement).colWidthsEmu,
+        hasLength(5));
+    final deleteColumn = find.text('Excluir coluna').first;
+    await tester.ensureVisible(deleteColumn);
+    await tester.tap(deleteColumn);
+    await tester.pumpAndSettle();
+    expect(
+        (bus.currentSlide!.layers.single.content as TableElement).colWidthsEmu,
+        hasLength(4));
   });
 
   testWidgets('table cell panel edits a native text run', (tester) async {
