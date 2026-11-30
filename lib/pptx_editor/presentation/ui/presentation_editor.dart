@@ -73,6 +73,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
   late String _sourceName = widget.sourceName;
   String? _preferredAudienceDisplayId;
   Offset? _dragStart;
+  Set<String>? _dragTargetIds;
   Offset? _pointerStart;
   Offset? _selectionStart;
   Offset? _selectionEnd;
@@ -113,15 +114,47 @@ class _PresentationEditorState extends State<PresentationEditor> {
       HardwareKeyboard.instance.isShiftPressed ||
       HardwareKeyboard.instance.isControlPressed;
 
-  void _selectLayer(String id, {bool preserveForDrag = false}) {
+  Set<String> _selectionForLayer(String id, {bool forceChild = false}) {
+    final slide = bus.currentSlide;
+    final layer = slide?.layers.where((item) => item.id == id).firstOrNull;
+    if (layer == null ||
+        forceChild ||
+        HardwareKeyboard.instance.isAltPressed ||
+        layer.content.groupIds.isEmpty) {
+      return {id};
+    }
+    final outerGroupId = layer.content.groupIds.last;
+    return slide!.layers
+        .where((item) => item.content.groupIds.contains(outerGroupId))
+        .map((item) => item.id)
+        .toSet();
+  }
+
+  bool _canDragLayer(PresentationLayer layer) {
+    if (layer.locked) return false;
+    if (HardwareKeyboard.instance.isAltPressed ||
+        layer.content.groupIds.isEmpty) {
+      return true;
+    }
+    final members = _selectionForLayer(layer.id);
+    return !(bus.currentSlide?.layers
+            .any((item) => members.contains(item.id) && item.locked) ??
+        false);
+  }
+
+  void _selectLayer(String id, {bool forceChild = false}) {
     final ids = bus.selection.toSet();
-    if (preserveForDrag && ids.contains(id)) return;
+    final target = _selectionForLayer(id, forceChild: forceChild);
     if (_extendSelection) {
-      if (!ids.add(id)) ids.remove(id);
+      if (ids.containsAll(target)) {
+        ids.removeAll(target);
+      } else {
+        ids.addAll(target);
+      }
     } else {
       ids
         ..clear()
-        ..add(id);
+        ..addAll(target);
     }
     _call('element.selectMany', {'elementIds': ids.toList()});
   }
@@ -1630,6 +1663,25 @@ class _PresentationEditorState extends State<PresentationEditor> {
     return slide.layers.where((l) => bus.selection.contains(l.id)).firstOrNull;
   }
 
+  List<PresentationLayer> get _selectedGroupMembers {
+    final selected = _selectedLayer;
+    final slide = bus.currentSlide;
+    if (selected == null ||
+        slide == null ||
+        selected.content.groupIds.isEmpty) {
+      return const [];
+    }
+    final outerId = selected.content.groupIds.last;
+    final members = slide.layers
+        .where((layer) => layer.content.groupIds.contains(outerId))
+        .toList();
+    return members.length > 1 &&
+            members.length == bus.selection.length &&
+            members.every((layer) => bus.selection.contains(layer.id))
+        ? members
+        : const [];
+  }
+
   Widget _thumbnails() {
     final slides = bus.document.slides;
     final p = bus.document.source;
@@ -1828,7 +1880,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         for (final layer in slide.layers.where((layer) => layer.visible)) {
           final bounds =
               Rect.fromLTWH(layer.x, layer.y, layer.width, layer.height);
-          if (area.overlaps(bounds)) ids.add(layer.id);
+          if (area.overlaps(bounds)) ids.addAll(_selectionForLayer(layer.id));
         }
         _call('element.selectMany', {'elementIds': ids.toList()});
       },
@@ -2049,6 +2101,28 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ),
       );
     }
+    final groupMembers = _selectedGroupMembers;
+    if (groupMembers.length > 1) {
+      return ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Text('Grupo com ${groupMembers.length} objetos',
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(groupMembers.any((member) => member.locked)
+              ? 'Desbloqueie todos os membros para mover o grupo. '
+                  'Use Alt+clique no slide ou escolha um objeto abaixo para editá-lo.'
+              : 'Arraste qualquer membro para mover o grupo. '
+                  'Use Alt+clique no slide ou escolha um objeto abaixo para editá-lo.'),
+          const SizedBox(height: 8),
+          for (final member in groupMembers)
+            OutlinedButton(
+              onPressed: () => _selectLayer(member.id, forceChild: true),
+              child: Text('Editar: ${member.label}'),
+            ),
+        ],
+      );
+    }
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       children: [_properties(layer)],
@@ -2157,7 +2231,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Widget _layer(PresentationLayer layer, int index) {
     final p = bus.document.source;
-    final selected = bus.selection.contains(layer.id);
+    final selected =
+        _dragTargetIds?.contains(layer.id) ?? bus.selection.contains(layer.id);
     final visual = selected && !layer.locked && _dragStart != null
         ? layer.copyWith(
             x: layer.x + _dragDelta.dx,
@@ -2200,10 +2275,21 @@ class _PresentationEditorState extends State<PresentationEditor> {
               onPanStart: layer.locked
                   ? null
                   : (details) {
-                      _selectLayer(layer.id, preserveForDrag: true);
+                      if (!_canDragLayer(layer)) {
+                        _pointerStart = null;
+                        return;
+                      }
+                      final target = _selectionForLayer(layer.id);
+                      final current = bus.selection.toSet();
+                      final dragIds = HardwareKeyboard.instance.isAltPressed
+                          ? target
+                          : current.containsAll(target)
+                              ? current
+                              : target;
                       final box = _canvasSpaceKey.currentContext!
                           .findRenderObject() as RenderBox;
                       setState(() {
+                        _dragTargetIds = dragIds;
                         _pointerStart ??=
                             box.globalToLocal(details.globalPosition);
                         _dragStart = Offset(layer.x, layer.y);
@@ -2213,6 +2299,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               onPanUpdate: layer.locked
                   ? null
                   : (details) {
+                      if (_dragStart == null) return;
                       final box = _canvasSpaceKey.currentContext!
                           .findRenderObject() as RenderBox;
                       setState(() {
@@ -2223,13 +2310,19 @@ class _PresentationEditorState extends State<PresentationEditor> {
               onPanEnd: layer.locked
                   ? null
                   : (_) {
-                      if (_dragStart == null) return;
+                      if (_dragStart == null) {
+                        _pointerStart = null;
+                        return;
+                      }
                       final delta = _dragDelta;
+                      final ids = _dragTargetIds?.toList() ?? [layer.id];
                       setState(() {
                         _dragStart = null;
+                        _dragTargetIds = null;
                         _pointerStart = null;
                         _dragDelta = Offset.zero;
                       });
+                      _call('element.selectMany', {'elementIds': ids});
                       if (delta != Offset.zero) {
                         _call('element.moveSelection', {
                           'dx': delta.dx,
@@ -2239,6 +2332,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                     },
               onPanCancel: () => setState(() {
                 _dragStart = null;
+                _dragTargetIds = null;
                 _pointerStart = null;
                 _dragDelta = Offset.zero;
               }),

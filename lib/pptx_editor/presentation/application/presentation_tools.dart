@@ -474,6 +474,18 @@ class PresentationTools {
             throw const CommandFailure('invalid_selection',
                 'Selecione ao menos um objeto para mover.');
           }
+          for (final layer in slide.layers.where((item) =>
+              selected.contains(item.id) && item.content.groupIds.isNotEmpty)) {
+            final groupId = layer.content.groupIds.last;
+            final members = slide.layers
+                .where((item) => item.content.groupIds.contains(groupId))
+                .toList();
+            if (members.every((item) => selected.contains(item.id)) &&
+                members.any((item) => item.locked)) {
+              throw const CommandFailure('locked',
+                  'Desbloqueie todos os membros do grupo para movê-lo.');
+            }
+          }
           final movable = slide.layers
               .where((layer) => selected.contains(layer.id) && !layer.locked)
               .toList();

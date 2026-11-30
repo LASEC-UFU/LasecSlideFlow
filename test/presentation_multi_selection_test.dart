@@ -263,6 +263,35 @@ void main() {
         .map((layer) => layer.content.groupIds.single)
         .toSet();
     expect(groupIds, hasLength(1));
+    bus.selectElements(const []);
+    await tester.pumpAndSettle();
+    await tester.tapAt(point(150, 150));
+    await tester.pumpAndSettle();
+    expect(bus.selection.length, 2);
+    expect(find.text('Grupo com 2 objetos'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.tapAt(point(150, 150));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+    expect(bus.selection.length, 1);
+    final groupOldX = bus.currentSlide!.layers.map((layer) => layer.x).toList();
+    final groupGesture = await tester.startGesture(point(150, 150));
+    await groupGesture.moveBy(const Offset(25, 0));
+    await tester.pump();
+    await groupGesture.moveBy(const Offset(25, 0));
+    await tester.pump();
+    await groupGesture.moveBy(const Offset(25, 0));
+    await tester.pump();
+    await groupGesture.up();
+    await tester.pumpAndSettle();
+    expect(bus.selection.length, 2);
+    final groupMovedX =
+        bus.currentSlide!.layers.map((layer) => layer.x).toList();
+    expect(groupMovedX[0], greaterThan(groupOldX[0]));
+    expect(groupMovedX[1] - groupOldX[1],
+        closeTo(groupMovedX[0] - groupOldX[0], 0.1));
+    bus.undo();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Desagrupar'));
     await tester.pumpAndSettle();
     expect(

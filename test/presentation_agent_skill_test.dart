@@ -90,6 +90,20 @@ void main() {
             .every((layer) => layer.content.groupIds.isEmpty),
         true);
     bus.redo();
+    expect(
+        tools.call('element.setLocked', {
+          'slideId': bus.currentSlideId!,
+          'elementId': 'b',
+          'locked': true,
+        })['ok'],
+        true);
+    expect(
+        tools.call('element.moveSelection', {
+          'dx': 10,
+          'dy': 0,
+        })['code'],
+        'locked');
+    bus.undo();
     expect(tools.call('element.ungroupSelection', {})['ok'], true);
     expect(
         bus.currentSlide!.layers

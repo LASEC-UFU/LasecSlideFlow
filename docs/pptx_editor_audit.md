@@ -49,8 +49,9 @@ apresentação. A interface e o agente agora agrupam objetos ainda sem grupo em
 um novo `p:grpSp` e desagrupam grupos simples importados, preservando a posição
 após salvar e reabrir. Grupos aninhados, grupos com objetos não reconhecidos e
 desagrupamento de grupos com animação nativa ainda exigem tratamento específico.
-A manipulação visual de um grupo inteiro com um único controle também permanece
-pendente.
+Um clique e arraste seleciona e move o grupo inteiro; Alt+clique ou o painel
+permitem editar um filho. Redimensionamento e rotação do grupo como unidade
+continuam pendentes.
 
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.
