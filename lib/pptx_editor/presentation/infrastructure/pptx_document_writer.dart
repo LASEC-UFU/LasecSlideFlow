@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/material.dart' show Color;
+import 'package:flutter/material.dart' show Color, TextAlign;
 import 'package:path/path.dart' as path_util;
 import 'package:xml/xml.dart';
 
@@ -34,7 +34,8 @@ class PptxDocumentWriter {
     final additions = <String, Uint8List>{};
     final importedSlides =
         PresentationDocument.fromPresentation(document.source).slides;
-    final slidePaths = _writeSlideOrder(source, document, replacements);
+    final (slidePaths, originalSlidePaths) =
+        _writeSlideOrder(source, document, replacements);
     for (var slidePosition = 0;
         slidePosition < document.slides.length;
         slidePosition++) {
@@ -72,6 +73,64 @@ class PptxDocumentWriter {
       var nextRelationId = _nextRelationId(rels);
       for (final layer in slide.layers) {
         final id = layer.content.shapeId;
+        final nativeSourceIndex = layer.nativeSourceSlideIndex;
+        if (nativeSourceIndex != null && id > 0) {
+          if (nativeSourceIndex < 0 ||
+              nativeSourceIndex >= originalSlidePaths.length ||
+              tree == null) {
+            throw const FormatException(
+                'Origem nativa do objeto copiado inválida.');
+          }
+          final assignedId = nextShapeId++;
+          final (clone, nextId) = _cloneNativeObject(
+            source,
+            originalSlidePaths[nativeSourceIndex],
+            path,
+            id,
+            assignedId,
+            rels,
+            nextRelationId,
+          );
+          nextRelationId = nextId;
+          tree.children.add(clone);
+          assignedIds[layer.id] = assignedId;
+          _applyGeometry(clone, layer, document.source);
+          _applyVisibility(clone, layer);
+          final originalContent = document
+              .source.slides[nativeSourceIndex].elements
+              .where((element) => element.shapeId == id)
+              .firstOrNull;
+          if (layer.content case ImageElement image) {
+            final previous =
+                originalContent is ImageElement ? originalContent : null;
+            if (!listEquals(image.imageBytes, previous?.imageBytes) ||
+                image.mimeType != previous?.mimeType) {
+              final bytes = image.imageBytes;
+              final blip = _descendants(clone, 'blip').firstOrNull;
+              if (bytes == null || bytes.isEmpty || blip == null) {
+                throw UnsupportedError(
+                    'Não foi possível copiar a mídia editada desta imagem PPTX.');
+              }
+              final extension = _imageExtension(image.mimeType);
+              final mediaPath = _nextMediaPath(source, additions, extension);
+              final relationId = 'rId${nextRelationId++}';
+              additions[mediaPath] = bytes;
+              rels.rootElement.children.add(_relationship(
+                  relationId, '../media/${mediaPath.split('/').last}'));
+              blip.setAttribute('r:embed', relationId);
+              blip.removeAttribute('r:link');
+            }
+          }
+          _applyContent(clone, layer.content, originalContent: originalContent);
+          nextRelationId = _applyRunHyperlinks(
+              clone, layer.content, originalContent, rels, nextRelationId);
+          _applyTextLayout(clone, layer.content, originalContent);
+          _applyImageCrop(clone, layer.content, originalContent);
+          _applyImageAlpha(clone, layer.content, originalContent);
+          _applyShapeFill(clone, layer.content, originalContent);
+          _applyOutline(clone, layer.content, originalContent);
+          continue;
+        }
         if (id <= 0) {
           final inherited = slide.source.index >= 0 &&
               slide.source.elements.any((element) =>
@@ -83,14 +142,15 @@ class PptxDocumentWriter {
           // never rasterised merely because they were created in SlideFlow.
           if (tree != null && layer.content is ShapeElement) {
             final assignedId = nextShapeId++;
-            tree.children.add(
-              _newShape(
-                layer,
-                layer.content as ShapeElement,
-                assignedId,
-                document.source,
-              ),
+            final newShape = _newShape(
+              layer,
+              layer.content as ShapeElement,
+              assignedId,
+              document.source,
             );
+            tree.children.add(newShape);
+            nextRelationId = _applyRunHyperlinks(
+                newShape, layer.content, null, rels, nextRelationId);
             assignedIds[layer.id] = assignedId;
           } else if (tree != null && layer.content is ImageElement) {
             final image = layer.content as ImageElement;
@@ -160,6 +220,9 @@ class PptxDocumentWriter {
           }
         }
         _applyContent(node, layer.content, originalContent: originalContent);
+        nextRelationId = _applyRunHyperlinks(
+            node, layer.content, originalContent, rels, nextRelationId);
+        _applyTextLayout(node, layer.content, originalContent);
         _applyImageCrop(node, layer.content, originalContent);
         _applyImageAlpha(node, layer.content, originalContent);
         _applyShapeFill(node, layer.content, originalContent);
@@ -176,8 +239,10 @@ class PptxDocumentWriter {
           assignedIds[layer.id] = id;
         }
       }
-      final retainedIds =
-          slide.layers.map((layer) => layer.content.shapeId).toSet();
+      final retainedIds = slide.layers
+          .where((layer) => layer.nativeSourceSlideIndex == null)
+          .map((layer) => layer.content.shapeId)
+          .toSet();
       for (final originalElement in slide.source.elements) {
         final id = originalElement.shapeId;
         if (id > 0 && !retainedIds.contains(id)) {
@@ -301,8 +366,8 @@ class PptxDocumentWriter {
     return Uint8List.fromList(ZipEncoder().encodeBytes(output));
   }
 
-  List<String> _writeSlideOrder(Archive source, PresentationDocument document,
-      Map<String, Uint8List> replacements) {
+  (List<String>, List<String>) _writeSlideOrder(Archive source,
+      PresentationDocument document, Map<String, Uint8List> replacements) {
     const path = 'ppt/presentation.xml';
     final file =
         source.files.where((f) => f.isFile && f.name == path).firstOrNull;
@@ -421,7 +486,7 @@ class PptxDocumentWriter {
         Uint8List.fromList(utf8.encode(xml.toXmlString(pretty: false)));
     replacements[relsPath] =
         Uint8List.fromList(utf8.encode(rels.toXmlString(pretty: false)));
-    return orderedPaths;
+    return (orderedPaths, slidePaths);
   }
 
   void _cloneSlide(Archive source, String originalPath, String newPath,
@@ -579,6 +644,93 @@ class PptxDocumentWriter {
     return element;
   }
 
+  (XmlElement, int) _cloneNativeObject(
+    Archive source,
+    String sourceSlidePath,
+    String targetSlidePath,
+    int sourceShapeId,
+    int targetShapeId,
+    XmlDocument targetRels,
+    int nextRelationId,
+  ) {
+    final slideFile = source.files
+        .where((file) => file.isFile && file.name == sourceSlidePath)
+        .firstOrNull;
+    if (slideFile == null) {
+      throw FormatException('Slide de origem ausente: $sourceSlidePath');
+    }
+    final sourceXml = XmlDocument.parse(
+        utf8.decode(slideFile.content as List<int>, allowMalformed: true));
+    final node = _shape(sourceXml, sourceShapeId);
+    if (node == null) {
+      throw FormatException('Objeto nativo ausente: $sourceShapeId');
+    }
+    final clone =
+        XmlDocument.parse(node.toXmlString(pretty: false)).rootElement;
+    clone.remove();
+    _descendants(clone, 'cNvPr').first.setAttribute('id', '$targetShapeId');
+
+    final sourceRelsPath =
+        '${path_util.posix.dirname(sourceSlidePath)}/_rels/${path_util.posix.basename(sourceSlidePath)}.rels';
+    final sourceRelsFile = source.files
+        .where((file) => file.isFile && file.name == sourceRelsPath)
+        .firstOrNull;
+    final sourceRels = sourceRelsFile == null
+        ? null
+        : XmlDocument.parse(utf8.decode(sourceRelsFile.content as List<int>));
+    final copiedIds = <String, String>{};
+    for (final element in <XmlElement>[
+      clone,
+      ...clone.descendants.whereType<XmlElement>(),
+    ]) {
+      for (final attribute in element.attributes.toList()) {
+        if (attribute.name.namespaceUri !=
+                'http://schemas.openxmlformats.org/officeDocument/2006/relationships' &&
+            attribute.name.prefix != 'r') {
+          continue;
+        }
+        final oldId = attribute.value;
+        var newId = copiedIds[oldId];
+        if (newId == null) {
+          final relation = sourceRels == null
+              ? null
+              : _descendants(sourceRels, 'Relationship')
+                  .where((entry) => entry.getAttribute('Id') == oldId)
+                  .firstOrNull;
+          if (relation == null) {
+            throw FormatException('Relação nativa ausente: $oldId');
+          }
+          newId = 'rId${nextRelationId++}';
+          final copied = XmlDocument.parse(relation.toXmlString(pretty: false))
+              .rootElement;
+          copied.remove();
+          copied.setAttribute('Id', newId);
+          final target = relation.getAttribute('Target');
+          if (target == null) {
+            throw FormatException('Destino de relação ausente: $oldId');
+          }
+          if (relation.getAttribute('TargetMode') != 'External') {
+            final hash = target.indexOf('#');
+            final part = hash < 0 ? target : target.substring(0, hash);
+            final suffix = hash < 0 ? '' : target.substring(hash);
+            final absolute = part.startsWith('/')
+                ? path_util.posix.normalize(part.substring(1))
+                : path_util.posix.normalize(path_util.posix
+                    .join(path_util.posix.dirname(sourceSlidePath), part));
+            copied.setAttribute(
+              'Target',
+              '${path_util.posix.relative(absolute, from: path_util.posix.dirname(targetSlidePath))}$suffix',
+            );
+          }
+          targetRels.rootElement.children.add(copied);
+          copiedIds[oldId] = newId;
+        }
+        element.setAttribute(attribute.name.toString(), newId);
+      }
+    }
+    return (clone, nextRelationId);
+  }
+
   XmlElement? _shape(XmlDocument document, int id) {
     for (final element in document.descendants.whereType<XmlElement>().where(
         (element) => const {'sp', 'pic', 'cxnSp', 'graphicFrame'}
@@ -655,7 +807,7 @@ class PptxDocumentWriter {
         : '''<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
 <p:nvSpPr><p:cNvPr id="$id" name="SlideFlow shape $id"${layer.visible ? '' : ' hidden="1"'}/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
 <p:spPr><a:xfrm$rotation$flips><a:off x="${(layer.x * scale).round()}" y="${(layer.y * scale).round()}"/><a:ext cx="${(layer.width * scale).round()}" cy="${(layer.height * scale).round()}"/></a:xfrm><a:prstGeom prst="$geometry"><a:avLst/></a:prstGeom>$fill$line</p:spPr>
-<p:txBody><a:bodyPr/><a:lstStyle/>$paragraphs</p:txBody></p:sp>''';
+<p:txBody>${_bodyPrXml(shape.bodyProps)}<a:lstStyle/>$paragraphs</p:txBody></p:sp>''';
     final fragment = XmlDocument.parse(xml);
     final element = fragment.rootElement;
     element.remove();
@@ -795,7 +947,85 @@ class PptxDocumentWriter {
           : '<a:solidFill><a:srgbClr val="${_rgb(props.color!)}"/></a:solidFill>';
       return '<a:r><a:rPr$size$bold$italic$underline$strike>$font$color</a:rPr><a:t>${_escape(run.text)}</a:t></a:r>';
     }).join();
-    return '<a:p>$runs</a:p>';
+    return '<a:p>${_paragraphPropertiesXml(paragraph.props)}$runs</a:p>';
+  }
+
+  String _paragraphPropertiesXml(ParagraphProperties props) {
+    final alignment = _alignmentToken(props);
+    final attributes = StringBuffer(' algn="$alignment" lvl="${props.level}"');
+    if (props.marLeftEmu != null) {
+      attributes.write(' marL="${props.marLeftEmu!.round()}"');
+    }
+    if (props.indentEmu != null) {
+      attributes.write(' indent="${props.indentEmu!.round()}"');
+    }
+    final children = StringBuffer()
+      ..write(_spacingXml('lnSpc', props.lineSpacingPt, props.lineSpacingPct))
+      ..write(_spacingXml('spcBef', props.spaceBeforePt, props.spaceBeforePct))
+      ..write(_spacingXml('spcAft', props.spaceAfterPt, props.spaceAfterPct))
+      ..write(_bulletXml(props.bullet));
+    return '<a:pPr$attributes>$children</a:pPr>';
+  }
+
+  String _alignmentToken(ParagraphProperties props) =>
+      switch (props.alignment) {
+        TextAlign.left => 'l',
+        TextAlign.center => 'ctr',
+        TextAlign.right => 'r',
+        TextAlign.justify => props.distributed ? 'dist' : 'just',
+        _ => 'l',
+      };
+
+  String _spacingXml(String tag, double? pt, double? pct) {
+    if (pt != null) {
+      return '<a:$tag><a:spcPts val="${(pt * 100).round()}"/></a:$tag>';
+    }
+    if (pct != null) {
+      return '<a:$tag><a:spcPct val="${(pct * 1000).round()}"/></a:$tag>';
+    }
+    return '';
+  }
+
+  String _bulletXml(BulletSpec? bullet) {
+    if (bullet == null) return '<a:buNone/>';
+    if (bullet.imageBytes != null) {
+      throw UnsupportedError(
+          'Marcadores de imagem exigem uma relação de mídia nativa.');
+    }
+    final result = StringBuffer();
+    if (bullet.color != null) {
+      result.write(
+          '<a:buClr><a:srgbClr val="${_rgb(bullet.color!)}"/></a:buClr>');
+    }
+    if (bullet.sizePts != null) {
+      result.write('<a:buSzPts val="${(bullet.sizePts! * 100).round()}"/>');
+    } else if (bullet.sizePct != null) {
+      result.write('<a:buSzPct val="${(bullet.sizePct! * 1000).round()}"/>');
+    }
+    if (bullet.fontFamily != null) {
+      result.write('<a:buFont typeface="${_escape(bullet.fontFamily!)}"/>');
+    }
+    if (bullet.isAutoNum) {
+      result.write(
+          '<a:buAutoNum type="${_escape(bullet.autoNumScheme ?? 'arabicPeriod')}" '
+          'startAt="${bullet.startAt}"/>');
+    } else {
+      result.write('<a:buChar char="${_escape(bullet.char ?? '•')}"/>');
+    }
+    return result.toString();
+  }
+
+  String _bodyPrXml(TextBodyProperties props) {
+    final anchor = switch (props.vertAlign) {
+      VerticalAlignment.top => 't',
+      VerticalAlignment.middle => 'ctr',
+      VerticalAlignment.bottom => 'b',
+    };
+    return '<a:bodyPr anchor="$anchor" wrap="${props.wordWrap ? 'square' : 'none'}" '
+        'lIns="${props.insetLeftEmu.round()}" '
+        'rIns="${props.insetRightEmu.round()}" '
+        'tIns="${props.insetTopEmu.round()}" '
+        'bIns="${props.insetBottomEmu.round()}"/>';
   }
 
   String _rgb(Color color) => (color.toARGB32() & 0x00ffffff)
@@ -1504,8 +1734,7 @@ class PptxDocumentWriter {
     }
     if (content is! ShapeElement) return;
     if (originalContent is ShapeElement &&
-        jsonEncode(encodeNative(originalContent.paragraphs)) ==
-            jsonEncode(encodeNative(content.paragraphs))) {
+        _sameTextRuns(originalContent.paragraphs, content.paragraphs)) {
       return;
     }
     var body = _descendants(node, 'txBody').firstOrNull;
@@ -1537,6 +1766,325 @@ class PptxDocumentWriter {
     }
   }
 
+  int _applyRunHyperlinks(XmlElement node, SlideElement content,
+      SlideElement? originalContent, XmlDocument rels, int nextRelationId) {
+    if (content is! ShapeElement) return nextRelationId;
+    final before = originalContent is ShapeElement
+        ? originalContent.paragraphs
+        : const <TextParagraph>[];
+    final body = _descendants(node, 'txBody').firstOrNull;
+    final xmlParagraphs = body?.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'p')
+            .toList() ??
+        const <XmlElement>[];
+    for (var p = 0; p < content.paragraphs.length; p++) {
+      final runs = content.paragraphs[p].runs;
+      final oldRuns = p < before.length ? before[p].runs : const <TextRun>[];
+      if (p >= xmlParagraphs.length) {
+        if (runs.any((run) => run.props.hyperlinkTarget != null)) {
+          throw const FormatException('Trechos de texto ausentes no PPTX.');
+        }
+        continue;
+      }
+      final xmlRuns = xmlParagraphs[p]
+          .children
+          .whereType<XmlElement>()
+          .where(
+              (element) => const {'r', 'fld', 'br'}.contains(element.localName))
+          .toList();
+      for (var r = 0; r < runs.length; r++) {
+        final current = runs[r].props;
+        final old = r < oldRuns.length ? oldRuns[r].props : null;
+        if (old == null &&
+            !current.hyperlink &&
+            current.hyperlinkTarget == null) {
+          continue;
+        }
+        if (current.hyperlink == old?.hyperlink &&
+            current.hyperlinkTarget == old?.hyperlinkTarget) {
+          continue;
+        }
+        if (r >= xmlRuns.length) {
+          throw const FormatException('Trecho de texto ausente no PPTX.');
+        }
+        final run = xmlRuns[r];
+        var props = run.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'rPr')
+            .firstOrNull;
+        if (props == null) {
+          props = XmlDocument.parse(
+                  '<a:rPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>')
+              .rootElement;
+          props.remove();
+          run.children.insert(0, props);
+        }
+        for (final link in props.children
+            .whereType<XmlElement>()
+            .where((element) => element.localName == 'hlinkClick')
+            .toList()) {
+          link.remove();
+        }
+        final target = current.hyperlinkTarget;
+        if (target == null || target.isEmpty) continue;
+        final id = 'rId${nextRelationId++}';
+        final relation = XmlDocument.parse(
+                '<Relationship xmlns="http://schemas.openxmlformats.org/package/2006/relationships" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" TargetMode="External"/>')
+            .rootElement;
+        relation.remove();
+        relation.setAttribute('Id', id);
+        relation.setAttribute('Target', target);
+        rels.rootElement.children.add(relation);
+        final link = XmlDocument.parse(
+                '<a:hlinkClick xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/>')
+            .rootElement;
+        link.remove();
+        link.setAttribute('r:id', id);
+        props.children.add(link);
+      }
+    }
+    return nextRelationId;
+  }
+
+  bool _sameTextRuns(List<TextParagraph> before, List<TextParagraph> after) {
+    if (before.length != after.length) return false;
+    for (var index = 0; index < before.length; index++) {
+      final beforeRuns = before[index].runs;
+      final afterRuns = after[index].runs;
+      if (beforeRuns.length != afterRuns.length ||
+          jsonEncode(encodeNative(before[index].endProps)) !=
+              jsonEncode(encodeNative(after[index].endProps))) {
+        return false;
+      }
+      for (var r = 0; r < beforeRuns.length; r++) {
+        if (beforeRuns[r].text != afterRuns[r].text ||
+            jsonEncode(_runStyleWithoutHyperlink(beforeRuns[r].props)) !=
+                jsonEncode(_runStyleWithoutHyperlink(afterRuns[r].props))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  Map<String, Object?> _runStyleWithoutHyperlink(RunProperties props) =>
+      Map<String, Object?>.from(encodeNative(props) as Map<String, Object?>)
+        ..remove('hyperlink')
+        ..remove('hyperlinkTarget');
+
+  bool _paragraphLayoutEqual(
+          ParagraphProperties current, ParagraphProperties old) =>
+      current.alignment == old.alignment &&
+      current.distributed == old.distributed &&
+      current.level == old.level &&
+      current.marLeftEmu == old.marLeftEmu &&
+      current.indentEmu == old.indentEmu &&
+      current.spaceBeforePt == old.spaceBeforePt &&
+      current.spaceBeforePct == old.spaceBeforePct &&
+      current.spaceAfterPt == old.spaceAfterPt &&
+      current.spaceAfterPct == old.spaceAfterPct &&
+      current.lineSpacingPt == old.lineSpacingPt &&
+      current.lineSpacingPct == old.lineSpacingPct &&
+      jsonEncode(encodeNative(current.bullet)) ==
+          jsonEncode(encodeNative(old.bullet));
+
+  void _applyTextLayout(
+      XmlElement node, SlideElement content, SlideElement? original) {
+    if (content is! ShapeElement) return;
+    final before = original is ShapeElement ? original : null;
+    if (before != null &&
+        content.bodyProps.vertAlign == before.bodyProps.vertAlign &&
+        content.bodyProps.wordWrap == before.bodyProps.wordWrap &&
+        content.bodyProps.insetLeftEmu == before.bodyProps.insetLeftEmu &&
+        content.bodyProps.insetRightEmu == before.bodyProps.insetRightEmu &&
+        content.bodyProps.insetTopEmu == before.bodyProps.insetTopEmu &&
+        content.bodyProps.insetBottomEmu == before.bodyProps.insetBottomEmu &&
+        content.paragraphs.length == before.paragraphs.length &&
+        List.generate(content.paragraphs.length, (index) => index).every(
+            (index) => _paragraphLayoutEqual(content.paragraphs[index].props,
+                before.paragraphs[index].props))) {
+      return;
+    }
+    final body = _descendants(node, 'txBody').firstOrNull;
+    if (body == null) return;
+    var bodyPr = body.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'bodyPr')
+        .firstOrNull;
+    if (bodyPr == null) {
+      bodyPr = XmlDocument.parse(
+        '<a:bodyPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>',
+      ).rootElement;
+      bodyPr.remove();
+      body.children.insert(0, bodyPr);
+    }
+    final props = content.bodyProps;
+    final previous = before?.bodyProps;
+    if (previous == null || props.vertAlign != previous.vertAlign) {
+      bodyPr.setAttribute(
+          'anchor',
+          switch (props.vertAlign) {
+            VerticalAlignment.top => 't',
+            VerticalAlignment.middle => 'ctr',
+            VerticalAlignment.bottom => 'b',
+          });
+    }
+    if (previous == null || props.wordWrap != previous.wordWrap) {
+      bodyPr.setAttribute('wrap', props.wordWrap ? 'square' : 'none');
+    }
+    for (final (name, current, old) in [
+      ('lIns', props.insetLeftEmu, previous?.insetLeftEmu),
+      ('rIns', props.insetRightEmu, previous?.insetRightEmu),
+      ('tIns', props.insetTopEmu, previous?.insetTopEmu),
+      ('bIns', props.insetBottomEmu, previous?.insetBottomEmu),
+    ]) {
+      if (old == null || current != old) {
+        bodyPr.setAttribute(name, '${current.round()}');
+      }
+    }
+    final paragraphs = body.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'p')
+        .toList();
+    for (var index = 0;
+        index < content.paragraphs.length && index < paragraphs.length;
+        index++) {
+      final current = content.paragraphs[index].props;
+      final old = index < (before?.paragraphs.length ?? 0)
+          ? before!.paragraphs[index].props
+          : null;
+      if (old != null && _paragraphLayoutEqual(current, old)) {
+        continue;
+      }
+      var pPr = paragraphs[index]
+          .children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'pPr')
+          .firstOrNull;
+      if (pPr == null) {
+        pPr = XmlDocument.parse(
+          '<a:pPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>',
+        ).rootElement;
+        pPr.remove();
+        paragraphs[index].children.insert(0, pPr);
+      }
+      if (old == null ||
+          current.alignment != old.alignment ||
+          current.distributed != old.distributed) {
+        pPr.setAttribute('algn', _alignmentToken(current));
+      }
+      if (old == null || current.level != old.level) {
+        pPr.setAttribute('lvl', '${current.level}');
+      }
+      for (final (name, value, previous) in [
+        ('marL', current.marLeftEmu, old?.marLeftEmu),
+        ('indent', current.indentEmu, old?.indentEmu),
+      ]) {
+        if (value != null && value != previous) {
+          pPr.setAttribute(name, '${value.round()}');
+        }
+      }
+      for (final (tag, pt, pct, oldPt, oldPct) in [
+        (
+          'lnSpc',
+          current.lineSpacingPt,
+          current.lineSpacingPct,
+          old?.lineSpacingPt,
+          old?.lineSpacingPct
+        ),
+        (
+          'spcBef',
+          current.spaceBeforePt,
+          current.spaceBeforePct,
+          old?.spaceBeforePt,
+          old?.spaceBeforePct
+        ),
+        (
+          'spcAft',
+          current.spaceAfterPt,
+          current.spaceAfterPct,
+          old?.spaceAfterPt,
+          old?.spaceAfterPct
+        ),
+      ]) {
+        if (pt != oldPt || pct != oldPct) {
+          _replaceParagraphChild(pPr, tag, _spacingXml(tag, pt, pct));
+        }
+      }
+      if (old == null ||
+          jsonEncode(encodeNative(current.bullet)) !=
+              jsonEncode(encodeNative(old.bullet))) {
+        for (final child in pPr.children
+            .whereType<XmlElement>()
+            .where((element) => const {
+                  'buNone',
+                  'buAutoNum',
+                  'buChar',
+                  'buBlip',
+                  'buClr',
+                  'buClrTx',
+                  'buSzTx',
+                  'buSzPct',
+                  'buSzPts',
+                  'buFontTx',
+                  'buFont',
+                }.contains(element.localName))
+            .toList()) {
+          child.remove();
+        }
+        final fragment = XmlDocument.parse(
+          '<root xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${_bulletXml(current.bullet)}</root>',
+        );
+        for (final child in fragment.rootElement.childElements.toList()) {
+          child.remove();
+          _insertParagraphChild(pPr, child);
+        }
+      }
+    }
+  }
+
+  void _replaceParagraphChild(XmlElement parent, String tag, String xml) {
+    for (final element in parent.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == tag)
+        .toList()) {
+      element.remove();
+    }
+    if (xml.isEmpty) return;
+    final element = XmlDocument.parse(
+      '<root xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">$xml</root>',
+    ).rootElement.childElements.single;
+    element.remove();
+    _insertParagraphChild(parent, element);
+  }
+
+  void _insertParagraphChild(XmlElement parent, XmlElement child) {
+    const ranks = {
+      'lnSpc': 10,
+      'spcBef': 20,
+      'spcAft': 30,
+      'buClrTx': 40,
+      'buClr': 41,
+      'buSzTx': 50,
+      'buSzPct': 51,
+      'buSzPts': 52,
+      'buFontTx': 60,
+      'buFont': 61,
+      'buNone': 70,
+      'buAutoNum': 71,
+      'buChar': 72,
+      'buBlip': 73,
+      'tabLst': 80,
+      'defRPr': 90,
+      'extLst': 100,
+    };
+    final rank = ranks[child.localName] ?? 100;
+    final before = parent.children.indexWhere(
+        (node) => node is XmlElement && (ranks[node.localName] ?? 100) > rank);
+    parent.children.insert(before < 0 ? parent.children.length : before, child);
+  }
+
   bool _patchRuns(
       XmlElement body, List<TextParagraph> before, List<TextParagraph> after) {
     final xmlParagraphs = body.children
@@ -1549,9 +2097,7 @@ class PptxDocumentWriter {
     }
     final xmlRuns = <List<XmlElement>>[];
     for (var p = 0; p < before.length; p++) {
-      if (jsonEncode(encodeNative(before[p].props)) !=
-              jsonEncode(encodeNative(after[p].props)) ||
-          jsonEncode(encodeNative(before[p].endProps)) !=
+      if (jsonEncode(encodeNative(before[p].endProps)) !=
               jsonEncode(encodeNative(after[p].endProps)) ||
           before[p].runs.length != after[p].runs.length) {
         return false;
@@ -1588,7 +2134,9 @@ class PptxDocumentWriter {
           ..remove('underlineStyle')
           ..remove('strikethrough')
           ..remove('doubleStrikethrough')
-          ..remove('fontFamily');
+          ..remove('fontFamily')
+          ..remove('hyperlink')
+          ..remove('hyperlinkTarget');
         final nextOther = Map<String, Object?>.from(
             encodeNative(next.props) as Map<String, Object?>)
           ..remove('fontSizePt')
@@ -1599,7 +2147,9 @@ class PptxDocumentWriter {
           ..remove('underlineStyle')
           ..remove('strikethrough')
           ..remove('doubleStrikethrough')
-          ..remove('fontFamily');
+          ..remove('fontFamily')
+          ..remove('hyperlink')
+          ..remove('hyperlinkTarget');
         if (jsonEncode(oldOther) != jsonEncode(nextOther)) return false;
       }
       xmlRuns.add(runs);

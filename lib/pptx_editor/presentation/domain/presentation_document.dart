@@ -8,6 +8,9 @@ class PresentationLayer {
   final double x, y, width, height, rotation, opacity;
   final bool visible, locked;
 
+  /// Slide original que contém o nó OOXML usado por uma cópia entre slides.
+  final int? nativeSourceSlideIndex;
+
   const PresentationLayer({
     required this.id,
     required this.content,
@@ -19,6 +22,7 @@ class PresentationLayer {
     this.opacity = 1,
     this.visible = true,
     this.locked = false,
+    this.nativeSourceSlideIndex,
   });
 
   PresentationLayer copyWith({
@@ -32,6 +36,7 @@ class PresentationLayer {
     double? opacity,
     bool? visible,
     bool? locked,
+    int? nativeSourceSlideIndex,
   }) =>
       PresentationLayer(
         id: id ?? this.id,
@@ -44,6 +49,8 @@ class PresentationLayer {
         opacity: opacity ?? this.opacity,
         visible: visible ?? this.visible,
         locked: locked ?? this.locked,
+        nativeSourceSlideIndex:
+            nativeSourceSlideIndex ?? this.nativeSourceSlideIndex,
       );
 
   String get text => switch (content) {
@@ -77,12 +84,35 @@ class PresentationLayer {
         'opacity': opacity,
         'visible': visible,
         'locked': locked,
+        'nativeSourceSlideIndex': nativeSourceSlideIndex,
         'text': text,
         'paragraphs': switch (content) {
           ShapeElement(:final paragraphs) => [
               for (var p = 0; p < paragraphs.length; p++)
                 {
                   'index': p,
+                  'alignment': paragraphs[p].props.alignment.name,
+                  'spaceBeforePt': paragraphs[p].props.spaceBeforePt,
+                  'spaceBeforePct': paragraphs[p].props.spaceBeforePct,
+                  'spaceAfterPt': paragraphs[p].props.spaceAfterPt,
+                  'spaceAfterPct': paragraphs[p].props.spaceAfterPct,
+                  'lineSpacingPt': paragraphs[p].props.lineSpacingPt,
+                  'lineSpacingPct': paragraphs[p].props.lineSpacingPct,
+                  'leftIndentPt': paragraphs[p].props.marLeftEmu == null
+                      ? null
+                      : paragraphs[p].props.marLeftEmu! / 12700,
+                  'firstLineIndentPt': paragraphs[p].props.indentEmu == null
+                      ? null
+                      : paragraphs[p].props.indentEmu! / 12700,
+                  'level': paragraphs[p].props.level,
+                  'bulletStyle': paragraphs[p].props.bullet == null
+                      ? 'none'
+                      : paragraphs[p].props.bullet!.isAutoNum
+                          ? 'number'
+                          : 'char',
+                  'bulletChar': paragraphs[p].props.bullet?.char,
+                  'numberScheme': paragraphs[p].props.bullet?.autoNumScheme,
+                  'numberStart': paragraphs[p].props.bullet?.startAt,
                   'runs': [
                     for (var r = 0; r < paragraphs[p].runs.length; r++)
                       {
@@ -92,10 +122,23 @@ class PresentationLayer {
                         'bold': paragraphs[p].runs[r].props.bold,
                         'italic': paragraphs[p].runs[r].props.italic,
                         'hyperlink': paragraphs[p].runs[r].props.hyperlink,
+                        'hyperlinkTarget':
+                            paragraphs[p].runs[r].props.hyperlinkTarget,
                       },
                   ],
                 },
             ],
+          _ => null,
+        },
+        'textLayout': switch (content) {
+          ShapeElement(:final bodyProps) => {
+              'vertical': bodyProps.vertAlign.name,
+              'wrap': bodyProps.wordWrap,
+              'marginLeftPt': bodyProps.insetLeftEmu / 12700,
+              'marginRightPt': bodyProps.insetRightEmu / 12700,
+              'marginTopPt': bodyProps.insetTopEmu / 12700,
+              'marginBottomPt': bodyProps.insetBottomEmu / 12700,
+            },
           _ => null,
         },
         'shapeGeometry': switch (content) {

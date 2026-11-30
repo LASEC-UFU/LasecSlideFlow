@@ -7,6 +7,110 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/presentation_editor.dart';
 
 void main() {
+  testWidgets('paragraph panel edits only the chosen paragraph',
+      (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const shape = ShapeElement(
+      xEmu: 100,
+      yEmu: 100,
+      cxEmu: 300,
+      cyEmu: 200,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [
+        TextParagraph(
+          runs: [TextRun(text: 'Primeiro', props: RunProperties())],
+          props: ParagraphProperties(),
+        ),
+        TextParagraph(
+          runs: [TextRun(text: 'Segundo', props: RunProperties())],
+          props: ParagraphProperties(),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    await tester.pumpWidget(MaterialApp(home: PresentationEditor(bus: bus)));
+    bus.selectElements([bus.currentSlide!.layers.single.id]);
+    await tester.pumpAndSettle();
+    final first = find.text('Parágrafo 1');
+    for (var i = 0; i < 8 && tester.getRect(first).center.dy > 850; i++) {
+      await tester.dragFrom(const Offset(1588, 750), const Offset(0, -450));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    final bullet = find
+        .byKey(ValueKey('${bus.currentSlide!.layers.single.id}-bullet-0-none'));
+    for (var i = 0; i < 8 && tester.getRect(bullet).center.dy > 850; i++) {
+      await tester.dragFrom(const Offset(1588, 750), const Offset(0, -450));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(bullet);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marcador').last);
+    await tester.pumpAndSettle();
+    final paragraphs =
+        (bus.currentSlide!.layers.single.content as ShapeElement).paragraphs;
+    expect(paragraphs.first.props.bullet?.char, '•');
+    expect(paragraphs.last.props.bullet, isNull);
+  });
+
+  testWidgets('Ctrl+C and Ctrl+V paste into another slide', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const shape = ShapeElement(
+      xEmu: 100,
+      yEmu: 100,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape]),
+        SlideData(index: 1, elements: []),
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    await tester.pumpWidget(MaterialApp(home: PresentationEditor(bus: bus)));
+    await tester.pumpAndSettle();
+    bus.selectElements([bus.currentSlide!.layers.single.id]);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    bus.selectSlide(bus.document.slides.last.id);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(bus.currentSlide!.layers.length, 1);
+    expect(bus.currentSlide!.layers.single.nativeSourceSlideIndex, 0);
+  });
+
   testWidgets('canvas marquee and Shift click select multiple native objects',
       (tester) async {
     tester.view.physicalSize = const Size(1600, 900);

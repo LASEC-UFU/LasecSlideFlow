@@ -17,6 +17,7 @@ class PresentationTools {
   Uint8List? _originalPptx;
   List<PresentationLayer>? _clipboard;
   String? _clipboardSlideId;
+  int? _clipboardSourceIndex;
   int _pasteCount = 0;
   PresentationTools(this.bus,
       {Uint8List? originalPptx,
@@ -28,6 +29,15 @@ class PresentationTools {
     'text.changeStyle': {
       'slideId': 'string',
       'elementId': 'string',
+    },
+    'text.setLayout': {
+      'slideId': 'string',
+      'elementId': 'string',
+    },
+    'text.setParagraphFormat': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'paragraphIndex': 'integer',
     },
     'slide.setBackground': {'slideId': 'string', 'color': 'string'},
     'slide.setHidden': {'slideId': 'string', 'hidden': 'boolean'},
@@ -183,6 +193,13 @@ class PresentationTools {
       'runIndex': 'integer',
       'text': 'string',
     },
+    'text.setHyperlink': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'paragraphIndex': 'integer',
+      'runIndex': 'integer',
+      'url': 'string',
+    },
     'element.move': {
       'slideId': 'string',
       'elementId': 'string',
@@ -252,6 +269,27 @@ class PresentationTools {
       'strikethrough': 'boolean',
       'fontFamily': 'string',
     },
+    'text.setLayout': {
+      'horizontal': 'string',
+      'vertical': 'string',
+      'wrap': 'boolean',
+      'marginLeftPt': 'number',
+      'marginRightPt': 'number',
+      'marginTopPt': 'number',
+      'marginBottomPt': 'number',
+    },
+    'text.setParagraphFormat': {
+      'spaceBeforePt': 'number',
+      'spaceAfterPt': 'number',
+      'lineSpacingPt': 'number',
+      'leftIndentPt': 'number',
+      'firstLineIndentPt': 'number',
+      'level': 'integer',
+      'bulletStyle': 'string',
+      'bulletChar': 'string',
+      'numberScheme': 'string',
+      'numberStart': 'integer',
+    },
   };
 
   List<Map<String, Object?>> get schemas => [
@@ -311,6 +349,7 @@ class PresentationTools {
             bus.replaceDocument(document, origin: origin);
             _clipboard = null;
             _clipboardSlideId = null;
+            _clipboardSourceIndex = null;
             _originalPptx = pptxBytes;
             onSourceChanged?.call(pptxBytes);
             return {
@@ -371,6 +410,7 @@ class PresentationTools {
           bus.replaceDocument(document, origin: origin);
           _clipboard = null;
           _clipboardSlideId = null;
+          _clipboardSourceIndex = null;
           _originalPptx = null;
           onSourceChanged?.call(null);
         case 'notes.get':
@@ -458,6 +498,7 @@ class PresentationTools {
           }
           _clipboard = selected;
           _clipboardSlideId = slide.id;
+          _clipboardSourceIndex = slide.source.index;
           _pasteCount = 0;
         case 'element.pasteSelection':
           final slide = bus.currentSlide;
@@ -466,16 +507,30 @@ class PresentationTools {
             throw const CommandFailure(
                 'empty_clipboard', 'Copie ou recorte objetos antes de colar.');
           }
-          if (slide.id != _clipboardSlideId) {
+          final crossSlide = slide.id != _clipboardSlideId;
+          final snapshots = [
+            for (final layer in copied)
+              crossSlide && layer.content.shapeId > 0
+                  ? layer.copyWith(
+                      nativeSourceSlideIndex:
+                          layer.nativeSourceSlideIndex ?? _clipboardSourceIndex,
+                    )
+                  : layer,
+          ];
+          if (crossSlide &&
+              snapshots.any((layer) =>
+                  layer.content.shapeId > 0 &&
+                  layer.nativeSourceSlideIndex == null)) {
             throw const CommandFailure('unsupported',
-                'Colar em outro slide ainda não preserva todos os vínculos nativos.');
+                'A origem nativa de um objeto copiado não está disponível.');
           }
           final oldIds = slide.layers.map((layer) => layer.id).toSet();
           final nextPasteCount = _pasteCount + 1;
           bus.execute(
               PresentationCommand('element.pasteSnapshot', {
                 'slideId': slide.id,
-                'layers': copied,
+                'layers': snapshots,
+                'crossSlide': crossSlide,
                 'offsetX': 20.0 * nextPasteCount,
                 'offsetY': 20.0 * nextPasteCount,
               }),

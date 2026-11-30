@@ -200,6 +200,7 @@ Object? encodeNative(Object? value) {
         'complexFont': value.complexFont,
         'symbolFont': value.symbolFont,
         'hyperlink': value.hyperlink,
+        'hyperlinkTarget': value.hyperlinkTarget,
       },
     BulletSpec() => {
         'type': 'BulletSpec',
@@ -703,6 +704,7 @@ Object decodeNative(Object? value) {
         complexFont: _s(m['complexFont']),
         symbolFont: _s(m['symbolFont']),
         hyperlink: _b(m['hyperlink']),
+        hyperlinkTarget: _s(m['hyperlinkTarget']),
       ),
     'BulletSpec' => BulletSpec(
         char: _s(m['char']),

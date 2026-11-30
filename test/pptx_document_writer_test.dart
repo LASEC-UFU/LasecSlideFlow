@@ -167,28 +167,44 @@ void main() {
       theme: OOXMLTheme.defaultTheme,
     );
     final imported = PresentationDocument.fromPresentation(source);
-    final editedShape = original.copyWith(paragraphs: const [
-      TextParagraph(
-        runs: [
-          TextRun(
-            text: 'Atualizado',
-            props: RunProperties(
-              fontSizePt: 28,
-              bold: true,
-              italic: true,
-              underline: true,
-              strikethrough: true,
-              fontFamily: 'Aptos',
-              color: Color(0xFF123ABC),
-              hyperlink: true,
+    final editedShape = original.copyWith(
+        bodyProps: const TextBodyProperties(
+          vertAlign: VerticalAlignment.bottom,
+          wordWrap: false,
+          insetLeftEmu: 25400,
+        ),
+        paragraphs: const [
+          TextParagraph(
+            runs: [
+              TextRun(
+                text: 'Atualizado',
+                props: RunProperties(
+                  fontSizePt: 28,
+                  bold: true,
+                  italic: true,
+                  underline: true,
+                  strikethrough: true,
+                  fontFamily: 'Aptos',
+                  color: Color(0xFF123ABC),
+                  hyperlink: true,
+                  hyperlinkTarget: 'https://example.org/updated',
+                ),
+              ),
+              TextRun(text: '\n', props: RunProperties()),
+              TextRun(text: 'Campo', props: RunProperties()),
+            ],
+            props: ParagraphProperties(
+              alignment: TextAlign.right,
+              spaceBeforePt: 8,
+              spaceAfterPt: 6,
+              lineSpacingPt: 24,
+              marLeftEmu: 228600,
+              indentEmu: -114300,
+              level: 1,
+              bullet: BulletSpec(isAutoNum: true, startAt: 3),
             ),
           ),
-          TextRun(text: '\n', props: RunProperties()),
-          TextRun(text: 'Campo', props: RunProperties()),
-        ],
-        props: ParagraphProperties(alignment: TextAlign.center),
-      ),
-    ]);
+        ]);
     final edited = imported.withSlides([
       imported.slides.single.copyWith(layers: [
         imported.slides.single.layers.single.copyWith(content: editedShape),
@@ -204,8 +220,67 @@ void main() {
     final p = slide.descendants
         .whereType<XmlElement>()
         .singleWhere((element) => element.name.local == 'p');
+    final hyperlink = p.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'hlinkClick');
+    final linkId = hyperlink.getAttribute('id',
+        namespace:
+            'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+    final linkRels = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((file) => file.name == 'ppt/slides/_rels/slide1.xml.rels')
+        .content as List<int>));
     expect(
-        p.children.whereType<XmlElement>().first.getAttribute('algn'), 'ctr');
+        linkRels.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) =>
+                element.name.local == 'Relationship' &&
+                element.getAttribute('Id') == linkId)
+            .getAttribute('Target'),
+        'https://example.org/updated');
+    expect(p.children.whereType<XmlElement>().first.getAttribute('algn'), 'r');
+    final bodyPr = slide.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'bodyPr');
+    expect(bodyPr.getAttribute('anchor'), 'b');
+    expect(bodyPr.getAttribute('wrap'), 'none');
+    expect(bodyPr.getAttribute('lIns'), '25400');
+    final pPr = p.children.whereType<XmlElement>().first;
+    expect(pPr.getAttribute('marL'), '228600');
+    expect(pPr.getAttribute('indent'), '-114300');
+    expect(pPr.getAttribute('lvl'), '1');
+    expect(
+        pPr.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) => element.name.local == 'spcBef')
+            .descendants
+            .whereType<XmlElement>()
+            .single
+            .getAttribute('val'),
+        '800');
+    expect(
+        pPr.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) => element.name.local == 'spcAft')
+            .descendants
+            .whereType<XmlElement>()
+            .single
+            .getAttribute('val'),
+        '600');
+    expect(
+        pPr.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) => element.name.local == 'lnSpc')
+            .descendants
+            .whereType<XmlElement>()
+            .single
+            .getAttribute('val'),
+        '2400');
+    expect(
+        pPr.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) => element.name.local == 'buAutoNum')
+            .getAttribute('startAt'),
+        '3');
     final rPr = p.descendants
         .whereType<XmlElement>()
         .singleWhere((element) => element.name.local == 'rPr');
@@ -224,7 +299,7 @@ void main() {
         rPr.descendants.whereType<XmlElement>().any((element) =>
             element.name.local == 'hlinkClick' &&
             element.attributes.any(
-                (attr) => attr.name.local == 'id' && attr.value == 'rId9')),
+                (attr) => attr.name.local == 'id' && attr.value == linkId)),
         true);
     expect(
         rPr.descendants.whereType<XmlElement>().any((element) =>
@@ -867,7 +942,11 @@ void main() {
           runs: [
             TextRun(
                 text: 'Novo texto',
-                props: RunProperties(fontSizePt: 24, bold: true))
+                props: RunProperties(
+                    fontSizePt: 24,
+                    bold: true,
+                    hyperlink: true,
+                    hyperlinkTarget: 'https://example.org/a?x=1&y=2'))
           ],
           props: ParagraphProperties(),
         ),
@@ -933,6 +1012,21 @@ void main() {
             .single
             .getAttribute('prst'),
         'roundRect');
+    final link = shapes.last.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'hlinkClick');
+    final relationId = link.getAttribute('id',
+        namespace:
+            'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+    final rels = XmlDocument.parse(utf8.decode(zip.files
+        .singleWhere((f) => f.name == 'ppt/slides/_rels/slide1.xml.rels')
+        .content as List<int>));
+    final relation = rels.descendants.whereType<XmlElement>().singleWhere(
+        (element) =>
+            element.name.local == 'Relationship' &&
+            element.getAttribute('Id') == relationId);
+    expect(relation.getAttribute('Target'), 'https://example.org/a?x=1&y=2');
+    expect(relation.getAttribute('TargetMode'), 'External');
   });
 
   test('writes a new image as media, relationship and native picture', () {

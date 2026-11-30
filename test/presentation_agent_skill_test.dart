@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/material.dart' show Color;
+import 'package:flutter/material.dart' show Color, TextAlign;
 import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_agent.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
@@ -26,6 +26,182 @@ class _RecordingProvider implements PresentationAIProvider {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('agent formats one paragraph without altering neighboring runs', () {
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [
+        TextParagraph(
+          runs: [TextRun(text: 'Um', props: RunProperties(bold: true))],
+          props: ParagraphProperties(),
+        ),
+        TextParagraph(
+          runs: [TextRun(text: 'Dois', props: RunProperties(hyperlink: true))],
+          props: ParagraphProperties(),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    final tools = PresentationTools(bus);
+    final target = {
+      'slideId': bus.currentSlideId!,
+      'elementId': bus.currentSlide!.layers.single.id,
+    };
+    expect(
+        tools.call('text.setParagraphFormat', {
+          ...target,
+          'paragraphIndex': 1,
+          'spaceBeforePt': 8,
+          'spaceAfterPt': 6,
+          'lineSpacingPt': 24,
+          'leftIndentPt': 18,
+          'firstLineIndentPt': -9,
+          'level': 1,
+          'bulletStyle': 'number',
+          'numberScheme': 'arabicPeriod',
+          'numberStart': 3,
+        })['ok'],
+        true);
+    final edited = bus.currentSlide!.layers.single.content as ShapeElement;
+    expect(edited.paragraphs.first.runs.single.props.bold, true);
+    expect(edited.paragraphs.last.runs.single.props.hyperlink, true);
+    expect(edited.paragraphs.last.props.spaceBeforePt, 8);
+    expect(edited.paragraphs.last.props.spaceAfterPt, 6);
+    expect(edited.paragraphs.last.props.lineSpacingPt, 24);
+    expect(edited.paragraphs.last.props.marLeftEmu, 228600);
+    expect(edited.paragraphs.last.props.indentEmu, -114300);
+    expect(edited.paragraphs.last.props.level, 1);
+    expect(edited.paragraphs.last.props.bullet?.isAutoNum, true);
+    expect(edited.paragraphs.last.props.bullet?.startAt, 3);
+    final described = bus.currentSlide!.layers.single.describe();
+    final describedParagraph = (described['paragraphs'] as List).last as Map;
+    expect(describedParagraph['spaceBeforePt'], 8);
+    expect(describedParagraph['bulletStyle'], 'number');
+    expect(describedParagraph['numberStart'], 3);
+    expect(
+        tools.call('text.setParagraphFormat', {
+          ...target,
+          'paragraphIndex': 0,
+          'bulletStyle': 'char',
+          'bulletChar': '✓',
+        })['ok'],
+        true);
+    expect(
+        (bus.currentSlide!.layers.single.content as ShapeElement)
+            .paragraphs
+            .first
+            .props
+            .bullet
+            ?.char,
+        '✓');
+    bus.undo();
+    expect(
+        (bus.currentSlide!.layers.single.content as ShapeElement)
+            .paragraphs
+            .first
+            .props
+            .bullet,
+        isNull);
+    expect(
+        tools.call('text.setHyperlink', {
+          ...target,
+          'paragraphIndex': 0,
+          'runIndex': 0,
+          'url': 'https://example.org/slide',
+        })['ok'],
+        true);
+    expect(
+        (bus.currentSlide!.layers.single.describe()['paragraphs'] as List)
+            .first['runs'][0]['hyperlinkTarget'],
+        'https://example.org/slide');
+    expect(
+        tools.call('text.setHyperlink', {
+          ...target,
+          'paragraphIndex': 0,
+          'runIndex': 0,
+          'url': '',
+        })['ok'],
+        true);
+    expect(
+        (bus.currentSlide!.layers.single.content as ShapeElement)
+            .paragraphs
+            .first
+            .runs
+            .single
+            .props
+            .hyperlink,
+        false);
+    bus.dispose();
+  });
+  test('agent edits text box layout without changing rich text runs', () {
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [
+        TextParagraph(
+          runs: [
+            TextRun(text: 'Título', props: RunProperties(bold: true)),
+            TextRun(text: ' link', props: RunProperties(hyperlink: true)),
+          ],
+          props: ParagraphProperties(),
+        ),
+      ],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape])
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    final tools = PresentationTools(bus);
+    final layer = bus.currentSlide!.layers.single;
+    expect(
+        tools.call('text.setLayout', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layer.id,
+          'horizontal': 'center',
+          'vertical': 'bottom',
+          'wrap': false,
+          'marginLeftPt': 2,
+        })['ok'],
+        true);
+    final edited = bus.currentSlide!.layers.single.content as ShapeElement;
+    expect(edited.paragraphs.single.props.alignment, TextAlign.center);
+    expect(edited.bodyProps.vertAlign, VerticalAlignment.bottom);
+    expect(edited.bodyProps.wordWrap, false);
+    expect(edited.bodyProps.insetLeftEmu, 25400);
+    expect(edited.paragraphs.single.runs.last.props.hyperlink, true);
+    bus.undo();
+    expect(
+        (bus.currentSlide!.layers.single.content as ShapeElement)
+            .bodyProps
+            .vertAlign,
+        VerticalAlignment.top);
+    bus.dispose();
+  });
   test('agent selects and moves multiple objects with one undo', () {
     const shape = ShapeElement(
       xEmu: 0,
@@ -187,6 +363,13 @@ void main() {
     final connector = pasted.last.content as ShapeElement;
     expect(connector.startConnection?.layerId, pasted.first.id);
     expect(connector.endConnection?.layerId, pasted[1].id);
+    expect(tools.call('presentation.createSlide', {})['ok'], true);
+    bus.selectSlide(bus.document.slides.last.id);
+    expect(tools.call('element.pasteSelection', {})['ok'], true);
+    final crossSlide = bus.currentSlide!.layers;
+    final crossConnector = crossSlide.last.content as ShapeElement;
+    expect(crossConnector.startConnection?.layerId, crossSlide.first.id);
+    expect(crossConnector.endConnection?.layerId, crossSlide[1].id);
     bus.dispose();
   });
 

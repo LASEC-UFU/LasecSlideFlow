@@ -96,6 +96,7 @@ class PptxParser {
   final Map<String, Uint8List> _files = {};
   final Map<String, XmlDocument?> _xmlCache = {};
   final Map<String, Map<String, String>> _relsCache = {};
+  final Map<String, Map<String, String>> _externalHyperlinkCache = {};
 
   _ThemeStyles _themeStyles = const _ThemeStyles();
   OOXMLTheme _theme = OOXMLTheme.defaultTheme;
@@ -136,6 +137,34 @@ class PptxParser {
       }
     }
     _relsCache[parentPath] = result;
+    return result;
+  }
+
+  Map<String, String> _externalHyperlinks(String parentPath) {
+    final cached = _externalHyperlinkCache[parentPath];
+    if (cached != null) return cached;
+    final slash = parentPath.lastIndexOf('/');
+    final dir = slash < 0 ? '' : parentPath.substring(0, slash);
+    final name = slash < 0 ? parentPath : parentPath.substring(slash + 1);
+    final relsPath = dir.isEmpty ? '_rels/$name.rels' : '$dir/_rels/$name.rels';
+    final bytes = _files[relsPath];
+    final result = <String, String>{};
+    if (bytes != null) {
+      try {
+        final xml = XmlDocument.parse(utf8.decode(bytes, allowMalformed: true));
+        for (final relation in xml.rootElement.children_('Relationship')) {
+          if (relation.attr('TargetMode') == 'External' &&
+              (relation.attr('Type') ?? '').endsWith('/hyperlink')) {
+            final id = relation.attr('Id');
+            final target = relation.attr('Target');
+            if (id != null && target != null) result[id] = target;
+          }
+        }
+      } catch (_) {
+        _warnings.add('Relacionamentos inválidos: $relsPath');
+      }
+    }
+    _externalHyperlinkCache[parentPath] = result;
     return result;
   }
 
@@ -197,6 +226,7 @@ class PptxParser {
     _files.clear();
     _xmlCache.clear();
     _relsCache.clear();
+    _externalHyperlinkCache.clear();
     _tableStyles.clear();
     _defaultTableStyleId = null;
 
@@ -2034,6 +2064,7 @@ class PptxParser {
         complexFont: base.complexFont,
         symbolFont: base.symbolFont,
         hyperlink: base.hyperlink,
+        hyperlinkTarget: base.hyperlinkTarget,
       );
 
   _ResolvedTextDefaults _resolveTextDefaults(
@@ -2162,7 +2193,8 @@ class PptxParser {
             runs.add(
               TextRun(
                 text: t.innerText,
-                props: _parseRPr(child.child('rPr'), cr, inherit: inheritedRun),
+                props: _parseRPr(child.child('rPr'), cr,
+                    inherit: inheritedRun, partPath: ctx.partPath),
               ),
             );
           }
@@ -2170,7 +2202,8 @@ class PptxParser {
           runs.add(
             TextRun(
               text: '\n',
-              props: _parseRPr(child.child('rPr'), cr, inherit: inheritedRun),
+              props: _parseRPr(child.child('rPr'), cr,
+                  inherit: inheritedRun, partPath: ctx.partPath),
             ),
           );
         case 'fld':
@@ -2183,7 +2216,8 @@ class PptxParser {
             runs.add(
               TextRun(
                 text: text,
-                props: _parseRPr(child.child('rPr'), cr, inherit: inheritedRun),
+                props: _parseRPr(child.child('rPr'), cr,
+                    inherit: inheritedRun, partPath: ctx.partPath),
               ),
             );
           }
@@ -2192,7 +2226,8 @@ class PptxParser {
 
     // Props do endParaRPr para preservar a altura de parágrafos vazios.
     final endParaRPr = p.child('endParaRPr');
-    final endParaProps = _parseRPr(endParaRPr, cr, inherit: inheritedRun);
+    final endParaProps = _parseRPr(endParaRPr, cr,
+        inherit: inheritedRun, partPath: ctx.partPath);
     return TextParagraph(runs: runs, props: props, endProps: endParaProps);
   }
 
@@ -2368,6 +2403,7 @@ class PptxParser {
     XmlElement? rPr,
     ColorResolver cr, {
     RunProperties? inherit,
+    String? partPath,
   }) {
     final base = inherit ?? const RunProperties();
     if (rPr == null) return base;
@@ -2446,8 +2482,13 @@ class PptxParser {
 
     final hlink = rPr.child('hlinkClick');
     var hyperlink = base.hyperlink;
+    var hyperlinkTarget = base.hyperlinkTarget;
     if (hlink != null) {
       hyperlink = true;
+      final relationId = _extractRid(hlink);
+      hyperlinkTarget = partPath == null || relationId == null
+          ? null
+          : _externalHyperlinks(partPath)[relationId];
       if (solidFill == null) color = cr.schemeColor('hlink');
       if (uVal == null) {
         underline = true;
@@ -2496,6 +2537,7 @@ class PptxParser {
       complexFont: cs,
       symbolFont: sym,
       hyperlink: hyperlink,
+      hyperlinkTarget: hyperlinkTarget,
     );
   }
 

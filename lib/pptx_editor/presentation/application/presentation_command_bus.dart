@@ -385,6 +385,7 @@ class PresentationCommandBus extends ChangeNotifier {
       }
       final offsetX = _number(a, 'offsetX');
       final offsetY = _number(a, 'offsetY');
+      final crossSlide = _bool(a, 'crossSlide');
       final ids = {for (final layer in snapshots) layer.id: _id(d)};
       ConnectorAttachment? remap(ConnectorAttachment? attachment) {
         if (attachment == null) return null;
@@ -395,6 +396,18 @@ class PresentationCommandBus extends ChangeNotifier {
             siteIndex: attachment.siteIndex,
           );
         }
+        if (attachment.shapeId != null) {
+          final copiedTarget = snapshots
+              .where((layer) => layer.content.shapeId == attachment.shapeId)
+              .firstOrNull;
+          if (copiedTarget != null) {
+            return ConnectorAttachment(
+              layerId: ids[copiedTarget.id],
+              siteIndex: attachment.siteIndex,
+            );
+          }
+        }
+        if (crossSlide) return null;
         if (target != null && !layers.any((layer) => layer.id == target)) {
           return null;
         }
@@ -752,6 +765,173 @@ class PresentationCommandBus extends ChangeNotifier {
             }
           }
           e = e.copyWith(content: decodeNative(map) as ShapeElement);
+        case 'text.setLayout':
+          if (e.content is! ShapeElement) {
+            throw const CommandFailure('wrong_type', 'Selecione texto.');
+          }
+          if (!a.keys.any((key) => key != 'slideId' && key != 'elementId')) {
+            throw const CommandFailure('invalid_input',
+                'Informe uma propriedade de disposição do texto.');
+          }
+          final map = Map<String, dynamic>.from(encodeNative(e.content) as Map);
+          final body = map['bodyProps'] as Map;
+          if (a.containsKey('horizontal')) {
+            final horizontal = _string(a, 'horizontal');
+            if (!const {'left', 'center', 'right', 'justify'}
+                .contains(horizontal)) {
+              throw const CommandFailure(
+                  'invalid_input', 'Alinhamento horizontal inválido.');
+            }
+            for (final paragraph in map['paragraphs'] as List) {
+              (paragraph['props'] as Map)['alignment'] = horizontal;
+            }
+          }
+          if (a.containsKey('vertical')) {
+            final vertical = _string(a, 'vertical');
+            if (!const {'top', 'middle', 'bottom'}.contains(vertical)) {
+              throw const CommandFailure(
+                  'invalid_input', 'Alinhamento vertical inválido.');
+            }
+            body['vertAlign'] = vertical;
+          }
+          if (a.containsKey('wrap')) {
+            body['wordWrap'] = _bool(a, 'wrap');
+          }
+          for (final (key, field) in [
+            ('marginLeftPt', 'insetLeftEmu'),
+            ('marginRightPt', 'insetRightEmu'),
+            ('marginTopPt', 'insetTopEmu'),
+            ('marginBottomPt', 'insetBottomEmu'),
+          ]) {
+            if (a.containsKey(key)) {
+              body[field] = _number(a, key, min: 0, max: 720) * 12700;
+            }
+          }
+          e = e.copyWith(content: decodeNative(map) as ShapeElement);
+        case 'text.setParagraphFormat':
+          if (e.content is! ShapeElement) {
+            throw const CommandFailure('wrong_type', 'Selecione texto.');
+          }
+          final shape = e.content as ShapeElement;
+          final index = a['paragraphIndex'];
+          if (index is! int || index < 0 || index >= shape.paragraphs.length) {
+            throw const CommandFailure('invalid_input', 'Parágrafo inválido.');
+          }
+          if (!a.keys.any((key) =>
+              key != 'slideId' &&
+              key != 'elementId' &&
+              key != 'paragraphIndex')) {
+            throw const CommandFailure(
+                'invalid_input', 'Informe uma propriedade do parágrafo.');
+          }
+          final map = Map<String, dynamic>.from(encodeNative(shape) as Map);
+          final props = ((map['paragraphs'] as List)[index]['props']) as Map;
+          for (final (key, ptKey, pctKey, min) in [
+            ('spaceBeforePt', 'spaceBeforePt', 'spaceBeforePct', 0.0),
+            ('spaceAfterPt', 'spaceAfterPt', 'spaceAfterPct', 0.0),
+            ('lineSpacingPt', 'lineSpacingPt', 'lineSpacingPct', 1.0),
+          ]) {
+            if (a.containsKey(key)) {
+              props[ptKey] = _number(a, key, min: min, max: 720);
+              props[pctKey] = null;
+            }
+          }
+          if (a.containsKey('leftIndentPt')) {
+            props['marLeftEmu'] =
+                _number(a, 'leftIndentPt', min: 0, max: 720) * 12700;
+          }
+          if (a.containsKey('firstLineIndentPt')) {
+            props['indentEmu'] =
+                _number(a, 'firstLineIndentPt', min: -720, max: 720) * 12700;
+          }
+          if (a.containsKey('level')) {
+            final level = a['level'];
+            if (level is! int || level < 0 || level > 8) {
+              throw const CommandFailure(
+                  'invalid_input', 'Nível de lista inválido.');
+            }
+            props['level'] = level;
+          }
+          final originalBullet = shape.paragraphs[index].props.bullet;
+          final style = a.containsKey('bulletStyle')
+              ? _string(a, 'bulletStyle')
+              : originalBullet == null
+                  ? 'none'
+                  : originalBullet.isAutoNum
+                      ? 'number'
+                      : 'char';
+          if (!const {'none', 'char', 'number'}.contains(style)) {
+            throw const CommandFailure(
+                'invalid_input', 'Tipo de marcador inválido.');
+          }
+          if (a.containsKey('bulletChar') && style != 'char') {
+            throw const CommandFailure('invalid_input',
+                'Escolha marcador de caractere para alterar seu símbolo.');
+          }
+          if ((a.containsKey('numberScheme') || a.containsKey('numberStart')) &&
+              style != 'number') {
+            throw const CommandFailure('invalid_input',
+                'Escolha numeração para alterar o esquema ou início.');
+          }
+          if (a.keys.any((key) => const {
+                'bulletStyle',
+                'bulletChar',
+                'numberScheme',
+                'numberStart'
+              }.contains(key))) {
+            if (style == 'none' &&
+                a.keys.any((key) =>
+                    key == 'bulletChar' ||
+                    key == 'numberScheme' ||
+                    key == 'numberStart')) {
+              throw const CommandFailure('invalid_input',
+                  'Escolha um marcador ou numeração para editar seus detalhes.');
+            }
+            final char = a.containsKey('bulletChar')
+                ? _string(a, 'bulletChar')
+                : originalBullet?.char ?? '•';
+            if (style == 'char' && (char.isEmpty || char.runes.length > 2)) {
+              throw const CommandFailure(
+                  'invalid_input', 'Informe um marcador curto.');
+            }
+            final scheme = a.containsKey('numberScheme')
+                ? _string(a, 'numberScheme')
+                : originalBullet?.autoNumScheme ?? 'arabicPeriod';
+            if (style == 'number' &&
+                !const {
+                  'arabicPeriod',
+                  'arabicParenR',
+                  'romanUcPeriod',
+                  'romanLcPeriod',
+                  'alphaUcPeriod',
+                  'alphaLcPeriod'
+                }.contains(scheme) &&
+                (a.containsKey('numberScheme') ||
+                    originalBullet?.autoNumScheme != scheme)) {
+              throw const CommandFailure(
+                  'invalid_input', 'Esquema de numeração inválido.');
+            }
+            final start = a.containsKey('numberStart')
+                ? a['numberStart']
+                : originalBullet?.startAt ?? 1;
+            if (start is! int || start < 1 || start > 32767) {
+              throw const CommandFailure(
+                  'invalid_input', 'Início da numeração inválido.');
+            }
+            props['bullet'] = style == 'none'
+                ? null
+                : encodeNative(BulletSpec(
+                    char: style == 'char' ? char : null,
+                    isAutoNum: style == 'number',
+                    autoNumScheme: style == 'number' ? scheme : null,
+                    startAt: start,
+                    color: originalBullet?.color,
+                    fontFamily: originalBullet?.fontFamily,
+                    sizePct: originalBullet?.sizePct,
+                    sizePts: originalBullet?.sizePts,
+                  ));
+          }
+          e = e.copyWith(content: decodeNative(map) as ShapeElement);
         case 'element.move':
           e = e.copyWith(x: _number(a, 'x'), y: _number(a, 'y'));
         case 'element.resize':
@@ -814,6 +994,53 @@ class PresentationCommandBus extends ChangeNotifier {
           runs[runIndex] = TextRun(
             text: _string(a, 'text', allowEmpty: true),
             props: runs[runIndex].props,
+          );
+          paragraphs[paragraphIndex] = TextParagraph(
+            runs: runs,
+            props: paragraph.props,
+            endProps: paragraph.endProps,
+          );
+          e = e.copyWith(content: shape.copyWith(paragraphs: paragraphs));
+        case 'text.setHyperlink':
+          if (e.content is! ShapeElement) {
+            throw const CommandFailure(
+                'wrong_type', 'Selecione uma caixa de texto.');
+          }
+          final shape = e.content as ShapeElement;
+          final paragraphIndex = a['paragraphIndex'];
+          final runIndex = a['runIndex'];
+          if (paragraphIndex is! int ||
+              paragraphIndex < 0 ||
+              paragraphIndex >= shape.paragraphs.length ||
+              runIndex is! int ||
+              runIndex < 0 ||
+              runIndex >= shape.paragraphs[paragraphIndex].runs.length) {
+            throw const CommandFailure(
+                'invalid_input', 'Trecho de texto inválido.');
+          }
+          final url = _string(a, 'url', allowEmpty: true).trim();
+          final uri = Uri.tryParse(url);
+          if (url.length > 4096 ||
+              url.contains(RegExp(r'[\r\n]')) ||
+              (url.isNotEmpty &&
+                  (uri == null ||
+                      !uri.hasScheme ||
+                      ((uri.scheme == 'http' || uri.scheme == 'https') &&
+                          uri.host.isEmpty)))) {
+            throw const CommandFailure(
+                'invalid_input', 'Informe uma URL absoluta válida.');
+          }
+          final paragraphs = [...shape.paragraphs];
+          final paragraph = paragraphs[paragraphIndex];
+          final runs = [...paragraph.runs];
+          final run = runs[runIndex];
+          runs[runIndex] = TextRun(
+            text: run.text,
+            props: run.props.copyWith(
+              hyperlink: url.isNotEmpty,
+              hyperlinkTarget: url,
+              clearHyperlinkTarget: url.isEmpty,
+            ),
           );
           paragraphs[paragraphIndex] = TextParagraph(
             runs: runs,

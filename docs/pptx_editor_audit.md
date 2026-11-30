@@ -26,6 +26,11 @@ O editor está separado em camadas úteis e deve ser evoluído a partir delas:
 
 ## O que está sólido
 
+Links externos em trechos de texto podem ser inspecionados, inseridos, alterados e
+removidos pela interface e pelo comando `text.setHyperlink`. O destino é gravado
+como relação externa do slide no PPTX. Links internos importados permanecem
+enquanto o trecho não for alterado.
+
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.
 - Seleção, arraste, redimensionamento, rotação, camadas, bloqueio,
@@ -130,7 +135,9 @@ descritos logo abaixo; os itens não corrigidos continuam como requisitos.
 - O preenchimento sólido de formas pode ser alterado no painel de propriedades
   ou pelo agente. A mudança atualiza o `spPr` da forma nativa e preserva o texto;
   a reabertura de um PPTX real confirmou a cor.
-- A área de transferência interna agora oferece copiar, recortar e colar no mesmo slide por botões, Ctrl+C/X/V ou agente. Recorte e colagem entram no histórico como operações atômicas; imagens importadas copiadas foram exportadas e reabertas como `p:pic` com a mídia original. Colagem entre slides ainda exige migração segura das relações entre partes do PPTX.
+- A área de transferência interna agora oferece copiar, recortar e colar no mesmo slide ou entre slides da apresentação por botões, Ctrl+C/X/V ou agente. Recorte e colagem entram no histórico como operações atômicas; imagens importadas copiadas foram exportadas e reabertas como `p:pic` com a mídia original. A colagem entre slides copia o nó OOXML nativo e remapeia as relações de mídia e outros recursos; imagem e texto formatado foram exportados e reabertos em PPTX real.
+- Cada parágrafo agora permite editar espaçamentos, recuos, nível de lista, marcador de caractere e numeração pelo painel ou pelo agente. O escritor atualiza `a:pPr` sem reconstruir runs, hyperlinks ou campos; um PPTX real foi reaberto com essas propriedades. Marcadores de imagem importados são preservados enquanto sua formatação não for substituída; a criação de novos marcadores de imagem ainda não está implementada.
+- O painel de texto e o agente agora ajustam alinhamento horizontal e vertical, quebra de linha e margens internas. O escritor altera `a:pPr/@algn` e `a:bodyPr` diretamente, preservando hyperlinks e campos nativos. Um PPTX real foi salvo e reaberto com essas propriedades.
 - A seleção múltipla pode ser feita com Shift/Ctrl+clique ou por área de arraste no canvas. O movimento dos objetos desbloqueados preserva as distâncias entre eles, mantém os bloqueados no lugar e entra no histórico como uma única operação. O agente usa `element.selectMany` e `element.moveSelection` sobre o mesmo barramento.
 - O recorte de imagens agora pode ser ajustado por quatro porcentagens no
   painel ou por `image.setCrop` ao agente. O gravador atualiza `a:srcRect`

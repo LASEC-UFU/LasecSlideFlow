@@ -87,6 +87,8 @@ class PresentationProjectCodec {
                     opacity: number(item, 'opacity', min: 0, max: 1),
                     visible: item['visible'] as bool,
                     locked: item['locked'] as bool,
+                    nativeSourceSlideIndex:
+                        item['nativeSourceSlideIndex'] as int?,
                   ),
               ],
             ),
@@ -94,6 +96,13 @@ class PresentationProjectCodec {
       );
       for (final slide in document.slides) {
         final layerIds = slide.layers.map((e) => e.id).toSet();
+        for (final layer in slide.layers) {
+          final sourceIndex = layer.nativeSourceSlideIndex;
+          if (sourceIndex != null &&
+              (sourceIndex < 0 || sourceIndex >= source.slides.length)) {
+            throw const FormatException('Origem nativa de camada inválida.');
+          }
+        }
         for (final cue in slide.animations) {
           id(cue.id);
           if (!layerIds.contains(cue.elementId)) {

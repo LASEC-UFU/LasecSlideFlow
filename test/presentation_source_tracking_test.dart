@@ -6,6 +6,7 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentati
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_tools.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/presentation_package.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/project_codec.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/project_store.dart';
 
 class _MemoryStore implements PresentationProjectStore {
@@ -17,6 +18,47 @@ class _MemoryStore implements PresentationProjectStore {
 }
 
 void main() {
+  test('project preserves the native source of an object pasted across slides',
+      () {
+    const shape = ShapeElement(
+      xEmu: 100,
+      yEmu: 100,
+      cxEmu: 100,
+      cyEmu: 100,
+      zOrder: 0,
+      shapeId: 7,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [
+        SlideData(index: 0, elements: [shape]),
+        SlideData(index: 1, elements: []),
+      ],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    final tools = PresentationTools(bus);
+    final originalSlide = bus.document.slides.first;
+    final otherSlide = bus.document.slides.last;
+    bus.selectSlide(originalSlide.id);
+    expect(
+        tools.call('element.select', {
+          'elementId': originalSlide.layers.single.id,
+        })['ok'],
+        true);
+    expect(tools.call('element.copySelection', {})['ok'], true);
+    bus.selectSlide(otherSlide.id);
+    expect(tools.call('element.pasteSelection', {})['ok'], true);
+    final encoded = PresentationProjectCodec().encode(bus.document);
+    final decoded = PresentationProjectCodec().decode(encoded);
+    expect(decoded.slides.last.layers.single.nativeSourceSlideIndex, 0);
+    bus.dispose();
+  });
+
   test('opening a project clears the prior PPTX source only after success', () {
     final source = PresentationData(
       slides: const [SlideData(index: 0, elements: [])],

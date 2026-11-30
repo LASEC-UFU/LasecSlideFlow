@@ -1047,6 +1047,9 @@ class RunProperties {
   /// Hiperlink (a:hlinkClick).
   final bool hyperlink;
 
+  /// Destino externo do hiperlink, quando conhecido.
+  final String? hyperlinkTarget;
+
   const RunProperties({
     this.fontSizePt,
     this.letterSpacingPt,
@@ -1073,6 +1076,7 @@ class RunProperties {
     this.complexFont,
     this.symbolFont,
     this.hyperlink = false,
+    this.hyperlinkTarget,
   });
 
   static const RunProperties empty = RunProperties();
@@ -1084,6 +1088,9 @@ class RunProperties {
     bool? italic,
     String? fontFamily,
     bool? underline,
+    bool? hyperlink,
+    String? hyperlinkTarget,
+    bool clearHyperlinkTarget = false,
   }) =>
       RunProperties(
         fontSizePt: fontSizePt ?? this.fontSizePt,
@@ -1110,7 +1117,10 @@ class RunProperties {
         eastAsianFont: eastAsianFont,
         complexFont: complexFont,
         symbolFont: symbolFont,
-        hyperlink: hyperlink,
+        hyperlink: hyperlink ?? this.hyperlink,
+        hyperlinkTarget: clearHyperlinkTarget
+            ? null
+            : hyperlinkTarget ?? this.hyperlinkTarget,
       );
 }
 

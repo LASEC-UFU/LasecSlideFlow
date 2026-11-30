@@ -2300,14 +2300,19 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   _call('text.update', {..._target(e), 'text': text}),
             ),
           if (e.content is ShapeElement &&
-              ((e.content as ShapeElement).paragraphs.length > 1 ||
-                  (e.content as ShapeElement).paragraphs.any((paragraph) =>
-                      paragraph.runs.length > 1 ||
-                      paragraph.runs.any((run) => run.props.hyperlink))))
+              (e.content as ShapeElement)
+                  .paragraphs
+                  .any((paragraph) => paragraph.runs.isNotEmpty))
             _richTextFields(e),
           if (e.content is ShapeElement &&
               (e.content as ShapeElement).paragraphs.isNotEmpty)
             _textStyle(e),
+          if (e.content is ShapeElement &&
+              (e.content as ShapeElement).paragraphs.isNotEmpty)
+            _textLayout(e),
+          if (e.content is ShapeElement &&
+              (e.content as ShapeElement).paragraphs.isNotEmpty)
+            ..._paragraphFormatFields(e),
           if (e.content is ShapeElement &&
               !(e.content as ShapeElement).isConnector)
             TextFormField(
@@ -2493,17 +2498,34 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ),
         for (var p = 0; p < shape.paragraphs.length; p++)
           for (var r = 0; r < shape.paragraphs[p].runs.length; r++)
-            EditorTextField(
-              key: ValueKey('${layer.id}-p$p-r$r'),
-              value: shape.paragraphs[p].runs[r].text,
-              enabled: !layer.locked,
-              label: 'Parágrafo ${p + 1}, trecho ${r + 1}',
-              onApply: (text) => _call('text.updateRun', {
-                ..._target(layer),
-                'paragraphIndex': p,
-                'runIndex': r,
-                'text': text,
-              }),
+            Column(
+              children: [
+                EditorTextField(
+                  key: ValueKey('${layer.id}-p$p-r$r'),
+                  value: shape.paragraphs[p].runs[r].text,
+                  enabled: !layer.locked,
+                  label: 'Parágrafo ${p + 1}, trecho ${r + 1}',
+                  onApply: (text) => _call('text.updateRun', {
+                    ..._target(layer),
+                    'paragraphIndex': p,
+                    'runIndex': r,
+                    'text': text,
+                  }),
+                ),
+                EditorTextField(
+                  key: ValueKey('${layer.id}-p$p-r$r-link'),
+                  value:
+                      shape.paragraphs[p].runs[r].props.hyperlinkTarget ?? '',
+                  enabled: !layer.locked,
+                  label: 'Link do trecho (URL; vazio remove)',
+                  onApply: (url) => _call('text.setHyperlink', {
+                    ..._target(layer),
+                    'paragraphIndex': p,
+                    'runIndex': r,
+                    'url': url,
+                  }),
+                ),
+              ],
             ),
       ],
     );
@@ -2663,6 +2685,203 @@ class _PresentationEditorState extends State<PresentationEditor> {
       siteField(true),
       targetField(false),
       siteField(false)
+    ];
+  }
+
+  Widget _textLayout(PresentationLayer layer) {
+    final shape = layer.content as ShapeElement;
+    final body = shape.bodyProps;
+    final horizontal = switch (shape.paragraphs.first.props.alignment) {
+      TextAlign.start => 'left',
+      TextAlign.end => 'right',
+      final alignment => alignment.name,
+    };
+    void apply(String key, Object value) =>
+        _call('text.setLayout', {..._target(layer), key: value});
+    return Column(
+      children: [
+        DropdownButtonFormField<String>(
+          key: ValueKey('${layer.id}-horizontal-$horizontal'),
+          initialValue: horizontal,
+          decoration:
+              const InputDecoration(labelText: 'Alinhamento horizontal'),
+          items: const [
+            DropdownMenuItem(value: 'left', child: Text('Esquerda')),
+            DropdownMenuItem(value: 'center', child: Text('Centro')),
+            DropdownMenuItem(value: 'right', child: Text('Direita')),
+            DropdownMenuItem(value: 'justify', child: Text('Justificado')),
+          ],
+          onChanged: layer.locked
+              ? null
+              : (value) {
+                  if (value != null) apply('horizontal', value);
+                },
+        ),
+        DropdownButtonFormField<String>(
+          key: ValueKey('${layer.id}-vertical-${body.vertAlign.name}'),
+          initialValue: body.vertAlign.name,
+          decoration: const InputDecoration(labelText: 'Alinhamento vertical'),
+          items: const [
+            DropdownMenuItem(value: 'top', child: Text('Superior')),
+            DropdownMenuItem(value: 'middle', child: Text('Centro')),
+            DropdownMenuItem(value: 'bottom', child: Text('Inferior')),
+          ],
+          onChanged: layer.locked
+              ? null
+              : (value) {
+                  if (value != null) apply('vertical', value);
+                },
+        ),
+        SwitchListTile(
+          title: const Text('Quebrar texto na caixa'),
+          value: body.wordWrap,
+          onChanged: layer.locked ? null : (value) => apply('wrap', value),
+        ),
+        for (final (label, key, emu) in [
+          ('Margem esquerda (pt)', 'marginLeftPt', body.insetLeftEmu),
+          ('Margem direita (pt)', 'marginRightPt', body.insetRightEmu),
+          ('Margem superior (pt)', 'marginTopPt', body.insetTopEmu),
+          ('Margem inferior (pt)', 'marginBottomPt', body.insetBottomEmu),
+        ])
+          _number(layer, label, emu / 12700, (value) => apply(key, value)),
+      ],
+    );
+  }
+
+  List<Widget> _paragraphFormatFields(PresentationLayer layer) {
+    final paragraphs = (layer.content as ShapeElement).paragraphs;
+    return [
+      for (var index = 0; index < paragraphs.length; index++)
+        ExpansionTile(
+          key: ValueKey('${layer.id}-paragraph-$index'),
+          title: Text('Parágrafo ${index + 1}'),
+          children: [
+            Builder(builder: (context) {
+              final props = paragraphs[index].props;
+              final bullet = props.bullet;
+              final bulletStyle = bullet == null
+                  ? 'none'
+                  : bullet.isAutoNum
+                      ? 'number'
+                      : 'char';
+              void apply(String field, Object value) =>
+                  _call('text.setParagraphFormat', {
+                    ..._target(layer),
+                    'paragraphIndex': index,
+                    field: value,
+                  });
+              return Column(children: [
+                for (final (label, field, value) in [
+                  ('Antes (pt)', 'spaceBeforePt', props.spaceBeforePt ?? 0),
+                  ('Depois (pt)', 'spaceAfterPt', props.spaceAfterPt ?? 0),
+                  (
+                    'Entre linhas (pt)',
+                    'lineSpacingPt',
+                    props.lineSpacingPt ?? 18
+                  ),
+                  (
+                    'Recuo esquerdo (pt)',
+                    'leftIndentPt',
+                    (props.marLeftEmu ?? 0) / 12700
+                  ),
+                  (
+                    'Recuo da primeira linha (pt)',
+                    'firstLineIndentPt',
+                    (props.indentEmu ?? 0) / 12700
+                  ),
+                ])
+                  _number(layer, 'Parágrafo ${index + 1}: $label', value,
+                      (next) => apply(field, next)),
+                _number(
+                    layer,
+                    'Parágrafo ${index + 1}: Nível da lista',
+                    props.level.toDouble(),
+                    (value) => apply('level', value.round())),
+                if (props.spaceBeforePct != null ||
+                    props.spaceAfterPct != null ||
+                    props.lineSpacingPct != null)
+                  const Text(
+                    'O arquivo usa espaçamento percentual; editar um campo em pontos substitui somente esse valor.',
+                  ),
+                DropdownButtonFormField<String>(
+                  key: ValueKey('${layer.id}-bullet-$index-$bulletStyle'),
+                  initialValue: bulletStyle,
+                  decoration: const InputDecoration(labelText: 'Marcador'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'none', child: Text('Sem marcador')),
+                    DropdownMenuItem(value: 'char', child: Text('Marcador')),
+                    DropdownMenuItem(value: 'number', child: Text('Numeração')),
+                  ],
+                  onChanged: layer.locked
+                      ? null
+                      : (value) {
+                          if (value != null) apply('bulletStyle', value);
+                        },
+                ),
+                if (bulletStyle == 'char')
+                  TextFormField(
+                    key: ValueKey(
+                        '${layer.id}-bullet-char-$index-${bullet?.char}'),
+                    initialValue: bullet?.char ?? '•',
+                    enabled: !layer.locked,
+                    decoration: const InputDecoration(
+                        labelText: 'Caractere do marcador'),
+                    onFieldSubmitted: (value) => apply('bulletChar', value),
+                  ),
+                if (bulletStyle == 'number')
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(
+                        '${layer.id}-number-scheme-$index-${bullet?.autoNumScheme}'),
+                    initialValue: bullet?.autoNumScheme ?? 'arabicPeriod',
+                    decoration:
+                        const InputDecoration(labelText: 'Estilo da numeração'),
+                    items: [
+                      const DropdownMenuItem(
+                          value: 'arabicPeriod', child: Text('1. 2. 3.')),
+                      const DropdownMenuItem(
+                          value: 'arabicParenR', child: Text('1) 2) 3)')),
+                      const DropdownMenuItem(
+                          value: 'romanUcPeriod', child: Text('I. II. III.')),
+                      const DropdownMenuItem(
+                          value: 'romanLcPeriod', child: Text('i. ii. iii.')),
+                      const DropdownMenuItem(
+                          value: 'alphaUcPeriod', child: Text('A. B. C.')),
+                      const DropdownMenuItem(
+                          value: 'alphaLcPeriod', child: Text('a. b. c.')),
+                      if (bullet?.autoNumScheme != null &&
+                          !const {
+                            'arabicPeriod',
+                            'arabicParenR',
+                            'romanUcPeriod',
+                            'romanLcPeriod',
+                            'alphaUcPeriod',
+                            'alphaLcPeriod',
+                          }.contains(bullet!.autoNumScheme))
+                        DropdownMenuItem(
+                          value: bullet.autoNumScheme,
+                          child: const Text('Padrão do arquivo'),
+                        ),
+                    ],
+                    onChanged: layer.locked
+                        ? null
+                        : (value) {
+                            if (value != null &&
+                                value != bullet?.autoNumScheme) {
+                              apply('numberScheme', value);
+                            }
+                          },
+                  ),
+                if (bulletStyle == 'number')
+                  _number(
+                      layer,
+                      'Parágrafo ${index + 1}: Início da numeração',
+                      (bullet?.startAt ?? 1).toDouble(),
+                      (value) => apply('numberStart', value.round())),
+              ]);
+            }),
+          ],
+        ),
     ];
   }
 

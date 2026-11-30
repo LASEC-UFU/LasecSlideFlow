@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/material.dart' show Color;
+import 'package:flutter/material.dart' show Color, TextAlign;
 import 'package:image/image.dart' as img;
 import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
@@ -15,6 +15,353 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_ou
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/presentation_package.dart';
 
 void main() {
+  test('roundtrips native paragraph spacing, indent and numbering', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) =>
+            layer.content is ShapeElement &&
+            layer.content.shapeId > 0 &&
+            (layer.content as ShapeElement)
+                .paragraphs
+                .any((p) => p.runs.isNotEmpty)));
+    final layer = slide.layers.firstWhere((layer) =>
+        layer.content is ShapeElement &&
+        layer.content.shapeId > 0 &&
+        (layer.content as ShapeElement)
+            .paragraphs
+            .any((p) => p.runs.isNotEmpty));
+    final paragraphIndex = (layer.content as ShapeElement)
+        .paragraphs
+        .indexWhere((p) => p.runs.isNotEmpty);
+    final originalText = layer.text;
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('text.setParagraphFormat', {
+          'slideId': slide.id,
+          'elementId': layer.id,
+          'paragraphIndex': paragraphIndex,
+          'spaceBeforePt': 8,
+          'spaceAfterPt': 6,
+          'lineSpacingPt': 24,
+          'leftIndentPt': 18,
+          'firstLineIndentPt': -9,
+          'level': 1,
+          'bulletStyle': 'number',
+          'numberStart': 3,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final shape = reopened.slides[slide.source.index].elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) => shape.shapeId == layer.content.shapeId);
+    final props = shape.paragraphs[paragraphIndex].props;
+    expect(props.spaceBeforePt, 8);
+    expect(props.spaceAfterPt, 6);
+    expect(props.lineSpacingPt, 24);
+    expect(props.marLeftEmu, 228600);
+    expect(props.indentEmu, -114300);
+    expect(props.level, 1);
+    expect(props.bullet?.isAutoNum, true);
+    expect(props.bullet?.startAt, 3);
+    expect(
+        shape.paragraphs
+            .map((p) => p.runs.map((r) => r.text).join())
+            .join('\n'),
+        originalText);
+    bus.dispose();
+  });
+
+  test('new text box keeps its native layout after PPTX export', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final slide = bus.document.slides.first;
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('text.create', {
+          'slideId': slide.id,
+          'text': 'Texto editável SlideFlow',
+          'x': 100,
+          'y': 100,
+          'width': 300,
+          'height': 100,
+        })['ok'],
+        true);
+    final created = bus.document.slides.first.layers.last;
+    expect(
+        tools.call('text.setLayout', {
+          'slideId': slide.id,
+          'elementId': created.id,
+          'horizontal': 'center',
+          'vertical': 'bottom',
+          'marginRightPt': 4,
+        })['ok'],
+        true);
+    expect(
+        tools.call('text.setParagraphFormat', {
+          'slideId': slide.id,
+          'elementId': created.id,
+          'paragraphIndex': 0,
+          'spaceAfterPt': 5,
+          'bulletStyle': 'char',
+          'bulletChar': '✓',
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final text = reopened.slides.first.elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) => shape.paragraphs.any((p) =>
+            p.runs.any((run) => run.text == 'Texto editável SlideFlow')));
+    expect(text.paragraphs.first.props.alignment, TextAlign.center);
+    expect(text.bodyProps.vertAlign, VerticalAlignment.bottom);
+    expect(text.bodyProps.insetRightEmu, 50800);
+    expect(text.paragraphs.first.props.spaceAfterPt, 5);
+    expect(text.paragraphs.first.props.bullet?.char, '✓');
+    bus.dispose();
+  });
+
+  test('saves text alignment, wrapping and margins in a real PPTX', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) =>
+            layer.content is ShapeElement &&
+            layer.content.shapeId > 0 &&
+            (layer.content as ShapeElement)
+                .paragraphs
+                .any((p) => p.runs.isNotEmpty)));
+    final layer = slide.layers.firstWhere((layer) =>
+        layer.content is ShapeElement &&
+        layer.content.shapeId > 0 &&
+        (layer.content as ShapeElement)
+            .paragraphs
+            .any((p) => p.runs.isNotEmpty));
+    final originalText = layer.text;
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('text.setLayout', {
+          'slideId': slide.id,
+          'elementId': layer.id,
+          'horizontal': 'right',
+          'vertical': 'middle',
+          'wrap': false,
+          'marginLeftPt': 3,
+          'marginTopPt': 2,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final edited = reopened.slides[slide.source.index].elements
+        .whereType<ShapeElement>()
+        .firstWhere((shape) => shape.shapeId == layer.content.shapeId);
+    expect(edited.paragraphs.every((p) => p.props.alignment == TextAlign.right),
+        true);
+    expect(edited.bodyProps.vertAlign, VerticalAlignment.middle);
+    expect(edited.bodyProps.wordWrap, false);
+    expect(edited.bodyProps.insetLeftEmu, 38100);
+    expect(edited.bodyProps.insetTopEmu, 25400);
+    expect(
+        edited.paragraphs
+            .map((p) => p.runs.map((r) => r.text).join())
+            .join('\n'),
+        originalText);
+    bus.dispose();
+  });
+
+  test('pastes native media into a newly created slide', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final sourceSlide = bus.document.slides.firstWhere((slide) => slide.layers
+        .any((layer) =>
+            layer.content is ImageElement && layer.content.shapeId > 0));
+    final image = sourceSlide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final tools = PresentationTools(bus);
+    bus.selectSlide(sourceSlide.id);
+    expect(tools.call('element.select', {'elementId': image.id})['ok'], true);
+    expect(tools.call('element.copySelection', {})['ok'], true);
+    expect(tools.call('presentation.createSlide', {})['ok'], true);
+    bus.selectSlide(bus.document.slides.last.id);
+    expect(tools.call('element.pasteSelection', {})['ok'], true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    expect(
+        reopened.slides.last.elements.whereType<ImageElement>().any((item) =>
+            item.imageBytes != null &&
+            item.imageBytes!.length ==
+                (image.content as ImageElement).imageBytes!.length),
+        isTrue);
+    bus.dispose();
+  });
+
+  test('pastes imported editable text across slides with native formatting',
+      () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final sourceSlide = bus.document.slides.firstWhere((slide) => slide.layers
+        .any((layer) =>
+            layer.content is ShapeElement &&
+            layer.content.shapeId > 0 &&
+            (layer.content as ShapeElement)
+                .paragraphs
+                .any((paragraph) => paragraph.runs.isNotEmpty)));
+    final targetSlide =
+        bus.document.slides.firstWhere((slide) => slide.id != sourceSlide.id);
+    final layer = sourceSlide.layers.firstWhere((layer) =>
+        layer.content is ShapeElement &&
+        layer.content.shapeId > 0 &&
+        (layer.content as ShapeElement)
+            .paragraphs
+            .any((paragraph) => paragraph.runs.isNotEmpty));
+    final originalShape = layer.content as ShapeElement;
+    final tools = PresentationTools(bus);
+    bus.selectSlide(sourceSlide.id);
+    expect(tools.call('element.select', {'elementId': layer.id})['ok'], true);
+    expect(tools.call('element.copySelection', {})['ok'], true);
+    bus.selectSlide(targetSlide.id);
+    expect(tools.call('element.pasteSelection', {})['ok'], true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final originalCount = targetSlide.source.elements
+        .whereType<ShapeElement>()
+        .where((shape) => shape.shapeId > 0)
+        .length;
+    final targetShapes = reopened.slides[targetSlide.source.index].elements
+        .whereType<ShapeElement>()
+        .where((shape) => shape.shapeId > 0)
+        .toList();
+    expect(targetShapes.length, originalCount + 1);
+    final pasted = targetShapes.last;
+    expect(
+        pasted.paragraphs.map((p) => p.runs.map((r) => r.text).join()).toList(),
+        originalShape.paragraphs
+            .map((p) => p.runs.map((r) => r.text).join())
+            .toList());
+    expect(pasted.paragraphs.expand((p) => p.runs).first.props.fontSizePt,
+        originalShape.paragraphs.expand((p) => p.runs).first.props.fontSizePt);
+    bus.dispose();
+  });
+
+  test('moves an imported image to another slide without losing its media', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final sourceSlide = bus.document.slides.firstWhere((slide) => slide.layers
+        .any((layer) =>
+            layer.content is ImageElement && layer.content.shapeId > 0));
+    final targetSlide =
+        bus.document.slides.firstWhere((slide) => slide.id != sourceSlide.id);
+    final image = sourceSlide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final tools = PresentationTools(bus);
+    bus.selectSlide(sourceSlide.id);
+    expect(tools.call('element.select', {'elementId': image.id})['ok'], true);
+    expect(tools.call('element.cutSelection', {})['ok'], true);
+    bus.selectSlide(targetSlide.id);
+    expect(tools.call('element.pasteSelection', {})['ok'], true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    expect(
+        reopened.slides[sourceSlide.source.index].elements
+            .whereType<ImageElement>()
+            .any((item) => item.shapeId == image.content.shapeId),
+        isFalse);
+    expect(
+        reopened.slides[targetSlide.source.index].elements
+            .whereType<ImageElement>()
+            .any((item) =>
+                item.imageBytes != null &&
+                item.imageBytes!.length ==
+                    (image.content as ImageElement).imageBytes!.length),
+        isTrue);
+    bus.dispose();
+  });
+
+  test('pastes an imported image across slides with its native media link', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    final sourceSlide = bus.document.slides.firstWhere((slide) => slide.layers
+        .any((layer) =>
+            layer.content is ImageElement && layer.content.shapeId > 0));
+    final targetSlide =
+        bus.document.slides.firstWhere((slide) => slide.id != sourceSlide.id);
+    final image = sourceSlide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final tools = PresentationTools(bus);
+    bus.selectSlide(sourceSlide.id);
+    expect(tools.call('element.select', {'elementId': image.id})['ok'], true);
+    expect(tools.call('element.copySelection', {})['ok'], true);
+    bus.selectSlide(targetSlide.id);
+    expect(tools.call('element.pasteSelection', {})['ok'], true);
+    final pasted = bus.currentSlide!.layers.last;
+    expect(pasted.nativeSourceSlideIndex, sourceSlide.source.index);
+    expect(
+        tools.call('image.setAlpha', {
+          'slideId': targetSlide.id,
+          'elementId': pasted.id,
+          'alpha': 0.7,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(saved, expectedSlides: bus.document.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final targetImages = reopened.slides[targetSlide.source.index].elements
+        .whereType<ImageElement>()
+        .toList();
+    expect(
+        targetImages.any((item) =>
+            item.imageBytes != null &&
+            item.imageBytes!.length ==
+                (image.content as ImageElement).imageBytes!.length),
+        isTrue);
+    expect(targetImages.last.imageBytes,
+        (image.content as ImageElement).imageBytes);
+    expect(targetImages.last.adjustments?.alpha, closeTo(0.7, 0.001));
+    bus.dispose();
+  });
+
   test('copies a native image without flattening it in saved PPTX', () {
     final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
     if (pptxPath == null || !File(pptxPath).existsSync()) return;
