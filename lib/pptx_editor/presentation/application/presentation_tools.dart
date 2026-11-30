@@ -128,6 +128,15 @@ class PresentationTools {
       'endSiteIndex': 'integer',
     },
     'shape.listPresets': {},
+    'table.create': {
+      'slideId': 'string',
+      'rows': 'integer',
+      'columns': 'integer',
+      'x': 'number',
+      'y': 'number',
+      'width': 'number',
+      'height': 'number',
+    },
     'image.create': {
       'slideId': 'string',
       'base64': 'string',

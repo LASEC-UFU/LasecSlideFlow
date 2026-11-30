@@ -16,6 +16,87 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:xml/xml.dart';
 
 void main() {
+  test('creates, edits and resizes a native PPTX table across two saves', () {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+        PresentationDocument.fromPresentation(PptxParser().parse(original)));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('table.create', {
+          'slideId': bus.currentSlideId!,
+          'rows': 2,
+          'columns': 3,
+          'x': 100,
+          'y': 120,
+          'width': 480,
+          'height': 180,
+        })['ok'],
+        true);
+    final layer = bus.currentSlide!.layers.last;
+    expect(layer.content, isA<TableElement>());
+    expect(
+        tools.call('table.fillEmptyCell', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layer.id,
+          'rowIndex': 1,
+          'cellIndex': 2,
+          'text': 'Lasec',
+        })['ok'],
+        true);
+    final first =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(first, expectedSlides: 1);
+    final opened = PptxParser().parse(first);
+    final table =
+        opened.slides.single.elements.whereType<TableElement>().single;
+    expect(table.rows, hasLength(2));
+    expect(table.rows.first.cells, hasLength(3));
+    expect(
+        table.rows.last.cells.last.paragraphs.single.runs.single.text, 'Lasec');
+    expect(table.rows.first.cells.first.fill, isA<SolidFill>());
+    expect(table.rows.first.cells.first.borderLeft, isNotNull);
+    final reopenedBus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(opened));
+    addTearDown(reopenedBus.dispose);
+    final reopenedTools = PresentationTools(reopenedBus);
+    final reopenedLayer = reopenedBus.currentSlide!.layers
+        .singleWhere((item) => item.content is TableElement);
+    expect(
+        reopenedTools.call('element.resize', {
+          'slideId': reopenedBus.currentSlideId!,
+          'elementId': reopenedLayer.id,
+          'width': 600,
+          'height': 200,
+        })['ok'],
+        true);
+    expect(
+        reopenedTools.call('table.updateCellRun', {
+          'slideId': reopenedBus.currentSlideId!,
+          'elementId': reopenedLayer.id,
+          'rowIndex': 1,
+          'cellIndex': 2,
+          'paragraphIndex': 0,
+          'runIndex': 0,
+          'text': 'SlideFlow',
+        })['ok'],
+        true);
+    final second = PptxDocumentWriter()
+        .write(original: first, document: reopenedBus.document);
+    PptxOutputValidator().validate(second, expectedSlides: 1);
+    final finalTable = PptxParser()
+        .parse(second)
+        .slides
+        .single
+        .elements
+        .whereType<TableElement>()
+        .single;
+    expect(finalTable.rows.last.cells.last.paragraphs.single.runs.single.text,
+        'SlideFlow');
+    expect(opened.emuToPx(finalTable.cxEmu), closeTo(600, 0.01));
+    expect(opened.emuToPx(finalTable.cyEmu), closeTo(200, 0.01));
+  });
+
   test('groups and ungroups editable native shapes across two PPTX saves', () {
     const path = 'ppt/slides/slide1.xml';
     final base = _pptx();
@@ -1841,9 +1922,12 @@ void main() {
             element.getAttribute('Id') == relationId);
     expect(relation.getAttribute('Target'), 'https://example.org/a?x=1&y=2');
     expect(relation.getAttribute('TargetMode'), 'External');
-    expect(shapes.last.descendants.whereType<XmlElement>()
-        .singleWhere((element) => element.name.local == 'bodyPr')
-        .getAttribute('vert'), 'vert');
+    expect(
+        shapes.last.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) => element.name.local == 'bodyPr')
+            .getAttribute('vert'),
+        'vert');
   });
 
   test('writes a new image as media, relationship and native picture', () {

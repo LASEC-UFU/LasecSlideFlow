@@ -40,6 +40,12 @@ reconstruir a tabela. Células vazias podem receber texto. O round-trip de um
 PPTX com dois tipos de célula confirma que estilos e preenchimento vizinhos
 permanecem nativos.
 
+O painel Inserir e o agente também criam tabelas novas com dimensões e número
+de linhas/colunas definidos pelo usuário. Cada célula é um objeto editável da
+estrutura `a:tbl`, com preenchimento e bordas nativas. Os testes cobrem criação,
+edição de célula, redimensionamento, dois salvamentos e reabertura, além de
+inserção em PPTX real sem remover os objetos existentes.
+
 Grupos importados agora mantêm o ID nativo de cada filho e os IDs ancestrais
 separados. Texto e geometria dos filhos podem ser gravados no `p:grpSp` sem
 desagrupar o PPTX; o gravador converte a posição visual para as coordenadas

@@ -673,7 +673,55 @@ class PresentationCommandBus extends ChangeNotifier {
       slides[si] = slide.copyWith(layers: layers);
       return d.withSlides(slides);
     }
-    if (c.name == 'shape.create' ||
+    if (c.name == 'table.create') {
+      final rowCount = a['rows'], columnCount = a['columns'];
+      if (rowCount is! int ||
+          rowCount < 1 ||
+          rowCount > 30 ||
+          columnCount is! int ||
+          columnCount < 1 ||
+          columnCount > 30) {
+        throw const CommandFailure(
+            'invalid_input', 'Use entre 1 e 30 linhas e colunas.');
+      }
+      final x = _number(a, 'x'), y = _number(a, 'y');
+      final width = _number(a, 'width', min: 1);
+      final height = _number(a, 'height', min: 1);
+      final emuPerPx = d.source.slideWidthEmu / d.source.canvasWidth;
+      final border = ShapeLine(color: const Color(0xFFB7C3D0), widthPt: 0.75);
+      final cell = SlideTableCell(
+        paragraphs: const [
+          TextParagraph(runs: [], props: ParagraphProperties())
+        ],
+        fill: SolidFill(const Color(0xFFFFFFFF)),
+        borderLeft: border,
+        borderRight: border,
+        borderTop: border,
+        borderBottom: border,
+      );
+      layers.add(PresentationLayer(
+        id: _id(d),
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        content: TableElement(
+          xEmu: x * emuPerPx,
+          yEmu: y * emuPerPx,
+          cxEmu: width * emuPerPx,
+          cyEmu: height * emuPerPx,
+          zOrder: layers.length,
+          colWidthsEmu:
+              List.filled(columnCount, width * emuPerPx / columnCount),
+          rows: List.generate(
+              rowCount,
+              (_) => SlideTableRow(
+                    heightEmu: height * emuPerPx / rowCount,
+                    cells: List.generate(columnCount, (_) => cell),
+                  )),
+        ),
+      ));
+    } else if (c.name == 'shape.create' ||
         c.name == 'connector.create' ||
         c.name == 'image.create') {
       final x = _number(a, 'x'), y = _number(a, 'y');

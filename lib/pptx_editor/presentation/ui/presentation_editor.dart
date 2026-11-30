@@ -1029,6 +1029,62 @@ class _PresentationEditorState extends State<PresentationEditor> {
     });
   }
 
+  Future<void> _insertTable() async {
+    var rowCount = 3;
+    var columnCount = 3;
+    final size = await showDialog<(int, int)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Inserir tabela'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              initialValue: '3',
+              onChanged: (value) => rowCount = int.tryParse(value) ?? 0,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Linhas (1 a 30)'),
+            ),
+            TextFormField(
+              initialValue: '3',
+              onChanged: (value) => columnCount = int.tryParse(value) ?? 0,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Colunas (1 a 30)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (rowCount < 1 ||
+                  rowCount > 30 ||
+                  columnCount < 1 ||
+                  columnCount > 30) {
+                return;
+              }
+              Navigator.pop(dialogContext, (rowCount, columnCount));
+            },
+            child: const Text('Inserir'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || size == null) return;
+    _call('table.create', {
+      'slideId': bus.currentSlideId,
+      'rows': size.$1,
+      'columns': size.$2,
+      'x': 160,
+      'y': 160,
+      'width': 480,
+      'height': 240,
+    });
+  }
+
   Future<void> _chooseShape() async {
     var filter = '';
     const labels = <String, String>{
@@ -1416,6 +1472,10 @@ class _PresentationEditorState extends State<PresentationEditor> {
           _RibbonGroup('Imagens', [
             _RibbonButton(
                 Icons.image_outlined, 'Imagem', hasSlide ? _insertImage : null),
+          ]),
+          _RibbonGroup('Tabelas', [
+            _RibbonButton(Icons.table_chart_outlined, 'Tabela',
+                hasSlide ? _insertTable : null),
           ]),
           _RibbonGroup('Ilustrações', [
             _RibbonButton(Icons.crop_square, 'Retângulo',

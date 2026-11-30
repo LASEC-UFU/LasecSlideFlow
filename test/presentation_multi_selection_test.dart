@@ -7,6 +7,37 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/presentation_editor.dart';
 
 void main() {
+  testWidgets('Insert ribbon creates an editable table', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final source = PresentationData(
+      slides: const [SlideData(index: 0, elements: [])],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    await tester.pumpWidget(MaterialApp(home: PresentationEditor(bus: bus)));
+    await tester.tap(find.text('Inserir').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tabela').first);
+    await tester.pumpAndSettle();
+    final fields = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField));
+    expect(fields, findsNWidgets(2));
+    await tester.enterText(fields.at(0), '2');
+    await tester.enterText(fields.at(1), '4');
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('Inserir')));
+    await tester.pumpAndSettle();
+    final table = bus.currentSlide!.layers.single.content as TableElement;
+    expect(table.rows, hasLength(2));
+    expect(table.rows.first.cells, hasLength(4));
+  });
+
   testWidgets('table cell panel edits a native text run', (tester) async {
     tester.view.physicalSize = const Size(1600, 900);
     tester.view.devicePixelRatio = 1;

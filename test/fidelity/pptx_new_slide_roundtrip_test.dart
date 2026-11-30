@@ -15,6 +15,52 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_ou
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/presentation_package.dart';
 
 void main() {
+  test('inserts an editable native table into a real PPTX', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final slideId = bus.document.slides.first.id;
+    expect(
+        tools.call('table.create', {
+          'slideId': slideId,
+          'rows': 3,
+          'columns': 2,
+          'x': 180,
+          'y': 160,
+          'width': 400,
+          'height': 240,
+        })['ok'],
+        true);
+    final tableLayer = bus.document.slides.first.layers.last;
+    expect(
+        tools.call('table.fillEmptyCell', {
+          'slideId': slideId,
+          'elementId': tableLayer.id,
+          'rowIndex': 0,
+          'cellIndex': 0,
+          'text': 'Teste nativo',
+        })['ok'],
+        true);
+    final output =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator()
+        .validate(output, expectedSlides: source.slides.length);
+    final reopened = PptxParser().parse(output);
+    expect(reopened.slides, hasLength(source.slides.length));
+    expect(reopened.slides.first.elements.length,
+        source.slides.first.elements.length + 1);
+    final table = reopened.slides.first.elements.whereType<TableElement>().last;
+    expect(table.rows, hasLength(3));
+    expect(table.rows.first.cells, hasLength(2));
+    expect(table.rows.first.cells.first.paragraphs.first.runs.first.text,
+        'Teste nativo');
+  });
+
   test('roundtrips an editable image shadow in a real PPTX', () {
     final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
     if (pptxPath == null || !File(pptxPath).existsSync()) return;

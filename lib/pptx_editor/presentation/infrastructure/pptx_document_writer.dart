@@ -188,6 +188,11 @@ class PptxDocumentWriter {
               tree.children.add(picture);
               assignedIds[layer.id] = assignedId;
             }
+          } else if (tree != null && layer.content is TableElement) {
+            final assignedId = nextShapeId++;
+            tree.children.add(_newTable(layer, layer.content as TableElement,
+                assignedId, document.source));
+            assignedIds[layer.id] = assignedId;
           }
           continue;
         }
@@ -1168,6 +1173,84 @@ class PptxDocumentWriter {
           math.max(maximum, int.tryParse(prop.getAttribute('id') ?? '') ?? 0);
     }
     return maximum + 1;
+  }
+
+  XmlElement _newTable(PresentationLayer layer, TableElement table, int id,
+      PresentationData source) {
+    final columns = table.colWidthsEmu.length;
+    if (columns == 0 ||
+        table.rows.isEmpty ||
+        table.rows.any((row) => row.cells.length != columns)) {
+      throw const FormatException('Dimensões da tabela nova inválidas.');
+    }
+    final scale = source.slideWidthEmu / source.canvasWidth * _emuPerCanvasPx;
+    final width = math.max(1, (layer.width * scale).round());
+    final height = math.max(1, (layer.height * scale).round());
+    final colTotal =
+        table.colWidthsEmu.fold<double>(0, (sum, value) => sum + value);
+    final rowTotal =
+        table.rows.fold<double>(0, (sum, row) => sum + row.heightEmu);
+    if (colTotal <= 0 || rowTotal <= 0) {
+      throw const FormatException('Larguras ou alturas da tabela inválidas.');
+    }
+    final grid = table.colWidthsEmu
+        .map((value) =>
+            '<a:gridCol w="${math.max(1, (width * value / colTotal).round())}"/>')
+        .join();
+    String border(String tag, ShapeLine? line) {
+      if (line?.color == null) return '';
+      return '<a:$tag w="${(line!.widthPt * 12700).round()}">'
+          '<a:solidFill><a:srgbClr val="${_rgb(line.color!)}"/></a:solidFill>'
+          '</a:$tag>';
+    }
+
+    String cell(SlideTableCell value) {
+      final fill = _shapeFillXml(value.fill);
+      if (value.fill != null && fill.isEmpty) {
+        throw UnsupportedError(
+            'Preenchimento da célula não pode ser criado em PPTX.');
+      }
+      final paragraphs = value.paragraphs.isEmpty
+          ? '<a:p/>'
+          : value.paragraphs.map(_paragraphXml).join();
+      final anchor = switch (value.anchor) {
+        VerticalAlignment.top => 't',
+        VerticalAlignment.middle => 'ctr',
+        VerticalAlignment.bottom => 'b',
+      };
+      final props = '<a:tcPr marL="${value.marginLeftEmu.round()}" '
+          'marR="${value.marginRightEmu.round()}" '
+          'marT="${value.marginTopEmu.round()}" '
+          'marB="${value.marginBottomEmu.round()}" anchor="$anchor">'
+          '${border('lnL', value.borderLeft)}'
+          '${border('lnR', value.borderRight)}'
+          '${border('lnT', value.borderTop)}'
+          '${border('lnB', value.borderBottom)}'
+          '$fill</a:tcPr>';
+      return '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>$paragraphs'
+          '</a:txBody>$props</a:tc>';
+    }
+
+    final rows = table.rows
+        .map((row) =>
+            '<a:tr h="${math.max(1, (height * row.heightEmu / rowTotal).round())}">'
+            '${row.cells.map(cell).join()}</a:tr>')
+        .join();
+    final xml =
+        '<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<p:nvGraphicFramePr><p:cNvPr id="$id" name="SlideFlow table $id"'
+        '${layer.visible ? '' : ' hidden="1"'}/><p:cNvGraphicFramePr/><p:nvPr/>'
+        '</p:nvGraphicFramePr>'
+        '<p:xfrm><a:off x="${(layer.x * scale).round()}" '
+        'y="${(layer.y * scale).round()}"/>'
+        '<a:ext cx="$width" cy="$height"/></p:xfrm>'
+        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+        '<a:tbl><a:tblPr/><a:tblGrid>$grid</a:tblGrid>$rows</a:tbl>'
+        '</a:graphicData></a:graphic></p:graphicFrame>';
+    final element = XmlDocument.parse(xml).rootElement;
+    element.remove();
+    return element;
   }
 
   XmlElement _newShape(
