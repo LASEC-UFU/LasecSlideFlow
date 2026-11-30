@@ -3263,7 +3263,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                                 'rowIndex': row,
                                 'cellIndex': cell,
                               }),
-                      child: const Text('Separar cÃ©lulas'),
+                      child: const Text('Separar células'),
                     )
                   else if (row < table.rows.length - 1 ||
                       cell < table.rows[row].cells.length - 1)
