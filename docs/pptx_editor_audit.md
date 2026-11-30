@@ -176,6 +176,12 @@ descritos logo abaixo; os itens não corrigidos continuam como requisitos.
   nós existentes sem perder atributos adicionais como `a:tileRect`. Um PPTX
   salvo foi reaberto, editado, salvo novamente e reaberto pelo parser; a
   alteração também passou por teste de exportação e reabertura em um PPTX real.
+- Sombras externas de formas e imagens agora podem ser adicionadas, alteradas
+  e removidas no painel ou pelo agente. O gravador atualiza `a:outerShdw`
+  nativo sem remover brilho, bordas suaves e outros efeitos do mesmo objeto;
+  atributos desconhecidos do nó de sombra existente são mantidos. A edição
+  de imagem passou por exportação e reabertura de um PPTX real, preservando
+  os bytes de mídia.
 - A opacidade geral de camada ainda não tem representação PPTX verificada. O
   gravador agora rejeita sua exportação quando difere de 1, evitando perda
   silenciosa. O painel oferece apenas os controles persistíveis de opacidade

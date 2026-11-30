@@ -143,6 +143,7 @@ class PptxDocumentWriter {
           _applyImageAlpha(clone, layer.content, originalContent);
           _applyShapeFill(clone, layer.content, originalContent);
           _applyOutline(clone, layer.content, originalContent);
+          _applyOuterShadow(clone, layer.content, originalContent);
           continue;
         }
         if (id <= 0) {
@@ -163,6 +164,7 @@ class PptxDocumentWriter {
               document.source,
             );
             tree.children.add(newShape);
+            _applyOuterShadow(newShape, layer.content, null);
             nextRelationId = _applyRunHyperlinks(
                 newShape, layer.content, null, rels, nextRelationId);
             assignedIds[layer.id] = assignedId;
@@ -182,6 +184,7 @@ class PptxDocumentWriter {
               _applyImageCrop(picture, image, null);
               _applyImageAlpha(picture, image, null);
               _applyOutline(picture, image, null);
+              _applyOuterShadow(picture, image, null);
               tree.children.add(picture);
               assignedIds[layer.id] = assignedId;
             }
@@ -244,6 +247,7 @@ class PptxDocumentWriter {
         _applyImageAlpha(node, layer.content, originalContent);
         _applyShapeFill(node, layer.content, originalContent);
         _applyOutline(node, layer.content, originalContent);
+        _applyOuterShadow(node, layer.content, originalContent);
       }
       // Group containers have a cNvPr ID and can be animation targets even
       // though the shape writer does not edit their nested geometry yet.
@@ -2163,6 +2167,94 @@ class PptxDocumentWriter {
         const {'ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst'}
             .contains(element.localName));
     spPr.children.insert(before < 0 ? spPr.children.length : before, fill);
+  }
+
+  void _applyOuterShadow(
+      XmlElement node, SlideElement content, SlideElement? original) {
+    if (content is! ShapeElement && content is! ImageElement) {
+      return;
+    }
+    final shadow = content.effects?.outerShadow;
+    final previous = original?.effects?.outerShadow;
+    if (jsonEncode(encodeNative(shadow)) ==
+        jsonEncode(encodeNative(previous))) {
+      return;
+    }
+    final spPr = node.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'spPr')
+        .firstOrNull;
+    if (spPr == null) {
+      throw UnsupportedError('Objeto sem propriedades para gravar sombra.');
+    }
+    var effects = spPr.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'effectLst')
+        .firstOrNull;
+    if (effects == null) {
+      if (spPr.children
+          .whereType<XmlElement>()
+          .any((element) => element.localName == 'effectDag')) {
+        throw UnsupportedError(
+            'Efeitos avançados deste objeto não permitem editar a sombra externa.');
+      }
+      effects = XmlDocument.parse(
+              '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>')
+          .rootElement;
+      effects.remove();
+      final before = spPr.children.indexWhere((child) =>
+          child is XmlElement &&
+          const {'effectDag', 'scene3d', 'sp3d', 'extLst'}
+              .contains(child.localName));
+      spPr.children.insert(before < 0 ? spPr.children.length : before, effects);
+    }
+    final existing = effects.children
+        .whereType<XmlElement>()
+        .where((element) => element.localName == 'outerShdw')
+        .firstOrNull;
+    for (final old in effects.children
+        .whereType<XmlElement>()
+        .where((element) =>
+            element.localName == 'prstShdw' ||
+            (shadow == null && element.localName == 'outerShdw'))
+        .toList()) {
+      old.remove();
+    }
+    if (shadow == null) return;
+    final alpha = (shadow.color.a * 100000).round().clamp(0, 100000);
+    final replacement = XmlDocument.parse(
+      '<a:outerShdw xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+      'blurRad="${shadow.blurEmu.round()}" dist="${shadow.distEmu.round()}" '
+      'dir="${(shadow.dirDeg * 60000).round()}" '
+      'sx="${(shadow.scaleX * 100000).round()}" '
+      'sy="${(shadow.scaleY * 100000).round()}">'
+      '<a:srgbClr val="${_rgb(shadow.color)}"><a:alpha val="$alpha"/></a:srgbClr>'
+      '</a:outerShdw>',
+    ).rootElement;
+    replacement.remove();
+    if (existing == null) {
+      effects.children.add(replacement);
+    } else {
+      for (final name in const ['blurRad', 'dist', 'dir', 'sx', 'sy']) {
+        existing.setAttribute(name, replacement.getAttribute(name)!);
+      }
+      for (final color in existing.children
+          .whereType<XmlElement>()
+          .where((element) => const {
+                'srgbClr',
+                'schemeClr',
+                'sysClr',
+                'prstClr',
+                'scrgbClr',
+                'hslClr'
+              }.contains(element.localName))
+          .toList()) {
+        color.remove();
+      }
+      final color = replacement.children.whereType<XmlElement>().single;
+      color.remove();
+      existing.children.add(color);
+    }
   }
 
   void _applyOutline(

@@ -834,6 +834,37 @@ class PresentationCommandBus extends ChangeNotifier {
         throw const CommandFailure('locked', 'Desbloqueie a camada primeiro.');
       }
       switch (c.name) {
+        case 'element.setOuterShadow':
+        case 'element.removeOuterShadow':
+          if (e.content is! ShapeElement && e.content is! ImageElement) {
+            throw const CommandFailure(
+                'wrong_type', 'Selecione uma forma ou imagem.');
+          }
+          final current = e.content.effects ?? const ShapeEffects();
+          final shadow = c.name == 'element.removeOuterShadow'
+              ? null
+              : ShadowEffect(
+                  color: _color(a, 'color')
+                      .withValues(alpha: _number(a, 'alpha', min: 0, max: 1)),
+                  blurEmu: _number(a, 'blurPt', min: 0, max: 100) * 12700,
+                  distEmu: _number(a, 'distancePt', min: 0, max: 100) * 12700,
+                  dirDeg: _number(a, 'angleDeg', min: 0, max: 360),
+                  scaleX: current.outerShadow?.scaleX ?? 1,
+                  scaleY: current.outerShadow?.scaleY ?? 1,
+                );
+          final effects = ShapeEffects(
+            outerShadow: shadow,
+            innerShadow: current.innerShadow,
+            glow: current.glow,
+            softEdgeEmu: current.softEdgeEmu,
+            reflection: current.reflection,
+          );
+          e = e.copyWith(
+              content: switch (e.content) {
+            ShapeElement shape => shape.copyWith(effects: effects),
+            ImageElement image => image.copyWith(effects: effects),
+            _ => e.content,
+          });
         case 'image.replace':
           if (e.content is! ImageElement) {
             throw const CommandFailure('wrong_type', 'Selecione uma imagem.');

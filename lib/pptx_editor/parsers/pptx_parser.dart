@@ -1080,15 +1080,17 @@ class PptxParser {
 
     // Efeitos.
     ShapeEffects? effects;
+    var explicitEffects = false;
     for (final s in [spPr, ...chain.reversed.map((e) => e.child('spPr'))]) {
       final lst = s?.child('effectLst');
       if (lst != null) {
+        explicitEffects = true;
         effects = parseEffects(lst, cr);
         break;
       }
     }
     final effectRef = style?.child('effectRef');
-    if (effects == null && effectRef != null) {
+    if (!explicitEffects && effects == null && effectRef != null) {
       effects = _themeEffects(
         int.tryParse(effectRef.attr('idx') ?? '0') ?? 0,
         cr.withPhColor(cr.resolveColorElement(effectRef)),

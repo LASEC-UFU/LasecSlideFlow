@@ -2594,6 +2594,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
               }),
             ],
           ],
+          if (e.content is ShapeElement || e.content is ImageElement)
+            _outerShadowFields(e),
           if (e.content is ShapeElement)
             TextFormField(
               key: ValueKey(
@@ -3269,6 +3271,69 @@ class _PresentationEditorState extends State<PresentationEditor> {
           value: props.strikethrough,
           onChanged: layer.locked ? null : (v) => apply(strikethrough: v),
         ),
+      ],
+    );
+  }
+
+  Widget _outerShadowFields(PresentationLayer layer) {
+    final shadow = layer.content.effects?.outerShadow;
+    final color = shadow?.color ?? const Color(0x80000000);
+    String hex(Color value) =>
+        '#${(value.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0')}';
+    void apply(
+            {Color? nextColor,
+            double? alpha,
+            double? blurPt,
+            double? distancePt,
+            double? angleDeg}) =>
+        _call('element.setOuterShadow', {
+          ..._target(layer),
+          'color': hex(nextColor ?? color),
+          'alpha': alpha ?? color.a,
+          'blurPt': blurPt ?? (shadow?.blurEmu ?? 63500) / 12700,
+          'distancePt': distancePt ?? (shadow?.distEmu ?? 38100) / 12700,
+          'angleDeg': angleDeg ?? shadow?.dirDeg ?? 45,
+        });
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        Text('Sombra externa', style: Theme.of(context).textTheme.titleSmall),
+        if (shadow == null)
+          OutlinedButton(
+            onPressed: layer.locked ? null : () => apply(),
+            child: const Text('Adicionar sombra'),
+          )
+        else ...[
+          TextFormField(
+            key: ValueKey('${layer.id}-shadow-color-${color.toARGB32()}'),
+            initialValue: hex(color),
+            enabled: !layer.locked,
+            decoration:
+                const InputDecoration(labelText: 'Cor da sombra (#RRGGBB)'),
+            onFieldSubmitted: (value) {
+              final digits = value.replaceFirst('#', '');
+              final parsed = int.tryParse(digits, radix: 16);
+              if (digits.length == 6 && parsed != null) {
+                apply(nextColor: Color(0xFF000000 | parsed));
+              }
+            },
+          ),
+          _number(layer, 'Opacidade da sombra (0 a 1)', color.a,
+              (value) => apply(alpha: value)),
+          _number(layer, 'Desfoque da sombra (pt)', shadow.blurEmu / 12700,
+              (value) => apply(blurPt: value)),
+          _number(layer, 'Distância da sombra (pt)', shadow.distEmu / 12700,
+              (value) => apply(distancePt: value)),
+          _number(layer, 'Direção da sombra (graus)', shadow.dirDeg,
+              (value) => apply(angleDeg: value)),
+          TextButton(
+            onPressed: layer.locked
+                ? null
+                : () => _call('element.removeOuterShadow', _target(layer)),
+            child: const Text('Remover sombra'),
+          ),
+        ],
       ],
     );
   }

@@ -232,6 +232,17 @@ class PresentationLayer {
             },
           _ => null,
         },
+        'outerShadow': switch (content.effects?.outerShadow) {
+          ShadowEffect shadow => {
+              'color':
+                  '#${(shadow.color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+              'alpha': shadow.color.a,
+              'blurPt': shadow.blurEmu / 12700,
+              'distancePt': shadow.distEmu / 12700,
+              'angleDeg': shadow.dirDeg,
+            },
+          _ => null,
+        },
         'outlineColor': switch (content) {
           ShapeElement(outline: ShapeLine(color: final color?)) =>
             '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',

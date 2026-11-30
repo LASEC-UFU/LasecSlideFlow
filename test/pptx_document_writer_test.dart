@@ -1076,6 +1076,113 @@ void main() {
     ]);
   });
 
+  test('edits and removes a native outer shadow while preserving other effects',
+      () {
+    const path = 'ppt/slides/slide1.xml';
+    final base = _pptx();
+    final slide = utf8.decode(ZipDecoder()
+        .decodeBytes(base)
+        .files
+        .singleWhere((file) => file.name == path)
+        .content as List<int>);
+    final original = _replacePart(
+        base,
+        path,
+        slide.replaceFirst(
+          '</p:spPr>',
+          '<a:effectLst><a:glow rad="50800"><a:srgbClr val="ABCDEF"/></a:glow>'
+              '<a:outerShdw blurRad="25400" dist="12700" dir="2700000" algn="ctr">'
+              '<a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr>'
+              '</a:outerShdw></a:effectLst></p:spPr>',
+        ));
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final target = {
+      'slideId': bus.currentSlideId!,
+      'elementId': bus.currentSlide!.layers.single.id
+    };
+    expect(
+        tools.call('element.setOuterShadow', {
+          ...target,
+          'color': '#123456',
+          'alpha': 0.4,
+          'blurPt': 5,
+          'distancePt': 3,
+          'angleDeg': 90,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(saved, expectedSlides: 1);
+    final xml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(saved)
+        .files
+        .singleWhere((file) => file.name == path)
+        .content as List<int>));
+    final effectList = xml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'effectLst');
+    final shadow = effectList.children
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'outerShdw');
+    expect(shadow.getAttribute('algn'), 'ctr');
+    expect(shadow.getAttribute('blurRad'), '63500');
+    expect(shadow.getAttribute('dist'), '38100');
+    expect(shadow.getAttribute('dir'), '5400000');
+    expect(
+        effectList.descendants
+            .whereType<XmlElement>()
+            .any((element) => element.name.local == 'glow'),
+        true);
+    final reopened =
+        PptxParser().parse(saved).slides.single.elements.single as ShapeElement;
+    expect(reopened.effects!.outerShadow!.color.a, closeTo(0.4, 0.001));
+    expect(reopened.effects!.glow, isNotNull);
+    expect(tools.call('element.removeOuterShadow', target)['ok'], true);
+    final removed =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final removedShape = PptxParser()
+        .parse(removed)
+        .slides
+        .single
+        .elements
+        .single as ShapeElement;
+    expect(removedShape.effects?.outerShadow, isNull);
+    expect(removedShape.effects?.glow, isNotNull);
+    expect(
+        tools.call('shape.create', {
+          'slideId': bus.currentSlideId!,
+          'geometry': 'rect',
+          'color': '#FFFFFF',
+          'x': 80,
+          'y': 80,
+          'width': 120,
+          'height': 60,
+        })['ok'],
+        true);
+    final newLayer = bus.currentSlide!.layers.last;
+    expect(
+        tools.call('element.setOuterShadow', {
+          'slideId': bus.currentSlideId!,
+          'elementId': newLayer.id,
+          'color': '#654321',
+          'alpha': 0.6,
+          'blurPt': 4,
+          'distancePt': 2,
+          'angleDeg': 30,
+        })['ok'],
+        true);
+    final withNew =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(withNew, expectedSlides: 1);
+    final elements = PptxParser().parse(withNew).slides.single.elements;
+    expect(elements, hasLength(2));
+    expect(elements.last.effects?.outerShadow?.color.a, closeTo(0.6, 0.001));
+  });
+
   test('writes slide visibility through the native show attribute', () {
     final source = PresentationData(
       slides: const [SlideData(index: 0, elements: [])],

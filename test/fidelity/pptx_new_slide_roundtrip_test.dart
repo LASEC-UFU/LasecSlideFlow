@@ -15,6 +15,42 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_ou
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/presentation_package.dart';
 
 void main() {
+  test('roundtrips an editable image shadow in a real PPTX', () {
+    final pptxPath = Platform.environment['PPTX_ANIMATED_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0));
+    final image = slide.layers.firstWhere(
+        (layer) => layer.content is ImageElement && layer.content.shapeId > 0);
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('element.setOuterShadow', {
+          'slideId': slide.id,
+          'elementId': image.id,
+          'color': '#203040',
+          'alpha': 0.5,
+          'blurPt': 6,
+          'distancePt': 4,
+          'angleDeg': 55,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(saved, expectedSlides: source.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final edited = reopened.slides[slide.source.index].elements
+        .whereType<ImageElement>()
+        .singleWhere((element) => element.shapeId == image.content.shapeId);
+    expect(edited.effects?.outerShadow?.blurEmu, closeTo(6 * 12700, 1));
+    expect(edited.effects?.outerShadow?.color.a, closeTo(0.5, 0.001));
+    expect(edited.imageBytes, (image.content as ImageElement).imageBytes);
+  });
+
   test('rotates an imported native group in a real PPTX', () {
     final pptxPath = Platform.environment['PPTX_PATH'];
     if (pptxPath == null || !File(pptxPath).existsSync()) return;

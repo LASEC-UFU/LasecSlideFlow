@@ -71,6 +71,19 @@ class PresentationTools {
       'elementId': 'string',
       'angleDeg': 'number',
     },
+    'element.setOuterShadow': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'color': 'string',
+      'alpha': 'number',
+      'blurPt': 'number',
+      'distancePt': 'number',
+      'angleDeg': 'number',
+    },
+    'element.removeOuterShadow': {
+      'slideId': 'string',
+      'elementId': 'string',
+    },
     'shape.setOutline': {
       'slideId': 'string',
       'elementId': 'string',
