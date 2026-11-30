@@ -192,5 +192,14 @@ void main() {
     }
     bus.undo();
     expect(bus.currentSlide!.layers.map((layer) => layer.x).toList(), oldX);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Alinhar objetos selecionados'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Alinhar à esquerda'));
+    await tester.pumpAndSettle();
+    final alignedX = bus.currentSlide!.layers.map((layer) => layer.x).toList();
+    expect(alignedX[0], alignedX[1]);
+    bus.undo();
+    expect(bus.currentSlide!.layers.map((layer) => layer.x).toList(), oldX);
   });
 }

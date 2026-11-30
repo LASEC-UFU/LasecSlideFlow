@@ -8,6 +8,7 @@ import '../../parsers/pptx_parser.dart';
 import '../../render/ooxml_geometry.dart';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:math' as math;
 
 /// Provider-neutral catalog. Both schemas and execution use stable tool names.
 class PresentationTools {
@@ -170,6 +171,8 @@ class PresentationTools {
     'element.select': {'elementId': 'string'},
     'element.selectMany': {'elementIds': 'string[]'},
     'element.moveSelection': {'dx': 'number', 'dy': 'number'},
+    'element.alignSelection': {'mode': 'string'},
+    'element.distributeSelection': {'axis': 'string'},
     'element.copySelection': {},
     'element.cutSelection': {},
     'element.pasteSelection': {},
@@ -471,6 +474,9 @@ class PresentationTools {
                 'y': layer.y + dy,
               }),
           ], origin: origin);
+        case 'element.alignSelection':
+        case 'element.distributeSelection':
+          _arrangeSelection(name, input, origin);
         case 'element.copySelection':
         case 'element.cutSelection':
           final slide = bus.currentSlide;
@@ -552,6 +558,95 @@ class PresentationTools {
     } on FormatException catch (e) {
       return {'ok': false, 'code': 'invalid_project', 'message': e.message};
     }
+  }
+
+  void _arrangeSelection(
+      String name, Map<String, Object?> input, CommandOrigin origin) {
+    final slide = bus.currentSlide;
+    final selected = slide?.layers
+            .where((layer) => bus.selection.contains(layer.id))
+            .toList() ??
+        const <PresentationLayer>[];
+    final distributing = name == 'element.distributeSelection';
+    if (selected.length < (distributing ? 3 : 2)) {
+      throw CommandFailure(
+          'invalid_selection',
+          distributing
+              ? 'Selecione pelo menos três objetos para distribuir.'
+              : 'Selecione pelo menos dois objetos para alinhar.');
+    }
+    if (selected.any((layer) => layer.locked)) {
+      throw const CommandFailure(
+          'locked', 'Desbloqueie os objetos selecionados antes de organizar.');
+    }
+    final positions = <String, (double, double)>{};
+    if (distributing) {
+      final axis = input['axis'] as String;
+      if (axis != 'horizontal' && axis != 'vertical') {
+        throw const CommandFailure(
+            'invalid_input', 'Use distribuição horizontal ou vertical.');
+      }
+      final horizontal = axis == 'horizontal';
+      final sorted = [...selected]..sort((a, b) {
+          final first = horizontal ? a.x : a.y;
+          final second = horizontal ? b.x : b.y;
+          final order = first.compareTo(second);
+          return order != 0 ? order : a.id.compareTo(b.id);
+        });
+      final start = horizontal ? sorted.first.x : sorted.first.y;
+      final end = horizontal
+          ? sorted.last.x + sorted.last.width
+          : sorted.last.y + sorted.last.height;
+      final occupied = sorted.fold<double>(
+          0, (sum, layer) => sum + (horizontal ? layer.width : layer.height));
+      final gap = (end - start - occupied) / (sorted.length - 1);
+      var cursor = start;
+      for (final layer in sorted) {
+        positions[layer.id] =
+            horizontal ? (cursor, layer.y) : (layer.x, cursor);
+        cursor += (horizontal ? layer.width : layer.height) + gap;
+      }
+    } else {
+      final mode = input['mode'] as String;
+      if (!const {'left', 'center', 'right', 'top', 'middle', 'bottom'}
+          .contains(mode)) {
+        throw const CommandFailure(
+            'invalid_input', 'Modo de alinhamento inválido.');
+      }
+      final minX = selected.map((layer) => layer.x).reduce(math.min);
+      final maxX =
+          selected.map((layer) => layer.x + layer.width).reduce(math.max);
+      final minY = selected.map((layer) => layer.y).reduce(math.min);
+      final maxY =
+          selected.map((layer) => layer.y + layer.height).reduce(math.max);
+      for (final layer in selected) {
+        final x = switch (mode) {
+          'left' => minX,
+          'center' => (minX + maxX - layer.width) / 2,
+          'right' => maxX - layer.width,
+          _ => layer.x,
+        };
+        final y = switch (mode) {
+          'top' => minY,
+          'middle' => (minY + maxY - layer.height) / 2,
+          'bottom' => maxY - layer.height,
+          _ => layer.y,
+        };
+        positions[layer.id] = (x, y);
+      }
+    }
+    final commands = <PresentationCommand>[
+      for (final layer in selected)
+        if (positions[layer.id]!.$1 != layer.x ||
+            positions[layer.id]!.$2 != layer.y)
+          PresentationCommand('element.move', {
+            'slideId': slide!.id,
+            'elementId': layer.id,
+            'x': positions[layer.id]!.$1,
+            'y': positions[layer.id]!.$2,
+          }),
+    ];
+    if (commands.isNotEmpty) bus.executeBatch(commands, origin: origin);
   }
 
   void _validate(String name, Map<String, Object?> input) {

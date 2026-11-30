@@ -31,6 +31,10 @@ removidos pela interface e pelo comando `text.setHyperlink`. O destino é gravad
 como relação externa do slide no PPTX. Links internos importados permanecem
 enquanto o trecho não for alterado.
 
+A seleção múltipla permite alinhar por borda ou centro e distribuir objetos nos
+dois eixos. A interface e o agente usam os mesmos comandos, com uma única etapa
+de undo. A exportação conserva os objetos nativos e altera apenas sua geometria.
+
 - Importação/renderização de objetos individuais, incluindo uma parcela ampla
   de DrawingML, tabelas, gráficos, imagens, temas, layouts e masters.
 - Seleção, arraste, redimensionamento, rotação, camadas, bloqueio,

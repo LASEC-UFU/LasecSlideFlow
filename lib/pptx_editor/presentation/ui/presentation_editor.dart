@@ -1555,6 +1555,39 @@ class _PresentationEditorState extends State<PresentationEditor> {
                         'index': 0,
                       }),
             ),
+            PopupMenuButton<String>(
+              enabled: bus.selection.length >= 2,
+              tooltip: 'Alinhar objetos selecionados',
+              onSelected: (mode) =>
+                  _call('element.alignSelection', {'mode': mode}),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'left', child: Text('Alinhar à esquerda')),
+                PopupMenuItem(
+                    value: 'center', child: Text('Centralizar na horizontal')),
+                PopupMenuItem(value: 'right', child: Text('Alinhar à direita')),
+                PopupMenuItem(value: 'top', child: Text('Alinhar ao topo')),
+                PopupMenuItem(
+                    value: 'middle', child: Text('Centralizar na vertical')),
+                PopupMenuItem(value: 'bottom', child: Text('Alinhar à base')),
+              ],
+              child: _RibbonMenuLabel(Icons.align_horizontal_left, 'Alinhar',
+                  enabled: bus.selection.length >= 2),
+            ),
+            PopupMenuButton<String>(
+              enabled: bus.selection.length >= 3,
+              tooltip: 'Distribuir objetos selecionados',
+              onSelected: (axis) =>
+                  _call('element.distributeSelection', {'axis': axis}),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                    value: 'horizontal',
+                    child: Text('Distribuir horizontalmente')),
+                PopupMenuItem(
+                    value: 'vertical', child: Text('Distribuir verticalmente')),
+              ],
+              child: _RibbonMenuLabel(Icons.space_bar, 'Distribuir',
+                  enabled: bus.selection.length >= 3),
+            ),
           ]),
           _RibbonGroup('Apresentar', [
             _RibbonButton(Icons.play_circle_outline, 'Do Começo',
@@ -3021,6 +3054,36 @@ class _RibbonGroup extends StatelessWidget {
           ],
         ),
       );
+}
+
+class _RibbonMenuLabel extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  const _RibbonMenuLabel(this.icon, this.label, {required this.enabled});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = enabled ? const Color(0xFF333333) : const Color(0xFFB0B0B0);
+    return SizedBox(
+      width: 74,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(2, 6, 2, 2),
+        child: Column(
+          children: [
+            Icon(icon,
+                size: 28, color: enabled ? const Color(0xFFC43E1C) : color),
+            const SizedBox(height: 4),
+            Text(label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: color, height: 1.15)),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _RibbonButton extends StatelessWidget {

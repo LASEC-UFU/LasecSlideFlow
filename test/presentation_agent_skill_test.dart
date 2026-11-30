@@ -26,6 +26,58 @@ class _RecordingProvider implements PresentationAIProvider {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('agent aligns and distributes selected native layers with undo', () {
+    const shape = ShapeElement(
+      xEmu: 0,
+      yEmu: 0,
+      cxEmu: 1,
+      cyEmu: 1,
+      zOrder: 0,
+      paragraphs: [],
+      bodyProps: TextBodyProperties(),
+    );
+    final source = PresentationData(
+      slides: const [SlideData(index: 0, elements: [])],
+      slideWidthEmu: 1280,
+      slideHeightEmu: 720,
+      theme: OOXMLTheme.defaultTheme,
+    );
+    final document = PresentationDocument(source: source, slides: [
+      PresentationSlide(
+          id: 'slide-0',
+          source: source.slides.single,
+          layers: const [
+            PresentationLayer(
+                id: 'a', content: shape, x: 10, y: 40, width: 20, height: 20),
+            PresentationLayer(
+                id: 'b', content: shape, x: 60, y: 80, width: 30, height: 25),
+            PresentationLayer(
+                id: 'c', content: shape, x: 160, y: 120, width: 40, height: 30),
+          ]),
+    ]);
+    final bus = PresentationCommandBus(document);
+    final tools = PresentationTools(bus);
+    addTearDown(bus.dispose);
+    expect(
+        tools.call('element.selectMany', {
+          'elementIds': ['a', 'b', 'c']
+        })['ok'],
+        true);
+    expect(tools.call('element.alignSelection', {'mode': 'top'})['ok'], true);
+    expect(bus.currentSlide!.layers.map((e) => e.y), [40, 40, 40]);
+    expect(bus.history.last.commands, ['element.move', 'element.move']);
+    bus.undo();
+    expect(bus.currentSlide!.layers.map((e) => e.y), [40, 80, 120]);
+    expect(
+        tools.call('element.distributeSelection', {'axis': 'horizontal'})['ok'],
+        true);
+    expect(bus.currentSlide!.layers.map((e) => e.x), [10, 80, 160]);
+    bus.undo();
+    expect(bus.currentSlide!.layers.map((e) => e.x), [10, 60, 160]);
+    expect(
+        tools.call('element.distributeSelection', {'axis': 'diagonal'})['code'],
+        'invalid_input');
+  });
   test('agent formats one paragraph without altering neighboring runs', () {
     const shape = ShapeElement(
       xEmu: 0,
