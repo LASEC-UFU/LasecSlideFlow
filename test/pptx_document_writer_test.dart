@@ -789,6 +789,149 @@ void main() {
     expect((reopened.fill as SolidFill).color.a, closeTo(0.4, 0.001));
   });
 
+  test('refuses to silently drop general layer opacity on PPTX export', () {
+    final original = _pptx();
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final layer = bus.currentSlide!.layers.single;
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('element.changeOpacity', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layer.id,
+          'opacity': 0.5,
+        })['ok'],
+        true);
+    expect(
+        () => PptxDocumentWriter()
+            .write(original: original, document: bus.document),
+        throwsA(isA<UnsupportedError>()));
+  });
+
+  test('creates and edits a native gradient without flattening the shape', () {
+    const slidePath = 'ppt/slides/slide1.xml';
+    final original = _pptx();
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final target = {
+      'slideId': bus.currentSlideId!,
+      'elementId': bus.currentSlide!.layers.single.id,
+    };
+    expect(
+        tools.call('shape.setGradient', {
+          ...target,
+          'startColor': '#112233',
+          'endColor': '#AABBCC',
+          'angleDeg': 45,
+        })['ok'],
+        true);
+    final first =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(first, expectedSlides: 1);
+    final firstXml = utf8.decode(ZipDecoder()
+        .decodeBytes(first)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>);
+    expect(firstXml, contains('<a:gradFill'));
+    expect(firstXml, contains('ang="2700000"'));
+    final decorated = _replacePart(
+        first,
+        slidePath,
+        firstXml.replaceFirst('</a:gradFill>',
+            '<a:tileRect l="1000" t="0" r="0" b="0"/></a:gradFill>'));
+    final imported = PptxParser().parse(decorated);
+    final editBus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(imported));
+    addTearDown(editBus.dispose);
+    final editTools = PresentationTools(editBus);
+    final editTarget = {
+      'slideId': editBus.currentSlideId!,
+      'elementId': editBus.currentSlide!.layers.single.id,
+    };
+    expect(
+        editTools.call('shape.setGradientStop', {
+          ...editTarget,
+          'stopIndex': 1,
+          'color': '#445566',
+          'position': 0.8,
+        })['ok'],
+        true);
+    expect(
+        editTools.call('shape.setGradientAngle', {
+          ...editTarget,
+          'angleDeg': 90,
+        })['ok'],
+        true);
+    final saved = PptxDocumentWriter()
+        .write(original: decorated, document: editBus.document);
+    PptxOutputValidator().validate(saved, expectedSlides: 1);
+    final savedXml = utf8.decode(ZipDecoder()
+        .decodeBytes(saved)
+        .files
+        .singleWhere((file) => file.name == slidePath)
+        .content as List<int>);
+    expect(savedXml, contains('<a:tileRect l="1000"'));
+    expect(savedXml, contains('ang="5400000"'));
+    expect(savedXml, contains('pos="80000"'));
+    expect(savedXml, contains('val="445566"'));
+    final reopened =
+        PptxParser().parse(saved).slides.single.elements.single as ShapeElement;
+    final gradient = reopened.fill as GradientFill;
+    expect(gradient.angleDeg, 90);
+    expect(gradient.stops.last.position, closeTo(0.8, 0.0001));
+    expect(gradient.stops.last.color.toARGB32(),
+        const Color(0xFF445566).toARGB32());
+    expect(reopened.paragraphs.first.runs.first.text, 'Original');
+  });
+
+  test('writes a new editable shape with a native gradient', () {
+    final original = _pptx();
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('shape.create', {
+          'slideId': bus.currentSlideId!,
+          'geometry': 'rect',
+          'color': '#112233',
+          'x': 100,
+          'y': 100,
+          'width': 200,
+          'height': 100,
+        })['ok'],
+        true);
+    final layer = bus.currentSlide!.layers.last;
+    expect(
+        tools.call('shape.setGradient', {
+          'slideId': bus.currentSlideId!,
+          'elementId': layer.id,
+          'startColor': '#112233',
+          'endColor': '#AABBCC',
+          'angleDeg': 120,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(saved, expectedSlides: 1);
+    final reopened = PptxParser().parse(saved).slides.single.elements;
+    expect(reopened, hasLength(2));
+    expect(reopened.last, isA<ShapeElement>());
+    final gradient = (reopened.last as ShapeElement).fill as GradientFill;
+    expect(gradient.angleDeg, 120);
+    expect(gradient.stops.map((stop) => stop.color.toARGB32()), [
+      const Color(0xFF112233).toARGB32(),
+      const Color(0xFFAABBCC).toARGB32()
+    ]);
+  });
+
   test('writes slide visibility through the native show attribute', () {
     final source = PresentationData(
       slides: const [SlideData(index: 0, elements: [])],

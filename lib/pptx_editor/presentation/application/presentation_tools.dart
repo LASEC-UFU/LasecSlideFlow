@@ -52,6 +52,25 @@ class PresentationTools {
       'elementId': 'string',
       'alpha': 'number',
     },
+    'shape.setGradient': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'startColor': 'string',
+      'endColor': 'string',
+      'angleDeg': 'number',
+    },
+    'shape.setGradientStop': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'stopIndex': 'integer',
+      'color': 'string',
+      'position': 'number',
+    },
+    'shape.setGradientAngle': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'angleDeg': 'number',
+    },
     'shape.setOutline': {
       'slideId': 'string',
       'elementId': 'string',

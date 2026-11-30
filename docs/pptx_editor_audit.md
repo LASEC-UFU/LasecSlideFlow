@@ -161,6 +161,16 @@ descritos logo abaixo; os itens não corrigidos continuam como requisitos.
   a reabertura de um PPTX real confirmou a cor. A opacidade do preenchimento
   sólido também pode ser alterada separadamente e é gravada em `a:alpha`;
   trocar a cor depois preserva essa opacidade.
+- Gradientes lineares de formas agora podem ser criados e ter ângulo e paradas
+  editados pelo painel ou pelo agente. O gravador cria `a:gradFill` nativo e,
+  ao editar gradientes importados com a mesma quantidade de paradas, altera os
+  nós existentes sem perder atributos adicionais como `a:tileRect`. Um PPTX
+  salvo foi reaberto, editado, salvo novamente e reaberto pelo parser; a
+  alteração também passou por teste de exportação e reabertura em um PPTX real.
+- A opacidade geral de camada ainda não tem representação PPTX verificada. O
+  gravador agora rejeita sua exportação quando difere de 1, evitando perda
+  silenciosa. O painel oferece apenas os controles persistíveis de opacidade
+  da imagem e do preenchimento sólido da forma.
 - A área de transferência interna agora oferece copiar, recortar e colar no mesmo slide ou entre slides da apresentação por botões, Ctrl+C/X/V ou agente. Recorte e colagem entram no histórico como operações atômicas; imagens importadas copiadas foram exportadas e reabertas como `p:pic` com a mídia original. A colagem entre slides copia o nó OOXML nativo e remapeia as relações de mídia e outros recursos; imagem e texto formatado foram exportados e reabertos em PPTX real.
 - Cada parágrafo agora permite editar espaçamentos, recuos, nível de lista, marcador de caractere e numeração pelo painel ou pelo agente. O escritor atualiza `a:pPr` sem reconstruir runs, hyperlinks ou campos; um PPTX real foi reaberto com essas propriedades. Marcadores de imagem importados são preservados enquanto sua formatação não for substituída; a criação de novos marcadores de imagem ainda não está implementada.
 - O painel de texto e o agente agora ajustam alinhamento horizontal e vertical, quebra de linha e margens internas. O escritor altera `a:pPr/@algn` e `a:bodyPr` diretamente, preservando hyperlinks e campos nativos. Um PPTX real foi salvo e reaberto com essas propriedades.

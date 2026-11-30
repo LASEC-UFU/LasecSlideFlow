@@ -216,6 +216,22 @@ class PresentationLayer {
           ShapeElement(fill: SolidFill(:final color)) => color.a,
           _ => null,
         },
+        'fillGradient': switch (content) {
+          ShapeElement(fill: GradientFill gradient) => {
+              'kind': gradient.kind,
+              'angleDeg': gradient.angleDeg,
+              'stops': [
+                for (final stop in gradient.stops)
+                  {
+                    'position': stop.position,
+                    'color':
+                        '#${(stop.color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                    'alpha': stop.color.a,
+                  },
+              ],
+            },
+          _ => null,
+        },
         'outlineColor': switch (content) {
           ShapeElement(outline: ShapeLine(color: final color?)) =>
             '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',

@@ -2499,7 +2499,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               },
               enabled: !e.locked,
               decoration:
-                  const InputDecoration(labelText: 'Preenchimento (#RRGGBB)'),
+                  const InputDecoration(labelText: 'Cor sólida (#RRGGBB)'),
               onFieldSubmitted: (color) =>
                   _call('shape.setFill', {..._target(e), 'color': color}),
             ),
@@ -2515,6 +2515,66 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 'alpha': alpha,
               }),
             ),
+          if (e.content is ShapeElement &&
+              !(e.content as ShapeElement).isConnector &&
+              (e.content as ShapeElement).fill is! GradientFill)
+            OutlinedButton.icon(
+              onPressed: e.locked
+                  ? null
+                  : () {
+                      final current = (e.content as ShapeElement).fill;
+                      final start = current is SolidFill
+                          ? current.color
+                          : const Color(0xFF4472C4);
+                      _call('shape.setGradient', {
+                        ..._target(e),
+                        'startColor':
+                            '#${(start.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0')}',
+                        'endColor': '#FFFFFF',
+                        'angleDeg': 0,
+                      });
+                    },
+              icon: const Icon(Icons.gradient),
+              label: const Text('Aplicar gradiente'),
+            ),
+          if (e.content case ShapeElement(fill: GradientFill gradient)) ...[
+            if (gradient.kind == 'linear')
+              _number(
+                  e,
+                  'Ângulo do gradiente',
+                  gradient.angleDeg,
+                  (angle) => _call('shape.setGradientAngle', {
+                        ..._target(e),
+                        'angleDeg': angle,
+                      })),
+            for (var i = 0; i < gradient.stops.length; i++) ...[
+              TextFormField(
+                key: ValueKey('${e.id}-gradient-$i-${gradient.stops[i].color}'),
+                initialValue:
+                    '#${(gradient.stops[i].color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0')}',
+                enabled: !e.locked,
+                decoration:
+                    InputDecoration(labelText: 'Cor da parada ${i + 1}'),
+                onFieldSubmitted: (color) => _call('shape.setGradientStop', {
+                  ..._target(e),
+                  'stopIndex': i,
+                  'color': color,
+                  'position': gradient.stops[i].position,
+                }),
+              ),
+              _number(e, 'Posição da parada ${i + 1} (0 a 1)',
+                  gradient.stops[i].position, (position) {
+                final color = gradient.stops[i].color;
+                _call('shape.setGradientStop', {
+                  ..._target(e),
+                  'stopIndex': i,
+                  'color':
+                      '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0')}',
+                  'position': position,
+                });
+              }),
+            ],
+          ],
           if (e.content is ShapeElement)
             TextFormField(
               key: ValueKey(
@@ -2624,21 +2684,13 @@ class _PresentationEditorState extends State<PresentationEditor> {
               e.rotation,
               (v) => _call('element.rotate', {..._target(e), 'rotation': v}),
             ),
-          _number(
-            e,
-            'Opacidade (0–1)',
-            e.content is ImageElement
-                ? (e.content as ImageElement).adjustments?.alpha ?? 1
-                : e.opacity,
-            (v) => _call(
-                e.content is ImageElement
-                    ? 'image.setAlpha'
-                    : 'element.changeOpacity',
-                {
-                  ..._target(e),
-                  e.content is ImageElement ? 'alpha' : 'opacity': v
-                }),
-          ),
+          if (e.content is ImageElement)
+            _number(
+              e,
+              'Opacidade da imagem (0 a 1)',
+              (e.content as ImageElement).adjustments?.alpha ?? 1,
+              (v) => _call('image.setAlpha', {..._target(e), 'alpha': v}),
+            ),
           Wrap(
             spacing: 4,
             children: [

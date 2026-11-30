@@ -798,6 +798,88 @@ class PresentationCommandBus extends ChangeNotifier {
               )),
             ),
           );
+        case 'shape.setGradient':
+          if (e.content is! ShapeElement) {
+            throw const CommandFailure('wrong_type', 'Selecione uma forma.');
+          }
+          e = e.copyWith(
+            content: (e.content as ShapeElement).copyWith(
+              fill: GradientFill(
+                stops: [
+                  GradientStop(color: _color(a, 'startColor'), position: 0),
+                  GradientStop(color: _color(a, 'endColor'), position: 1),
+                ],
+                angleDeg: _number(a, 'angleDeg', min: 0, max: 360),
+              ),
+            ),
+          );
+        case 'shape.setGradientStop':
+          if (e.content is! ShapeElement ||
+              (e.content as ShapeElement).fill is! GradientFill) {
+            throw const CommandFailure('wrong_type',
+                'Selecione uma forma com preenchimento gradiente.');
+          }
+          final shape = e.content as ShapeElement;
+          final gradient = shape.fill as GradientFill;
+          final rawIndex = a['stopIndex'];
+          if (rawIndex is! int) {
+            throw const CommandFailure(
+                'invalid_input', 'Índice de parada de gradiente inválido.');
+          }
+          final index = rawIndex;
+          if (index < 0 || index >= gradient.stops.length) {
+            throw const CommandFailure(
+                'invalid_input', 'Índice de parada de gradiente inválido.');
+          }
+          final stops = [...gradient.stops];
+          final position = _number(a, 'position', min: 0, max: 1);
+          if ((index > 0 && position < stops[index - 1].position) ||
+              (index + 1 < stops.length &&
+                  position > stops[index + 1].position)) {
+            throw const CommandFailure('invalid_input',
+                'A parada deve permanecer entre as paradas vizinhas.');
+          }
+          stops[index] = GradientStop(
+            color: _color(a, 'color')
+                .withValues(alpha: gradient.stops[index].color.a),
+            position: position,
+          );
+          e = e.copyWith(
+            content: shape.copyWith(
+              fill: GradientFill(
+                stops: stops,
+                angleDeg: gradient.angleDeg,
+                kind: gradient.kind,
+                fillToRect: gradient.fillToRect,
+                scaled: gradient.scaled,
+                rotateWithShape: gradient.rotateWithShape,
+              ),
+            ),
+          );
+        case 'shape.setGradientAngle':
+          if (e.content is! ShapeElement ||
+              (e.content as ShapeElement).fill is! GradientFill) {
+            throw const CommandFailure('wrong_type',
+                'Selecione uma forma com preenchimento gradiente.');
+          }
+          final shape = e.content as ShapeElement;
+          final gradient = shape.fill as GradientFill;
+          if (gradient.kind != 'linear') {
+            throw const CommandFailure(
+                'unsupported', 'Ângulo só se aplica a gradientes lineares.');
+          }
+          e = e.copyWith(
+            content: shape.copyWith(
+              fill: GradientFill(
+                stops: gradient.stops,
+                angleDeg: _number(a, 'angleDeg', min: 0, max: 360),
+                kind: gradient.kind,
+                fillToRect: gradient.fillToRect,
+                scaled: gradient.scaled,
+                rotateWithShape: gradient.rotateWithShape,
+              ),
+            ),
+          );
         case 'shape.setOutline':
           if (e.content is! ShapeElement) {
             throw const CommandFailure('wrong_type', 'Selecione uma forma.');

@@ -29,6 +29,15 @@ class PptxDocumentWriter {
     required Uint8List original,
     required PresentationDocument document,
   }) {
+    for (final slide in document.slides) {
+      for (final layer in slide.layers) {
+        if ((layer.opacity - 1).abs() > 0.000001) {
+          throw UnsupportedError(
+              'A opacidade geral do objeto ${layer.label} ainda não pode ser gravada em PPTX. '
+              'Use a opacidade do preenchimento da forma ou da imagem.');
+        }
+      }
+    }
     final source = ZipDecoder().decodeBytes(original, verify: true);
     final replacements = <String, Uint8List>{};
     final additions = <String, Uint8List>{};
@@ -1029,11 +1038,11 @@ class PptxDocumentWriter {
     final paragraphs = shape.paragraphs.isEmpty
         ? '<a:p/>'
         : shape.paragraphs.map(_paragraphXml).join();
-    final fill = shape.fill is SolidFill
-        ? '<a:solidFill><a:srgbClr val="${_rgb((shape.fill as SolidFill).color)}"/></a:solidFill>'
-        : shape.fill is NoFill
-            ? '<a:noFill/>'
-            : '';
+    final fill = _shapeFillXml(shape.fill);
+    if (shape.fill != null && fill.isEmpty) {
+      throw UnsupportedError(
+          'Tipo de preenchimento ainda não pode ser criado em PPTX.');
+    }
     final line = _newLineXml(shape.outline);
     final rotation = layer.rotation.abs() < 0.001
         ? ''
@@ -1877,9 +1886,34 @@ class PptxDocumentWriter {
     }
   }
 
+  String _fillColorXml(Color color) {
+    final alpha = (color.a * 100000).round().clamp(0, 100000);
+    return '<a:srgbClr val="${_rgb(color)}">'
+        '${alpha < 100000 ? '<a:alpha val="$alpha"/>' : ''}'
+        '</a:srgbClr>';
+  }
+
+  String _shapeFillXml(ShapeFill? fill) => switch (fill) {
+        SolidFill(:final color) =>
+          '<a:solidFill>${_fillColorXml(color)}</a:solidFill>',
+        GradientFill(
+          :final stops,
+          :final angleDeg,
+          :final scaled,
+          :final rotateWithShape
+        )
+            when fill.kind == 'linear' && stops.length >= 2 =>
+          '<a:gradFill rotWithShape="${rotateWithShape ? 1 : 0}">'
+              '<a:gsLst>${stops.map((stop) => '<a:gs pos="${(stop.position * 100000).round()}">${_fillColorXml(stop.color)}</a:gs>').join()}</a:gsLst>'
+              '<a:lin ang="${(angleDeg * 60000).round()}" scaled="${scaled ? 1 : 0}"/>'
+              '</a:gradFill>',
+        NoFill() => '<a:noFill/>',
+        _ => '',
+      };
+
   void _applyShapeFill(
       XmlElement node, SlideElement content, SlideElement? original) {
-    if (content is! ShapeElement || content.fill is! SolidFill) return;
+    if (content is! ShapeElement || content.fill == null) return;
     if (original is ShapeElement &&
         jsonEncode(encodeNative(content.fill)) ==
             jsonEncode(encodeNative(original.fill))) {
@@ -1890,6 +1924,75 @@ class PptxDocumentWriter {
         .where((element) => element.localName == 'spPr')
         .firstOrNull;
     if (spPr == null) return;
+    if (content.fill is GradientFill &&
+        original is ShapeElement &&
+        original.fill is GradientFill) {
+      final next = content.fill as GradientFill;
+      final previous = original.fill as GradientFill;
+      final native = spPr.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'gradFill')
+          .firstOrNull;
+      final list = native?.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'gsLst')
+          .firstOrNull;
+      final nativeStops = list?.children
+          .whereType<XmlElement>()
+          .where((element) => element.localName == 'gs')
+          .toList();
+      if (native != null &&
+          nativeStops != null &&
+          nativeStops.length == next.stops.length &&
+          previous.stops.length == next.stops.length &&
+          previous.kind == next.kind) {
+        for (var i = 0; i < next.stops.length; i++) {
+          final stop = next.stops[i];
+          final before = previous.stops[i];
+          if ((stop.position - before.position).abs() > 0.000001) {
+            nativeStops[i].setAttribute(
+                'pos', (stop.position * 100000).round().toString());
+          }
+          if (stop.color.toARGB32() != before.color.toARGB32()) {
+            for (final color in nativeStops[i]
+                .children
+                .whereType<XmlElement>()
+                .where((element) => const {
+                      'srgbClr',
+                      'schemeClr',
+                      'sysClr',
+                      'prstClr',
+                      'scrgbClr',
+                      'hslClr'
+                    }.contains(element.localName))
+                .toList()) {
+              color.remove();
+            }
+            final color = XmlDocument.parse(
+                    '<root xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${_fillColorXml(stop.color)}</root>')
+                .rootElement
+                .children
+                .whereType<XmlElement>()
+                .single;
+            color.remove();
+            nativeStops[i].children.add(color);
+          }
+        }
+        if (next.kind == 'linear' &&
+            (next.angleDeg - previous.angleDeg).abs() > 0.000001) {
+          final lin = native.children
+              .whereType<XmlElement>()
+              .where((element) => element.localName == 'lin')
+              .firstOrNull;
+          if (lin == null) {
+            throw UnsupportedError(
+                'Gradiente linear nativo sem ângulo editável.');
+          }
+          lin.setAttribute('ang', (next.angleDeg * 60000).round().toString());
+        }
+        return;
+      }
+    }
     const fills = {
       'noFill',
       'solidFill',
@@ -1904,15 +2007,14 @@ class PptxDocumentWriter {
         .toList()) {
       fill.remove();
     }
-    final fillColor = (content.fill as SolidFill).color;
-    final alpha = (fillColor.a * 100000).round().clamp(0, 100000);
+    final xml = _shapeFillXml(content.fill);
+    if (xml.isEmpty) {
+      throw UnsupportedError(
+          'Tipo de preenchimento ainda não editável em PPTX.');
+    }
     final fill = XmlDocument.parse(
-      '<a:solidFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-      '<a:srgbClr val="${_rgb(fillColor)}">'
-      '${alpha < 100000 ? '<a:alpha val="$alpha"/>' : ''}'
-      '</a:srgbClr>'
-      '</a:solidFill>',
-    ).rootElement;
+      '<root xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">$xml</root>',
+    ).rootElement.children.whereType<XmlElement>().single;
     fill.remove();
     final before = spPr.children.indexWhere((element) =>
         element is XmlElement &&

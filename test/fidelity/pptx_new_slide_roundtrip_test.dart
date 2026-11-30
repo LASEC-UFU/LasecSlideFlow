@@ -15,6 +15,47 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_ou
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/presentation_package.dart';
 
 void main() {
+  test('roundtrips an editable gradient in a real PPTX', () {
+    final pptxPath = Platform.environment['PPTX_PATH'];
+    if (pptxPath == null || !File(pptxPath).existsSync()) return;
+    final original = Uint8List.fromList(File(pptxPath).readAsBytesSync());
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final slide = bus.document.slides.firstWhere((slide) => slide.layers.any(
+        (layer) =>
+            layer.content is ShapeElement &&
+            !(layer.content as ShapeElement).isConnector &&
+            layer.content.shapeId > 0));
+    final layer = slide.layers.firstWhere((layer) =>
+        layer.content is ShapeElement &&
+        !(layer.content as ShapeElement).isConnector &&
+        layer.content.shapeId > 0);
+    final tools = PresentationTools(bus);
+    expect(
+        tools.call('shape.setGradient', {
+          'slideId': slide.id,
+          'elementId': layer.id,
+          'startColor': '#112233',
+          'endColor': '#AABBCC',
+          'angleDeg': 35,
+        })['ok'],
+        true);
+    final saved =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(saved, expectedSlides: source.slides.length);
+    final reopened = PptxParser().parse(saved);
+    final shape = reopened.slides[slide.source.index].elements
+        .whereType<ShapeElement>()
+        .singleWhere((element) => element.shapeId == layer.content.shapeId);
+    final gradient = shape.fill as GradientFill;
+    expect(gradient.angleDeg, 35);
+    expect(gradient.stops, hasLength(2));
+    expect(gradient.stops.last.color.toARGB32(),
+        const Color(0xFFAABBCC).toARGB32());
+  });
+
   test('roundtrips native paragraph spacing, indent and numbering', () {
     final pptxPath = Platform.environment['PPTX_PATH'];
     if (pptxPath == null || !File(pptxPath).existsSync()) return;
