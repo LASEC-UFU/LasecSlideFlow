@@ -34,7 +34,7 @@ jobs:
           mkdir -p build/web/office-addin/assets
           cp office-addin/taskpane.html office-addin/taskpane.css office-addin/taskpane.js build/web/office-addin/
           cp office-addin/manifest.production.xml build/web/office-addin/manifest.xml
-          cp office-addin/assets/icon-16.png office-addin/assets/icon-32.png office-addin/assets/icon-80.png build/web/office-addin/assets/
+          cp office-addin/assets/icon-16.png office-addin/assets/icon-32.png office-addin/assets/icon-64.png office-addin/assets/icon-80.png build/web/office-addin/assets/
 
       - name: Deploy
         run: |

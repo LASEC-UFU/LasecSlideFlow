@@ -11,7 +11,7 @@
   <DisplayName DefaultValue="LasecSlideFlow" />
   <Description DefaultValue="Quiz presencial e configurações LasecSlideFlow para PowerPoint." />
   <IconUrl DefaultValue="https://lasec-ufu.github.io/MoodleQuiz/office-addin/assets/icon-32.png" />
-  <HighResolutionIconUrl DefaultValue="https://lasec-ufu.github.io/MoodleQuiz/office-addin/assets/icon-80.png" />
+  <HighResolutionIconUrl DefaultValue="https://lasec-ufu.github.io/MoodleQuiz/office-addin/assets/icon-64.png" />
   <SupportUrl DefaultValue="https://github.com/LASEC-UFU/LasecSlideFlow" />
   <Hosts><Host Name="Presentation" /></Hosts>
   <Requirements><Sets><Set Name="PowerPointApi" MinVersion="1.10" /></Sets></Requirements>
