@@ -47,6 +47,11 @@ class PresentationTools {
       'elementId': 'string',
       'color': 'string',
     },
+    'shape.setFillAlpha': {
+      'slideId': 'string',
+      'elementId': 'string',
+      'alpha': 'number',
+    },
     'shape.setOutline': {
       'slideId': 'string',
       'elementId': 'string',

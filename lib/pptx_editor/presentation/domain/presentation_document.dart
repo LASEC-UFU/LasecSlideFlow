@@ -212,6 +212,10 @@ class PresentationLayer {
             '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',
           _ => null,
         },
+        'fillAlpha': switch (content) {
+          ShapeElement(fill: SolidFill(:final color)) => color.a,
+          _ => null,
+        },
         'outlineColor': switch (content) {
           ShapeElement(outline: ShapeLine(color: final color?)) =>
             '#${(color.toARGB32() & 0x00ffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}',

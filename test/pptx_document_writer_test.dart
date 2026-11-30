@@ -747,6 +747,48 @@ void main() {
         true);
   });
 
+  test('roundtrips a native shape fill with editable transparency', () {
+    final original = _pptx();
+    final source = PptxParser().parse(original);
+    final bus =
+        PresentationCommandBus(PresentationDocument.fromPresentation(source));
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final target = {
+      'slideId': bus.currentSlideId!,
+      'elementId': bus.currentSlide!.layers.single.id,
+    };
+    expect(tools.call('shape.setFill', {...target, 'color': '#123ABC'})['ok'],
+        true);
+    expect(tools.call('shape.setFillAlpha', {...target, 'alpha': 0.4})['ok'],
+        true);
+    expect(tools.call('shape.setFill', {...target, 'color': '#ABC123'})['ok'],
+        true);
+    expect(bus.currentSlide!.layers.single.describe()['fillAlpha'],
+        closeTo(0.4, 0.001));
+    final written =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    PptxOutputValidator().validate(written, expectedSlides: 1);
+    final xml = XmlDocument.parse(utf8.decode(ZipDecoder()
+        .decodeBytes(written)
+        .files
+        .singleWhere((file) => file.name == 'ppt/slides/slide1.xml')
+        .content as List<int>));
+    final color = xml.descendants
+        .whereType<XmlElement>()
+        .singleWhere((element) => element.name.local == 'srgbClr');
+    expect(color.getAttribute('val'), 'ABC123');
+    expect(
+        color.descendants
+            .whereType<XmlElement>()
+            .singleWhere((element) => element.name.local == 'alpha')
+            .getAttribute('val'),
+        '40000');
+    final reopened = PptxParser().parse(written).slides.single.elements.single
+        as ShapeElement;
+    expect((reopened.fill as SolidFill).color.a, closeTo(0.4, 0.001));
+  });
+
   test('writes slide visibility through the native show attribute', () {
     final source = PresentationData(
       slides: const [SlideData(index: 0, elements: [])],

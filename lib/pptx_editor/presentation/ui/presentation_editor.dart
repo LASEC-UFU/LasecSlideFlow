@@ -2503,6 +2503,18 @@ class _PresentationEditorState extends State<PresentationEditor> {
               onFieldSubmitted: (color) =>
                   _call('shape.setFill', {..._target(e), 'color': color}),
             ),
+          if (e.content is ShapeElement &&
+              (e.content as ShapeElement).fill is SolidFill &&
+              !(e.content as ShapeElement).isConnector)
+            _number(
+              e,
+              'Opacidade do preenchimento (0 a 1)',
+              ((e.content as ShapeElement).fill as SolidFill).color.a,
+              (alpha) => _call('shape.setFillAlpha', {
+                ..._target(e),
+                'alpha': alpha,
+              }),
+            ),
           if (e.content is ShapeElement)
             TextFormField(
               key: ValueKey(

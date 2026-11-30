@@ -1904,9 +1904,13 @@ class PptxDocumentWriter {
         .toList()) {
       fill.remove();
     }
+    final fillColor = (content.fill as SolidFill).color;
+    final alpha = (fillColor.a * 100000).round().clamp(0, 100000);
     final fill = XmlDocument.parse(
       '<a:solidFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-      '<a:srgbClr val="${_rgb((content.fill as SolidFill).color)}"/>'
+      '<a:srgbClr val="${_rgb(fillColor)}">'
+      '${alpha < 100000 ? '<a:alpha val="$alpha"/>' : ''}'
+      '</a:srgbClr>'
       '</a:solidFill>',
     ).rootElement;
     fill.remove();

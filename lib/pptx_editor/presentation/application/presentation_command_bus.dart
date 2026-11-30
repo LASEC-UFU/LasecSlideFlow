@@ -775,9 +775,27 @@ class PresentationCommandBus extends ChangeNotifier {
           if (e.content is! ShapeElement) {
             throw const CommandFailure('wrong_type', 'Selecione uma forma.');
           }
+          final currentFill = (e.content as ShapeElement).fill;
           e = e.copyWith(
             content: (e.content as ShapeElement).copyWith(
-              fill: SolidFill(_color(a, 'color')),
+              fill: SolidFill(_color(a, 'color').withValues(
+                alpha: currentFill is SolidFill ? currentFill.color.a : 1,
+              )),
+            ),
+          );
+        case 'shape.setFillAlpha':
+          if (e.content is! ShapeElement ||
+              (e.content as ShapeElement).fill is! SolidFill) {
+            throw const CommandFailure('wrong_type',
+                'Selecione uma forma com preenchimento de cor sólida.');
+          }
+          final shape = e.content as ShapeElement;
+          final fill = shape.fill as SolidFill;
+          e = e.copyWith(
+            content: shape.copyWith(
+              fill: SolidFill(fill.color.withValues(
+                alpha: _number(a, 'alpha', min: 0, max: 1),
+              )),
             ),
           );
         case 'shape.setOutline':
