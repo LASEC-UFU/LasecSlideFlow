@@ -83,6 +83,56 @@ class _PresentationEditorState extends State<PresentationEditor> {
       String name, Map<String, Object?> input) async {
     final prof = context.read<ProfessorController>();
     switch (name) {
+      case 'presentation.openFile':
+      case 'quiz.importXmlFile':
+        final previous = bus.document;
+        if (name == 'presentation.openFile') {
+          await _openFile();
+        } else {
+          await _importQuizXml();
+        }
+        final changed = !identical(previous, bus.document);
+        return {
+          'ok': changed,
+          'changed': changed,
+          'message': changed
+              ? 'Documento atualizado.'
+              : 'Nenhuma alteração foi aplicada; confira cancelamento ou erro na interface.'
+        };
+      case 'presentation.saveFile':
+        return _saveFile();
+      case 'presentation.startShow':
+        if (bus.document.slides.isEmpty) {
+          throw StateError(
+              'Crie ou abra uma apresentação antes de apresentar.');
+        }
+        await _play(
+            fromStart: input['fromStart'] as bool,
+            presenter: input['presenter'] as bool);
+        return {'ok': true, 'presentationEnded': true};
+      case 'presentation.chooseAudienceDisplay':
+        await _chooseAudienceMonitor();
+        return {'ok': true, 'selectedDisplayId': _preferredAudienceDisplayId};
+      case 'quiz.connectMoodle':
+      case 'quiz.editQuestion':
+        final slide = bus.document.slides
+            .where((s) => s.id == input['slideId'])
+            .firstOrNull;
+        final layer = _quizLayer(slide);
+        if (layer == null || slide == null) {
+          throw StateError('Este slide não contém Quiz.');
+        }
+        bus.selectSlide(slide.id);
+        final previous = bus.document;
+        if (name == 'quiz.connectMoodle') {
+          await _setCurrentQuizMode('moodle');
+        } else {
+          await _quizDialog(layer);
+        }
+        return {
+          'ok': !identical(previous, bus.document),
+          'changed': !identical(previous, bus.document)
+        };
       case 'quiz.openSession':
         final slide = bus.document.slides
             .where((s) => s.id == input['slideId'])
@@ -640,7 +690,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     advanceAfter.dispose();
   }
 
-  Future<void> _saveFile() async {
+  Future<Map<String, Object?>> _saveFile() async {
     try {
       final original = _originalPptx;
       if (original != null) {
@@ -662,14 +712,19 @@ class _PresentationEditorState extends State<PresentationEditor> {
           allowedExtensions: const ['pptx'],
           bytes: bytes,
         );
+        if (!kIsWeb && path == null) return {'ok': false, 'cancelled': true};
         await writePackageFile(path, bytes);
-        return;
+        return {
+          'ok': true,
+          if (path != null) 'path': path,
+          if (kIsWeb) 'downloadRequested': true
+        };
       }
       final result = tools.call('export.package', {}, origin: CommandOrigin.ui);
       final bytes = base64Decode(result['base64'] as String);
       if (kIsWeb) {
         await writePackageFile('apresentacao.presentation', bytes);
-        return;
+        return {'ok': true, 'downloadRequested': true};
       }
       final path = await FilePicker.platform.saveFile(
         dialogTitle: 'Salvar apresentação',
@@ -678,13 +733,16 @@ class _PresentationEditorState extends State<PresentationEditor> {
         allowedExtensions: ['presentation'],
         bytes: bytes,
       );
+      if (path == null) return {'ok': false, 'cancelled': true};
       await writePackageFile(path, bytes);
+      return {'ok': true, 'path': path};
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Falha ao salvar: $e')));
       }
+      return {'ok': false, 'message': 'Falha ao salvar: $e'};
     }
   }
 

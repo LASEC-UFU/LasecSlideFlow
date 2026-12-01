@@ -16,7 +16,8 @@ class PresentationTools {
   final PresentationCommandBus bus;
   final void Function()? onBeforeSourceChanged;
   final void Function(Uint8List? originalPptx)? onSourceChanged;
-  final Future<Map<String, Object?>> Function(String, Map<String, Object?>)? onRuntimeCommand;
+  final Future<Map<String, Object?>> Function(String, Map<String, Object?>)?
+      onRuntimeCommand;
   Uint8List? _originalPptx;
   List<PresentationLayer>? _clipboard;
   String? _clipboardSlideId;
@@ -25,7 +26,8 @@ class PresentationTools {
   PresentationTools(this.bus,
       {Uint8List? originalPptx,
       this.onBeforeSourceChanged,
-      this.onSourceChanged, this.onRuntimeCommand})
+      this.onSourceChanged,
+      this.onRuntimeCommand})
       : _originalPptx = originalPptx;
 
   static const _inputs = <String, Map<String, String>>{
@@ -41,6 +43,13 @@ class PresentationTools {
     'quiz.getPendingReviews': {},
     'quiz.gradeAnswer': {'answerId': 'integer', 'score': 'integer'},
     'quiz.setStudentPassword': {'password': 'string'},
+    'presentation.openFile': {},
+    'presentation.saveFile': {},
+    'presentation.startShow': {'fromStart': 'boolean', 'presenter': 'boolean'},
+    'presentation.chooseAudienceDisplay': {},
+    'quiz.importXmlFile': {},
+    'quiz.connectMoodle': {'slideId': 'string'},
+    'quiz.editQuestion': {'slideId': 'string'},
     'text.changeStyle': {
       'slideId': 'string',
       'elementId': 'string',
@@ -456,33 +465,46 @@ class PresentationTools {
   List<Map<String, Object?>> get schemas => [
         for (final entry in _inputs.entries)
           if (!_runtimeNames.contains(entry.key) || onRuntimeCommand != null)
-          {
-            'name': entry.key,
-            'description':
-                'Editor: ${entry.key}. Coordenadas em pixels de canvas; IDs do documento atual.',
-            'parameters': {
-              'type': 'object',
-              'additionalProperties': false,
-              'properties': {
-                for (final p in entry.value.entries)
-                  p.key: p.value == 'string[]'
-                      ? {
-                          'type': 'array',
-                          'items': {'type': 'string'}
-                        }
-                      : {'type': p.value},
-                for (final p in (_optionalInputs[entry.key] ?? {}).entries)
-                  p.key: {'type': p.value},
+            {
+              'name': entry.key,
+              'description':
+                  'Editor: ${entry.key}. Coordenadas em pixels de canvas; IDs do documento atual.',
+              'parameters': {
+                'type': 'object',
+                'additionalProperties': false,
+                'properties': {
+                  for (final p in entry.value.entries)
+                    p.key: p.value == 'string[]'
+                        ? {
+                            'type': 'array',
+                            'items': {'type': 'string'}
+                          }
+                        : {'type': p.value},
+                  for (final p in (_optionalInputs[entry.key] ?? {}).entries)
+                    p.key: {'type': p.value},
+                },
+                'required': entry.value.keys.toList(),
               },
-              'required': entry.value.keys.toList(),
             },
-          },
       ];
 
   static const _runtimeNames = {
-    'quiz.openSession', 'quiz.getSession', 'quiz.releaseQuestion',
-    'quiz.closeQuestion', 'quiz.resetSession', 'quiz.finishSession',
-    'quiz.getPendingReviews', 'quiz.gradeAnswer', 'quiz.setStudentPassword',
+    'presentation.openFile',
+    'presentation.saveFile',
+    'presentation.startShow',
+    'presentation.chooseAudienceDisplay',
+    'quiz.importXmlFile',
+    'quiz.connectMoodle',
+    'quiz.editQuestion',
+    'quiz.openSession',
+    'quiz.getSession',
+    'quiz.releaseQuestion',
+    'quiz.closeQuestion',
+    'quiz.resetSession',
+    'quiz.finishSession',
+    'quiz.getPendingReviews',
+    'quiz.gradeAnswer',
+    'quiz.setStudentPassword',
   };
 
   Future<Map<String, Object?>> invoke(String name, Map<String, Object?> input,
@@ -491,9 +513,14 @@ class PresentationTools {
     try {
       _validate(name, input);
       final callback = onRuntimeCommand;
-      if (callback == null) throw const CommandFailure('unavailable', 'Sessão de Quiz indisponível neste ambiente.');
+      if (callback == null) {
+        throw const CommandFailure(
+            'unavailable', 'Sessão de Quiz indisponível neste ambiente.');
+      }
       return await callback(name, input);
-    } catch (error) { return {'ok': false, 'message': '$error'}; }
+    } catch (error) {
+      return {'ok': false, 'message': '$error'};
+    }
   }
 
   Map<String, Object?> call(
