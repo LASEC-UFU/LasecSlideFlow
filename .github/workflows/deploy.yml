@@ -5,18 +5,27 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
+concurrency:
+  group: slideflow-web-production
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v1
+        uses: actions/checkout@v4
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v1
+        uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: '3.41.9'
+          cache: true
 
       - name: Verify Flutter Version
         run: flutter --version
@@ -26,19 +35,12 @@ jobs:
 
       - name: Build Web
         run: |
-          flutter build web --wasm --release --base-href=/MoodleQuiz/
+          flutter build web --wasm --release --base-href=/LasecSlideFlow/
           cp build/web/index.html build/web/404.html
 
       - name: Deploy
-        run: |
-          git config --global init.defaultBranch main
-          cd build/web
-          git init
-          git config --global user.email josuemorais@gmail.com
-          git config --global user.name josuemoraisgh
-          git status
-          git remote add origin https://${{secrets.token}}@github.com/LASEC-UFU/MoodleQuiz.git
-          git checkout -b gh-pages
-          git add --all
-          git commit -m "update"
-          git push origin gh-pages -f
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./build/web
+          publish_branch: gh-pages
