@@ -1,0 +1,5 @@
+{
+  "server_port": 8080,
+  "default_question_time": 30,
+  "question_time_options": "15,20,30,45,60,90,120"
+}
