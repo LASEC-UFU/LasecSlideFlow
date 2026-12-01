@@ -59,6 +59,17 @@ Quando anunciados pelo host, use `presentation.openFile` e `presentation.saveFil
 
 `quiz.importXmlFile` abre o seletor de XML Moodle e insere os slides na posição atual. `quiz.editQuestion` recebe `slideId` e abre o formulário compartilhado de autoria. `quiz.connectMoodle` recebe `slideId` e abre a autenticação e seleção de curso/questionário; o usuário informa suas credenciais nesse diálogo. Não peça nem registre senhas Moodle no chat. `changed: false` não comprova alteração; confira cancelamento ou erro na interface e inspecione novamente o slide.
 
+### Editar o Quiz que está no slide
+
+O Quiz é parte do próprio slide PPTX, identificado por `{QUIZ}` e `quiz_data` no texto alternativo da forma. Não crie uma pasta ou um arquivo `.slideflow` separado para as configurações. O Desktop e o complemento do PowerPoint devem ler e gravar o mesmo marcador; depois de qualquer mudança, salve o PPTX e reabra-o no outro host para conferir a paridade.
+
+- Para criar a estrutura, use `quiz.insert` na posição desejada. Para importar um arquivo Moodle, use `quiz.importXmlFile`; escolha `singleQuiz` para manter todo o questionário em um slide ou `questionSlides` quando o usuário pedir slides separados.
+- Para configurar um slide existente, use `quiz.configure`, preservando `moodleXml`, senha local, duração, início do cronômetro, modo e endereço/IDs Moodle. Ao editar uma questão, preserve no XML as outras questões, respostas, notas, feedbacks, arquivos anexos e campos desconhecidos.
+- `quiz.editQuestion` abre o banco de questões do slide: título, adicionar, editar, remover, reordenar e salvar. O formulário de autoria local oferece múltipla escolha, verdadeiro/falso, resposta curta, numérica com tolerância, dissertativa, associação, ordenação, selecionar lacunas, arrastar palavras e texto informativo. Questões importadas de outros tipos devem permanecer intactas; não alegue que o editor oferece autoria para um tipo que não aparece no formulário.
+- No modo local, a senha compartilhada dos alunos e o cronômetro pertencem à configuração embutida. No modo remoto, use `quiz.connectMoodle`; não substitua a referência ao Moodle por um Quiz local. Credenciais e tokens de Moodle não são salvos no PPTX.
+- Durante a apresentação, `quiz.openSession`, `quiz.releaseQuestion`, `quiz.closeQuestion`, `quiz.getSession`, `quiz.resetSession` e `quiz.finishSession` controlam a mesma sessão local. `quiz.getPendingReviews` e `quiz.gradeAnswer` tratam as respostas dissertativas. Reinicialização apaga respostas e exige autorização quando ainda não solicitada.
+- Depois de editar, inspecione o slide e exporte o PPTX. Confirme que o marcador continua na forma correta, que o XML contém todas as questões e anexos e que senha, modo, referência remota e cronômetro continuam iguais. Um preview visual isolado não prova interoperabilidade.
+
 ## Limites que exigem honestidade
 
 Ferramentas de host só são anunciadas quando existe uma implementação conectada. Não há ferramentas para temas ou masters. Não simule ações indisponíveis nem prometa equivalência completa. Ao acrescentar uma capacidade à interface, acrescentar o comando, schema, execução e instruções aqui faz parte da implementação.
