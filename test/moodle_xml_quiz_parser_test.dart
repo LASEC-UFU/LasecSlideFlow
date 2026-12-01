@@ -22,6 +22,35 @@ void main() {
     expect(match.options.map((o) => o.text), contains('Distrator'));
     expect(match.subQuestions.map((s) => s.correctValue), ['2', '3']);
   });
+
+  test(
+      'Cloze XML exposes answer fields and weighted Moodle-style scoring rules',
+      () {
+    const source = '''<quiz><question type="multianswer">
+      <name><text>Cloze misto</text></name>
+      <questiontext format="html"><text><![CDATA[<p>
+        Nome: {1:SHORTANSWER_C:=Moodle~%50%Moodle LMS}.
+        Estado: {2:MULTICHOICE:=correta~errada}.
+        Valor: {1:NUMERICAL:=23.8:0.1~%50%23.8:2}.
+        Marque: {1:MR:%50%A~%50%B~%0%C}.
+      </p>]]></text></questiontext>
+    </question></quiz>''';
+    final question = MoodleXmlQuizParser.parseQuestions(
+      Uint8List.fromList(utf8.encode(source)),
+    ).single;
+
+    expect(question.isCloze, isTrue);
+    expect(question.htmlText, contains('Lacuna 1'));
+    expect(question.answerControls.where((c) => c.isSelect), hasLength(1));
+    expect(question.answerControls.where((c) => c.isText), hasLength(2));
+    expect(
+        question.answerControls.where((c) => c.isMultipleChoice), hasLength(3));
+    expect(question.grading['clozeParts'], hasLength(4));
+    expect(question.answerControls.map((c) => c.name).toSet().length,
+        question.answerControls.length);
+    expect(question.displayHtml, isNot(contains('type="number"')));
+    expect(question.displayHtml, contains('Lacuna 3'));
+  });
   test('embedded Moodle image files resolve offline in prompt and choices', () {
     const image = 'iVBORw0KGgo=';
     final questions =

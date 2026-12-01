@@ -886,7 +886,11 @@ class MoodleHtmlParser {
     if (formulation != null) {
       // Para ddwtos e gapselect, inclui o banco de palavras (.ablock) se existir
       // fora do .formulation, para que as palavras apareçam na visualização.
-      final ablock = fragment.querySelector('.ablock');
+      // Cloze response controls are reconstructed from answerControls by the
+      // shared question UI. Keep the embedded blanks as visual placeholders,
+      // but don't also copy the static Moodle answer block into the prompt.
+      final isCloze = fragment.querySelector('.que.multianswer') != null;
+      final ablock = isCloze ? null : fragment.querySelector('.ablock');
       final htmlToProcess = (ablock != null && !formulation.contains(ablock))
           ? '${formulation.outerHtml}${ablock.outerHtml}'
           : formulation.outerHtml;
@@ -939,8 +943,8 @@ class MoodleHtmlParser {
     }
 
     // Inputs de texto → caixas visuais vazias (para Cloze, Numérica…)
-    for (final input
-        in fragment.querySelectorAll('input[type="text"], input:not([type])')) {
+    for (final input in fragment.querySelectorAll(
+        'input[type="text"], input[type="number"], input:not([type])')) {
       final placeholder = dom.Element.tag('span');
       placeholder.attributes['style'] =
           'display:inline-block;min-width:90px;height:18px;'

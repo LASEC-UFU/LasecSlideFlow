@@ -6,6 +6,37 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/ui/quiz_question_edito
 import 'package:lasec_slide_flow/core/utils/quiz_slide_document.dart';
 
 void main() {
+  testWidgets('author can create a weighted Moodle Cloze question',
+      (tester) async {
+    PptxQuizDefinition? saved;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () async {
+                      saved = await editQuizQuestion(
+                          context, const PptxQuizDefinition());
+                    },
+                    child: const Text('Editar'))))));
+    await tester.tap(find.text('Editar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cloze (lacunas com respostas variadas)').last);
+    await tester.pumpAndSettle();
+    final prompt = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Enunciado');
+    await tester.enterText(prompt,
+        'Capital: {1:SHORTANSWER:=Lima}. País: {1:MULTICHOICE:=Peru~Chile}.');
+    await tester.tap(find.text('Salvar questão'));
+    await tester.pumpAndSettle();
+    expect(saved?.type, 'multianswer');
+    expect(saved!.moodleXml, contains('SHORTANSWER'));
+    final question = QuizSlideDocument.questions(saved!).single;
+    expect(question.answerControls, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('author can create a drag-word question using the same editor',
       (tester) async {
     PptxQuizDefinition? saved;
@@ -46,15 +77,11 @@ void main() {
             body: Builder(
                 builder: (context) => TextButton(
                     onPressed: () async {
-                      saved = await editQuizQuestion(
-                          context, const PptxQuizDefinition());
+                      saved = await editQuizQuestion(context,
+                          const PptxQuizDefinition(type: 'description'));
                     },
                     child: const Text('Editar'))))));
     await tester.tap(find.text('Editar'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Texto informativo (sem resposta)').last);
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byWidgetPredicate(

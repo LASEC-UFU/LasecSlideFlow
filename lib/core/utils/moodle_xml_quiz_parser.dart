@@ -31,7 +31,16 @@ class MoodleXmlQuizParser {
       final questionName = _childText(node, 'name');
       final questionText = _formattedText(node, 'questiontext');
       final feedback = _formattedText(node, 'generalfeedback');
-      final html = _buildAttemptHtml(node, type: type, slot: slot);
+      final prompt = _applyFirstDatasetValues(questionText, node);
+      final cloze =
+          type == 'multianswer' ? _parseClozePrompt(prompt, 'q0:$slot') : null;
+      final html = _buildAttemptHtml(
+        node,
+        type: type,
+        slot: slot,
+        clozePrompt: cloze?.prompt,
+        clozeControls: cloze?.controls ?? '',
+      );
 
       final parsed = MoodleHtmlParser.parse(
         html: html,
@@ -41,7 +50,8 @@ class MoodleXmlQuizParser {
         baseUrl: baseUrl,
       );
 
-      final rightAnswerHtml = _rightAnswerHtml(node, type);
+      final rightAnswerHtml =
+          cloze?.rightAnswerHtml ?? _rightAnswerHtml(node, type);
       var question = QuestionEntity(
         slot: parsed.slot,
         page: i,
@@ -73,6 +83,7 @@ class MoodleXmlQuizParser {
                     double.tryParse(_childText(answer, 'tolerance')) ?? 0,
               }
           ],
+          if (cloze != null) 'clozeParts': cloze.parts,
         },
         generalFeedback: feedback,
         rightAnswerHtml: rightAnswerHtml,
@@ -115,6 +126,8 @@ class MoodleXmlQuizParser {
     xml.XmlElement question, {
     required String type,
     required int slot,
+    String? clozePrompt,
+    String clozeControls = '',
   }) {
     final qName = 'q0:$slot';
     final prompt = _applyFirstDatasetValues(
@@ -131,6 +144,7 @@ class MoodleXmlQuizParser {
       'ddwtos' => _gapSelectHtml(question, qName, prompt, type),
       'ordering' => _orderingHtml(question, qName),
       'essay' => '<textarea name="${qName}_answer"></textarea>',
+      'multianswer' => clozeControls,
       'shortanswer' => '<input type="text" name="${qName}_answer" />',
       'numerical' ||
       'calculated' ||
@@ -141,7 +155,7 @@ class MoodleXmlQuizParser {
 
     final qtext = (type == 'gapselect' || type == 'ddwtos')
         ? _gapPromptWithSelects(question, qName, prompt, type)
-        : prompt;
+        : clozePrompt ?? prompt;
     return '''
 <div class="que $type immediatefeedback notyetanswered">
   <div class="formulation">
@@ -152,6 +166,200 @@ class MoodleXmlQuizParser {
 </div>
 ''';
   }
+
+  static _ParsedCloze? _parseClozePrompt(String prompt, String qName) {
+    final parts = <Map<String, dynamic>>[];
+    final controls = StringBuffer();
+    final solutions = <String>[];
+    var answerIndex = 0;
+    var recognized = 0;
+    final transformed = prompt.replaceAllMapped(RegExp(r'\{([^{}]*)\}'), (m) {
+      final source = m.group(1) ?? '';
+      final firstColon = source.indexOf(':');
+      if (firstColon < 0) return m.group(0)!;
+      final remaining = source.substring(firstColon + 1);
+      final secondColon = remaining.indexOf(':');
+      if (secondColon < 0) return m.group(0)!;
+      final weight =
+          double.tryParse(source.substring(0, firstColon).trim()) ?? 1;
+      final rawType = remaining.substring(0, secondColon).trim().toUpperCase();
+      final rawAnswers = remaining.substring(secondColon + 1);
+      final kind = switch (rawType) {
+        'MULTICHOICE' ||
+        'MC' ||
+        'MULTICHOICE_S' ||
+        'MCS' ||
+        'MULTICHOICE_V' ||
+        'MCV' ||
+        'MULTICHOICE_H' ||
+        'MCH' ||
+        'MULTICHOICE_VS' ||
+        'MCVS' ||
+        'MULTICHOICE_HS' ||
+        'MCHS' =>
+          'select',
+        'MULTIRESPONSE' ||
+        'MR' ||
+        'MULTIRESPONSE_S' ||
+        'MRS' ||
+        'MULTIRESPONSE_H' ||
+        'MRH' ||
+        'MULTIRESPONSE_HS' ||
+        'MRHS' =>
+          'checkbox',
+        'SHORTANSWER' || 'SA' || 'SHORTANSWER_C' || 'SAC' => 'text',
+        'NUMERICAL' || 'NM' => 'number',
+        _ => null,
+      };
+      // Keep unsupported/plugin subtypes visible in the original Moodle syntax.
+      if (kind == null) {
+        answerIndex++;
+        return m.group(0)!;
+      }
+
+      recognized++;
+      answerIndex++;
+      final number = answerIndex;
+      final weightValue = weight > 0 ? weight : 1.0;
+      final answers = _parseClozeAnswers(rawAnswers, kind);
+      if (answers.isEmpty) return m.group(0)!;
+      final input = '${qName}_sub$number';
+      final fields = <String>[];
+      final values = <Map<String, dynamic>>[];
+      String replacement;
+
+      if (kind == 'select') {
+        for (var i = 0; i < answers.length; i++) {
+          values.add({...answers[i], 'value': '${i + 1}'});
+        }
+        final options = values
+            .map((answer) =>
+                '<option value="${answer['value']}">${_escape('${answer['text']}')}</option>')
+            .join();
+        replacement =
+            '<span class="cloze-field"><span class="prompt">Lacuna $number</span><select name="$input"><option value="0">Selecione...</option>$options</select></span>';
+        fields.add(input);
+      } else if (kind == 'checkbox') {
+        replacement =
+            '<span class="cloze-field"><span class="prompt">Lacuna $number — marque as opções indicadas abaixo</span></span>';
+        for (var i = 0; i < answers.length; i++) {
+          final name = '${input}_choice$i';
+          fields.add(name);
+          values.add({...answers[i], 'name': name, 'value': '1'});
+          final labelId = 'cloze_${qName.replaceAll(':', '_')}_${number}_$i';
+          controls.write(
+              '<div class="cloze-answer"><span id="${labelId}_label" data-region="answer-label">${_escape('${answers[i]['text']}')}</span><input type="checkbox" name="$name" value="1" aria-labelledby="${labelId}_label" /></div>');
+        }
+      } else {
+        values.addAll(answers);
+        replacement =
+            '<span class="cloze-field"><span class="prompt">Lacuna $number</span><input type="$kind" name="$input" /></span>';
+        fields.add(input);
+      }
+
+      final correctAnswers = values
+          .where(
+              (answer) => ((answer['fraction'] as num?)?.toDouble() ?? 0) > 0)
+          .map((answer) => '${answer['text']}')
+          .where((answer) => answer.trim().isNotEmpty)
+          .toList();
+      if (correctAnswers.isNotEmpty) {
+        solutions.add(
+            '<li><strong>$number.</strong> ${correctAnswers.map(_escape).join(' / ')}</li>');
+      }
+
+      parts.add({
+        'kind': kind,
+        'weight': weightValue,
+        'names': fields,
+        'answers': values,
+        'caseSensitive': rawType == 'SHORTANSWER_C' || rawType == 'SAC',
+      });
+      return replacement;
+    });
+    if (recognized == 0) return null;
+    final answerHtml = solutions.isEmpty
+        ? ''
+        : '<div class="rightanswer">${solutions.join()}</div>';
+    return _ParsedCloze(transformed, controls.toString(), parts, answerHtml);
+  }
+
+  static List<Map<String, dynamic>> _parseClozeAnswers(
+      String source, String kind) {
+    final result = <Map<String, dynamic>>[];
+    for (final raw in _splitCloze(source, '~')) {
+      final feedbackAt = _firstUnescaped(raw, '#');
+      var answer = (feedbackAt < 0 ? raw : raw.substring(0, feedbackAt)).trim();
+      var fraction = 0.0;
+      if (answer.startsWith('=')) {
+        fraction = 1;
+        answer = answer.substring(1);
+      } else {
+        final percent = RegExp(r'^%(-?\d+(?:\.\d+)?)%').firstMatch(answer);
+        if (percent != null) {
+          fraction = (double.tryParse(percent.group(1) ?? '') ?? 0) / 100;
+          answer = answer.substring(percent.end);
+        } else if (answer.startsWith('*')) {
+          answer = '*';
+        }
+      }
+      answer = _unescapeCloze(answer.trim());
+      var tolerance = 0.0;
+      if (kind == 'number') {
+        final separator = answer.lastIndexOf(':');
+        if (separator >= 0) {
+          tolerance = double.tryParse(answer.substring(separator + 1)) ?? 0;
+          answer = answer.substring(0, separator).trim();
+        }
+      }
+      if (answer.isEmpty) continue;
+      result.add({
+        'text': answer,
+        'fraction': fraction,
+        if (kind == 'number') 'tolerance': tolerance,
+      });
+    }
+    return result;
+  }
+
+  static List<String> _splitCloze(String source, String separator) {
+    final result = <String>[];
+    final buffer = StringBuffer();
+    var escaped = false;
+    for (final char in source.split('')) {
+      if (escaped) {
+        buffer.write('\\$char');
+        escaped = false;
+      } else if (char == r'\') {
+        escaped = true;
+      } else if (char == separator) {
+        result.add(buffer.toString());
+        buffer.clear();
+      } else {
+        buffer.write(char);
+      }
+    }
+    if (escaped) buffer.write(r'\');
+    result.add(buffer.toString());
+    return result;
+  }
+
+  static int _firstUnescaped(String source, String target) {
+    var escaped = false;
+    for (var i = 0; i < source.length; i++) {
+      if (escaped) {
+        escaped = false;
+      } else if (source[i] == r'\') {
+        escaped = true;
+      } else if (source[i] == target) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  static String _unescapeCloze(String source) =>
+      source.replaceAllMapped(RegExp(r'\\([{}~#:\\])'), (m) => m.group(1)!);
 
   static String _multichoiceHtml(xml.XmlElement question, String qName) {
     final answers = question.findElements('answer').toList(growable: false);
@@ -441,4 +649,14 @@ class _GapOption {
     required this.group,
     required this.text,
   });
+}
+
+class _ParsedCloze {
+  final String prompt;
+  final String controls;
+  final List<Map<String, dynamic>> parts;
+  final String rightAnswerHtml;
+
+  const _ParsedCloze(
+      this.prompt, this.controls, this.parts, this.rightAnswerHtml);
 }

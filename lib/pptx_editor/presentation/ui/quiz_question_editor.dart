@@ -27,6 +27,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
     'ordering': 'Ordenação',
     'gapselect': 'Selecionar palavras que faltam',
     'ddwtos': 'Arrastar palavras no texto',
+    'multianswer': 'Cloze (lacunas com respostas variadas)',
     'description': 'Texto informativo (sem resposta)',
   };
   late XmlElement _question;
@@ -36,6 +37,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
   late TextEditingController _tolerance;
   late TextEditingController _points;
   late TextEditingController _name;
+  late String _initialPrompt;
   final _answers = <TextEditingController>[];
   final _premises = <TextEditingController>[];
   final _correct = <bool>[];
@@ -68,6 +70,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                 ?.getElement('text')
                 ?.innerText ??
             widget.definition.question);
+    _initialPrompt = _prompt.text;
     _feedback = TextEditingController(
         text: _question
                 .getElement('generalfeedback')
@@ -99,7 +102,8 @@ class _QuestionEditorState extends State<_QuestionEditor> {
         _originalAnswers[_originalAnswers.length - 1] = answer.copy();
       }
     }
-    if (_answers.isEmpty && !const {'essay', 'description'}.contains(_type)) {
+    if (_answers.isEmpty &&
+        !const {'essay', 'description', 'multianswer'}.contains(_type)) {
       if (_type == 'truefalse') {
         _add('true', true);
         _add('false', false);
@@ -165,7 +169,8 @@ class _QuestionEditorState extends State<_QuestionEditor> {
           for (var i = 0; i < _answers.length; i++)
             if (_answers[i].text.trim().isNotEmpty) i
         ];
-        if (!const {'essay', 'description'}.contains(_type) && filled.isEmpty) {
+        if (!const {'essay', 'description', 'multianswer'}.contains(_type) &&
+            filled.isEmpty) {
           throw const FormatException('Adicione as respostas.');
         }
         if ((_type == 'multichoice' || _type == 'truefalse') &&
@@ -178,9 +183,10 @@ class _QuestionEditorState extends State<_QuestionEditor> {
             correctCount == 0) {
           throw const FormatException('Marque ao menos uma resposta correta.');
         }
-        for (final i in const {'essay', 'description'}.contains(_type)
-            ? <int>[]
-            : filled) {
+        for (final i
+            in const {'essay', 'description', 'multianswer'}.contains(_type)
+                ? <int>[]
+                : filled) {
           final answer = _originalAnswers[i]?.copy() ??
               XmlElement(XmlName(_type == 'matching'
                   ? 'subquestion'
@@ -240,6 +246,18 @@ class _QuestionEditorState extends State<_QuestionEditor> {
       }
       final xml = '<quiz>${q.toXmlString()}</quiz>';
       final result = QuizSlideDocument.importXml(xml).single;
+      if (_type == 'multianswer') {
+        final parts = QuizSlideDocument.questions(result)
+                .single
+                .grading['clozeParts'] as List? ??
+            const [];
+        final importedUnchanged = widget.definition.moodleXml.isNotEmpty &&
+            _prompt.text == _initialPrompt;
+        if (parts.isEmpty && !importedUnchanged) {
+          throw const FormatException(
+              'Adicione ao menos uma lacuna Cloze válida (múltipla escolha, resposta curta ou numérica).');
+        }
+      }
       Navigator.pop(
           context,
           widget.definition.copyWith(
@@ -309,6 +327,9 @@ class _QuestionEditorState extends State<_QuestionEditor> {
               if (const {'gapselect', 'ddwtos'}.contains(_type))
                 const Text(
                     'Use [[1]], [[2]]… no enunciado. As primeiras opções correspondem às lacunas, na mesma ordem.'),
+              if (_type == 'multianswer')
+                const Text(
+                    'Use a sintaxe Cloze do Moodle no enunciado. Exemplos: {1:SHORTANSWER:=resposta}, {1:MULTICHOICE:=correta~errada} e {1:NUMERICAL:=3.14:0.01}. O peso aceita crédito parcial, como %50%. Os campos compatíveis são resposta curta, múltipla escolha e numérica.'),
               if (types.containsKey(_type) &&
                   !const {'essay', 'description'}.contains(_type)) ...[
                 for (var i = 0; i < _answers.length; i++)

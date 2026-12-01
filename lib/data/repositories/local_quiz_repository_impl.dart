@@ -17,7 +17,8 @@ import '../../domain/repositories/i_quiz_runtime_repository.dart';
 /// Repositório local de quiz – SharedPreferences como fonte de verdade,
 /// compatível com o modelo de banco do Gestor-UFU.
 /// Usado pelo [ProfessorController] e pelo [StudentController].
-class LocalQuizRepository implements IQuizRuntimeRepository, IManualQuizReviewRepository {
+class LocalQuizRepository
+    implements IQuizRuntimeRepository, IManualQuizReviewRepository {
   @override
   Future<List<Map<String, dynamic>>> pendingReviews() async =>
       _sessionId == null ? [] : _db.pendingReviews(_sessionId!);
@@ -26,6 +27,7 @@ class LocalQuizRepository implements IQuizRuntimeRepository, IManualQuizReviewRe
     if (_sessionId == null) throw StateError('Nenhuma sessão aberta.');
     await _db.gradeReview(_sessionId!, answerId, score);
   }
+
   final LocalDatasource _db;
   final QuizStateService _stateService;
 
@@ -151,7 +153,8 @@ class LocalQuizRepository implements IQuizRuntimeRepository, IManualQuizReviewRe
     if (await _db.hasStudentAnswered(sid, user.id, question.slot, roundId)) {
       return false;
     }
-    final correct = LocalQuestionGrader.grade(question, answers);
+    final fraction = LocalQuestionGrader.gradeFraction(question, answers);
+    final correct = fraction >= 1 - 1e-9;
     await _db.saveAnswer(AnswerRecordEntity(
       id: 0,
       sessionId: sid,
@@ -161,7 +164,7 @@ class LocalQuizRepository implements IQuizRuntimeRepository, IManualQuizReviewRe
       roundId: roundId,
       answerData: answers,
       isCorrect: correct,
-      score: correct ? score : 0,
+      score: fraction <= 0 ? 0 : (score * fraction).round(),
       answeredAt: DateTime.now(),
       pendingReview: question.isEssay,
     ));
@@ -188,9 +191,10 @@ class LocalQuizRepository implements IQuizRuntimeRepository, IManualQuizReviewRe
         (state.endsAt != null && DateTime.now().isAfter(state.endsAt!))) {
       throw StateError('A questão não está aberta para respostas.');
     }
-    final isCorrect = LocalQuestionGrader.grade(question, answers);
-    final score =
-        isCorrect ? ((question.grading['points'] as num?)?.round() ?? 1) : 0;
+    final fraction = LocalQuestionGrader.gradeFraction(question, answers);
+    final isCorrect = fraction >= 1 - 1e-9;
+    final points = (question.grading['points'] as num?)?.toDouble() ?? 1;
+    final score = fraction <= 0 ? 0 : (points * fraction).round();
     if (await _db.hasStudentAnswered(sid, studentId, slot, roundId)) return;
     await _db.saveAnswer(AnswerRecordEntity(
       id: 0,
@@ -214,6 +218,7 @@ class LocalQuestionGrader {
   const LocalQuestionGrader._();
 
   static bool grade(QuestionEntity q, Map<String, String> answers) {
+    if (q.isCloze) return gradeFraction(q, answers) >= 1 - 1e-9;
     if (answers.isEmpty) return false;
 
     if (q.isMultiChoice) {
@@ -254,7 +259,8 @@ class LocalQuestionGrader {
     if (q.isGapSelect || q.isDdwtos) {
       final expected = q.grading['gapAnswers'] as Map?;
       if (expected != null && expected.isNotEmpty) {
-        return expected.entries.every((entry) => answers[entry.key] == entry.value);
+        return expected.entries
+            .every((entry) => answers[entry.key] == entry.value);
       }
       final gap = q.gapInputData;
       if (gap == null) return false;
@@ -315,5 +321,75 @@ class LocalQuestionGrader {
     }
 
     return false;
+  }
+
+  /// Returns the normalized credit for a response. Most question types in the
+  /// local quiz are binary; Moodle Cloze items can award partial credit.
+  static double gradeFraction(QuestionEntity q, Map<String, String> answers) {
+    if (!q.isCloze) return grade(q, answers) ? 1 : 0;
+    if (answers.isEmpty) return 0;
+    final parts = (q.grading['clozeParts'] as List? ?? const [])
+        .whereType<Map>()
+        .toList(growable: false);
+    if (parts.isEmpty) return 0;
+    var possible = 0.0;
+    var earned = 0.0;
+    for (final part in parts) {
+      final weight = (part['weight'] as num?)?.toDouble() ?? 1;
+      if (weight <= 0) continue;
+      possible += weight;
+      final kind = part['kind']?.toString() ?? '';
+      final names =
+          (part['names'] as List? ?? const []).map((name) => '$name').toList();
+      final rules = (part['answers'] as List? ?? const [])
+          .whereType<Map>()
+          .toList(growable: false);
+      var fraction = 0.0;
+      if (kind == 'checkbox') {
+        for (final rule in rules) {
+          final name = rule['name']?.toString() ?? '';
+          if (name.isNotEmpty && answers[name] == '1') {
+            fraction += (rule['fraction'] as num?)?.toDouble() ?? 0;
+          }
+        }
+      } else if (names.isNotEmpty) {
+        final value = (answers[names.first] ?? '').trim();
+        if (value.isNotEmpty && kind == 'select') {
+          final selected = rules
+              .where((rule) => rule['value']?.toString() == value)
+              .firstOrNull;
+          fraction = (selected?['fraction'] as num?)?.toDouble() ?? 0;
+        } else if (value.isNotEmpty && kind == 'number') {
+          final actual = double.tryParse(value.replaceAll(',', '.'));
+          if (actual != null) {
+            for (final rule in rules) {
+              if ((rule['fraction'] as num?)?.toDouble() == 0) continue;
+              final target = double.tryParse(
+                  '${rule['text'] ?? ''}'.trim().replaceAll(',', '.'));
+              final tolerance = (rule['tolerance'] as num?)?.toDouble() ?? 0;
+              if (target != null &&
+                  (actual - target).abs() <= tolerance + 1e-12) {
+                fraction = (rule['fraction'] as num?)?.toDouble() ?? 0;
+                break;
+              }
+            }
+          }
+        } else if (value.isNotEmpty && kind == 'text') {
+          final caseSensitive = part['caseSensitive'] == true;
+          for (final rule in rules) {
+            final expected =
+                html.parseFragment('${rule['text'] ?? ''}').text ?? '';
+            final pattern =
+                '^${expected.split('*').map(RegExp.escape).join('.*')}\$';
+            if (RegExp(pattern, caseSensitive: caseSensitive).hasMatch(value)) {
+              fraction = (rule['fraction'] as num?)?.toDouble() ?? 0;
+              break;
+            }
+          }
+        }
+      }
+      earned += weight * fraction.clamp(0, 1);
+    }
+    return possible == 0 ? 0 : (earned / possible).clamp(0, 1).toDouble();
   }
 }

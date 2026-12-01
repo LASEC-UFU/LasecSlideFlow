@@ -33,9 +33,10 @@ class QuestionEngineWidget extends StatelessWidget {
   final VoidCallback? onSubmit;
 
   final bool showTypeHeader;
-  final double? baseFontSize;   // null = usa padrão automático
-  final double choiceSpacing;   // espaço abaixo de cada alternativa
-  final bool showPrompt;        // false = omite o card de enunciado (mostra só alternativas)
+  final double? baseFontSize; // null = usa padrão automático
+  final double choiceSpacing; // espaço abaixo de cada alternativa
+  final bool
+      showPrompt; // false = omite o card de enunciado (mostra só alternativas)
 
   const QuestionEngineWidget({
     super.key,
@@ -267,6 +268,17 @@ class QuestionEngineWidget extends StatelessWidget {
       surface.add(_buildOrderingInputs(textStyle));
     } else if (question.isMultiChoice && question.choices.isNotEmpty) {
       surface.addAll(_buildChoiceInputs());
+    } else if (question.isCloze) {
+      final checkboxControls = _answerableControls
+          .where((c) => c.isMultipleChoice)
+          .toList(growable: false);
+      if (checkboxControls.isNotEmpty) {
+        surface.add(_buildCheckboxInputs(checkboxControls, colors));
+      }
+      final genericControls = _genericControls;
+      if (genericControls.isNotEmpty) {
+        surface.add(_buildGenericControls(genericControls, colors));
+      }
     } else {
       if (question.isMatch && question.matchData != null) {
         surface.add(_buildMatchInputs(textStyle, colors));
@@ -363,6 +375,37 @@ class QuestionEngineWidget extends StatelessWidget {
   }
 
   bool get _hasAnswer {
+    if (question.isCloze) {
+      final parts = (question.grading['clozeParts'] as List? ?? const [])
+          .whereType<Map>()
+          .toList(growable: false);
+      if (parts.isEmpty) {
+        // Student clients receive answer controls but never the host grading
+        // key. Validate completion from the public control metadata only.
+        final controls = _answerableControls;
+        final checkboxControls =
+            controls.where((control) => control.isMultipleChoice).toList();
+        final textControls =
+            controls.where((control) => !control.isMultipleChoice).toList();
+        return controls.isNotEmpty &&
+            textControls.every((control) =>
+                (selectedAnswers[control.name] ?? '').trim().isNotEmpty) &&
+            (checkboxControls.isEmpty ||
+                checkboxControls.any((control) =>
+                    selectedAnswers[control.name] == control.value));
+      }
+      return parts.every((part) {
+        final names = (part['names'] as List? ?? const [])
+            .map((name) => '$name')
+            .toList();
+        if (part['kind'] == 'checkbox') {
+          return names.any((name) => selectedAnswers[name] == '1');
+        }
+        return names.isNotEmpty &&
+            (selectedAnswers[names.first] ?? '').trim().isNotEmpty;
+      });
+    }
+
     if (question.isOrdering && _orderingControls.isNotEmpty) {
       return _orderingControls.every(
         (c) => (selectedAnswers[c.name] ?? '').trim().isNotEmpty,
@@ -1085,7 +1128,15 @@ class QuestionEngineWidget extends StatelessWidget {
         color: AppTheme.accent,
       );
     }
-    if (question.isShortAnswer || question.isEssay || question.isCloze) {
+    if (question.isCloze) {
+      return const _QuestionUiSpec(
+        title: 'Preencha as lacunas',
+        instruction: 'Responda a cada campo no enunciado.',
+        icon: Icons.edit_note_rounded,
+        color: AppTheme.primary,
+      );
+    }
+    if (question.isShortAnswer || question.isEssay) {
       return const _QuestionUiSpec(
         title: 'Resposta textual',
         instruction: 'Digite a resposta no campo indicado.',
@@ -1101,7 +1152,6 @@ class QuestionEngineWidget extends StatelessWidget {
       color: AppTheme.primary,
     );
   }
-
 
   static Widget _buildInfoBanner({
     required IconData icon,
