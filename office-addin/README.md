@@ -6,7 +6,7 @@ O MSI instala o suplemento COM e o motor Flutter local. A aba **LasecFlow** apar
 
 1. Crie ou abra uma apresentação PPTX.
 2. Na aba LasecFlow, use **Inserir Quiz**. O Quiz entra após o slide atual.
-3. Configure a questão dentro da superfície do slide, ou use **Importar questões** para selecionar um XML Moodle. Cada questão importada gera um slide.
+3. Use **Gerenciar questões** dentro do slide para adicionar, editar, remover e ordenar as questões do Quiz. **Importar questionário completo** reúne o XML Moodle em um único slide com navegação entre questões. Também é possível importar uma questão isolada ou optar por slides separados.
 4. Escolha **Local** para usar questões embutidas e senha compartilhada, ou **Abrir Moodle** para selecionar um curso e questionário remoto.
 5. Abra a sessão no próprio slide. O QR Code aponta para o servidor real daquela sessão. Libere e encerre questões nos controles do slide; acompanhe o ranking e corrija respostas dissertativas.
 6. Salve o PPTX no editor que estiver usando. As alterações do complemento modificam a apresentação em memória e seguem o fluxo de salvamento do PowerPoint.

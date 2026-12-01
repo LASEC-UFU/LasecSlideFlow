@@ -408,6 +408,7 @@ class PresentationTools {
   };
 
   static const _optionalInputs = <String, Map<String, String>>{
+    'quiz.importXml': {'layout': 'string'},
     'text.create': {'description': 'string'},
     'connector.create': {
       'startElementId': 'string',
@@ -532,8 +533,13 @@ class PresentationTools {
       _validate(name, input);
       switch (name) {
         case 'quiz.importXml':
-          final definitions =
-              QuizSlideDocument.importXml(input['xml'] as String);
+          final layout = input['layout'] ?? 'singleQuiz';
+          if (layout != 'singleQuiz' && layout != 'questionSlides') {
+            throw const FormatException('Use singleQuiz ou questionSlides.');
+          }
+          final definitions = layout == 'singleQuiz'
+              ? [QuizSlideDocument.importQuestionnaire(input['xml'] as String)]
+              : QuizSlideDocument.importXml(input['xml'] as String);
           if (definitions.isEmpty) {
             throw const FormatException('O arquivo n?o cont?m quest?es.');
           }

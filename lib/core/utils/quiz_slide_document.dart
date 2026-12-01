@@ -7,6 +7,16 @@ import 'pptx_quiz_definition.dart';
 
 /// The same embedded document is read by the Desktop, PowerPoint and runtime.
 class QuizSlideDocument {
+  static PptxQuizDefinition importQuestionnaire(String source,
+      {String title = 'Quiz importado'}) {
+    final definitions = importXml(source);
+    if (definitions.isEmpty) {
+      throw const FormatException('O arquivo não contém questões.');
+    }
+    return definitions.first.copyWith(
+        question: title, moodleXml: XmlDocument.parse(source).toXmlString());
+  }
+
   static List<PptxQuizDefinition> importXml(String source) {
     final document = XmlDocument.parse(source);
     if (document.rootElement.name.local != 'quiz') {

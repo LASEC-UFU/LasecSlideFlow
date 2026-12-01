@@ -10,7 +10,7 @@ import '../utils/pptx_quiz_definition.dart';
 import '../../presentation/controllers/auth_controller.dart';
 import '../../presentation/controllers/professor_controller.dart';
 import '../../pptx_editor/presentation/ui/quiz_slide_surface.dart';
-import '../../pptx_editor/presentation/ui/quiz_question_editor.dart';
+import '../../pptx_editor/presentation/ui/quiz_question_bank.dart';
 import '../../pptx_editor/presentation/ui/quiz_moodle_connection.dart';
 import 'default_app_factory_io.dart';
 
@@ -139,7 +139,7 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
   }
 
   Future<void> _editQuestion() async {
-    final value = await editQuizQuestion(context, _definition!);
+    final value = await editQuizQuestionBank(context, _definition!);
     if (value != null && mounted) await _save(value);
   }
 

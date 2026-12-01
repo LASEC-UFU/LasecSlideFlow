@@ -128,7 +128,7 @@ class PptxQuizDefinition {
         ),
         type: decoded['type']?.toString() ?? 'multichoice',
         developerMode: decoded['developerMode'] == true,
-        startOnFirstResponse: decoded['startOnFirstResponse'] == true,
+        startOnFirstResponse: decoded['startOnFirstResponse'] != false,
         mode: decoded['mode'] == 'moodle' ? 'moodle' : 'local',
         moodleBaseUrl: decoded['moodleBaseUrl']?.toString() ?? '',
         moodleCourseId: _optionalInt(decoded['moodleCourseId']),

@@ -37,6 +37,10 @@ void main() {
         <answer fraction="50"><text>A</text><feedback><text>Explicação A</text></feedback></answer>
         <answer fraction="50"><text>B</text></answer><answer fraction="0"><text>C</text></answer>
         <answer fraction="0"><text>D</text></answer><answer fraction="0"><text>E</text></answer>
+      </question>
+      <question type="essay"><name><text>Segunda questão</text></name>
+        <questiontext><text>Explique o resultado.</text></questiontext>
+        <defaultgrade>2</defaultgrade><responseformat>editor</responseformat>
       </question></quiz>''';
       final definition = const PptxQuizDefinition(
           question: 'Questão com imagem',

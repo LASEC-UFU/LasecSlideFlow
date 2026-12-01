@@ -104,15 +104,22 @@ namespace LasecSlideFlow.PowerPointAddin
                 try {
                     XDocument document;
                     using (var reader = XmlReader.Create(picker.FileName, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null })) document = XDocument.Load(reader);
+                    if (document.Root == null || document.Root.Name.LocalName != "quiz") throw new FormatException("Selecione um XML de exportação Moodle com raiz quiz.");
                     var questions = document.Descendants("question").Where(q => (string)q.Attribute("type") != "category").ToList();
                     using (var chooser = new Form { Text = "Selecione as questões a inserir", Width=650, Height=480, StartPosition=FormStartPosition.CenterParent }) {
                         var list = new CheckedListBox { Dock=DockStyle.Fill, CheckOnClick=true };
                         foreach (var q in questions) list.Items.Add(((string)q.Element("name")?.Element("text") ?? "Questão") + " [" + (string)q.Attribute("type") + "]", true);
                         var insert = new Button { Text="Inserir questões selecionadas", Dock=DockStyle.Bottom, Height=40, DialogResult=DialogResult.OK };
-                        chooser.Controls.Add(list); chooser.Controls.Add(insert);
+                        var singleQuiz = new CheckBox { Text="Reunir as questões em um único slide de Quiz", Checked=true, Dock=DockStyle.Bottom, Height=32 };
+                        chooser.Controls.Add(list); chooser.Controls.Add(singleQuiz); chooser.Controls.Add(insert);
                         if (chooser.ShowDialog(this) != DialogResult.OK) return;
-                        foreach (int index in list.CheckedIndices) {
-                            var q = questions[index];
+                        var selected = list.CheckedIndices.Cast<int>().Select(i => questions[i]).ToList();
+                        if (selected.Count == 0) throw new FormatException("Selecione ao menos uma questão.");
+                        var groups = singleQuiz.Checked
+                            ? new List<List<XElement>> { selected }
+                            : selected.Select(q => new List<XElement> { q }).ToList();
+                        foreach (var group in groups) {
+                            var q = group[0];
                             InsertQuizSlide();
                             var entry = _shapePicker.SelectedItem as ShapeEntry;
                             if (entry == null) throw new Exception("Não foi possível criar o slide.");
@@ -120,6 +127,8 @@ namespace LasecSlideFlow.PowerPointAddin
                             var html = (string)q.Element("questiontext")?.Element("text") ?? "";
                             var text = System.Net.WebUtility.HtmlDecode(Regex.Replace(html,"<[^>]+>"," "));
                             var payload = new Dictionary<string,object> { ["schemaVersion"]=1, ["mode"]="local", ["type"]=(string)q.Attribute("type"), ["question"]=text, ["choices"]=answers.Select(a => (string)a.Element("text") ?? "").ToArray(), ["correctIndex"]=Math.Max(0, answers.FindIndex(a => (string)a.Attribute("fraction") == "100")), ["moodleXml"]=new XElement("quiz",new XElement(q)).ToString(), ["studentPassword"]=_studentPassword.Text, ["points"]=1, ["durationSeconds"]=30, ["showFeedback"]=true };
+                            payload["moodleXml"] = new XElement("quiz", group.Select(item => new XElement(item))).ToString();
+                            if (singleQuiz.Checked) { payload["question"] = System.IO.Path.GetFileNameWithoutExtension(picker.FileName); text = Convert.ToString(payload["question"]); }
                             entry.Shape.AlternativeText = Encode(payload, "");
                             entry.Shape.TextFrame.TextRange.Text = text;
                         }

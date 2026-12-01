@@ -31,6 +31,7 @@ class QuizSlideSurface extends StatefulWidget {
 }
 
 class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
+  int _previewIndex = 0;
   late bool _live = widget.initialLive;
   PptxQuizDefinition get definition => widget.definition;
   ValueChanged<PptxQuizDefinition> get onChanged => widget.onChanged;
@@ -38,7 +39,7 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
   VoidCallback get onPassword => widget.onPassword;
   VoidCallback get onMoodle => widget.onMoodle;
 
-  Future<void> _importQuestion() async {
+  Future<void> _importQuestion({bool wholeQuiz = false}) async {
     final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom, allowedExtensions: ['xml'], withData: true);
     if (picked == null || !mounted) return;
@@ -48,6 +49,20 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
         throw const FormatException('Não foi possível ler o arquivo.');
       }
       final questions = QuizSlideDocument.importXml(utf8.decode(bytes));
+      if (wholeQuiz) {
+        final imported = QuizSlideDocument.importQuestionnaire(
+            utf8.decode(bytes),
+            title: picked.files.single.name);
+        onChanged(definition.copyWith(
+            mode: 'local',
+            question: imported.question,
+            choices: imported.choices,
+            correctIndex: imported.correctIndex,
+            type: imported.type,
+            moodleXml: imported.moodleXml,
+            points: imported.points));
+        return;
+      }
       if (questions.isEmpty) {
         throw const FormatException('Nenhuma questão encontrada no arquivo.');
       }
@@ -92,8 +107,30 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
       if (questions.isEmpty || definition.question.isEmpty) {
         return const Text('Crie uma questão ou importe do Moodle.');
       }
-      return QuestionEngineWidget(
-          question: questions.first, mode: QuestionEngineMode.preview);
+      final index = _previewIndex.clamp(0, questions.length - 1);
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          IconButton(
+              tooltip: 'Questão anterior',
+              onPressed: index == 0
+                  ? null
+                  : () => setState(() => _previewIndex = index - 1),
+              icon: const Icon(Icons.chevron_left)),
+          Expanded(
+              child: Text('Questão ${index + 1} de ${questions.length}',
+                  textAlign: TextAlign.center)),
+          IconButton(
+              tooltip: 'Próxima questão',
+              onPressed: index == questions.length - 1
+                  ? null
+                  : () => setState(() => _previewIndex = index + 1),
+              icon: const Icon(Icons.chevron_right)),
+        ]),
+        QuestionEngineWidget(
+            key: ValueKey(index),
+            question: questions[index],
+            mode: QuestionEngineMode.preview),
+      ]);
     } catch (error) {
       return Text('Verifique a questão: $error');
     }
@@ -160,13 +197,18 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
                       const SizedBox(height: 12),
                       Wrap(spacing: 8, runSpacing: 8, children: [
                         OutlinedButton.icon(
-                            onPressed: _importQuestion,
+                            onPressed: () => _importQuestion(),
                             icon: const Icon(Icons.file_open_outlined),
                             label: const Text('Importar questão pronta')),
+                        OutlinedButton.icon(
+                            onPressed: () => _importQuestion(wholeQuiz: true),
+                            icon: const Icon(Icons.playlist_add),
+                            label:
+                                const Text('Importar questionário completo')),
                         FilledButton.icon(
                             onPressed: onConfigure,
                             icon: const Icon(Icons.edit),
-                            label: const Text('Questão e alternativas')),
+                            label: const Text('Gerenciar questões')),
                         OutlinedButton(
                             onPressed: onPassword,
                             child: const Text('Senha dos alunos')),

@@ -1,4 +1,4 @@
-import 'quiz_question_editor.dart';
+import 'quiz_question_bank.dart';
 import 'quiz_moodle_connection.dart';
 import 'quiz_slide_surface.dart';
 import 'dart:async';
@@ -918,7 +918,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
   }
 
   Future<void> _quizDialog(PresentationLayer layer) async {
-    final next = await editQuizQuestion(context, _definitionFor(layer));
+    final next = await editQuizQuestionBank(context, _definitionFor(layer));
     if (next == null || !mounted) return;
     _saveQuizDefinition(layer, next);
   }

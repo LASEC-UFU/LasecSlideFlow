@@ -35,6 +35,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
   late TextEditingController _feedback;
   late TextEditingController _tolerance;
   late TextEditingController _points;
+  late TextEditingController _name;
   final _answers = <TextEditingController>[];
   final _premises = <TextEditingController>[];
   final _correct = <bool>[];
@@ -50,6 +51,10 @@ class _QuestionEditorState extends State<_QuestionEditor> {
         .findElements('question')
         .first;
     _type = _question.getAttribute('type') ?? 'multichoice';
+    final originalName =
+        _question.getElement('name')?.getElement('text')?.innerText ?? '';
+    _name = TextEditingController(
+        text: originalName == 'Questão do slide' ? '' : originalName);
     final originalPoints = _question.getElement('defaultgrade')?.innerText;
     final numericPoints = double.tryParse(originalPoints ?? '');
     _points = TextEditingController(
@@ -141,6 +146,12 @@ class _QuestionEditorState extends State<_QuestionEditor> {
       }
       final q = _question.copy();
       q.setAttribute('type', _type);
+      final generatedName =
+          _prompt.text.replaceAll(RegExp(r'<[^>]+>'), ' ').trim();
+      final nameNode = q.getElement('name') ?? XmlElement(XmlName('name'));
+      if (nameNode.parent == null) q.children.insert(0, nameNode);
+      _replaceText(nameNode, 'text',
+          _name.text.trim().isEmpty ? generatedName : _name.text.trim());
       _replaceText(q, 'defaultgrade', '$points');
       _replaceText(q, 'questiontext', _prompt.text, formatted: true);
       _replaceText(q, 'generalfeedback', _feedback.text, formatted: true);
@@ -250,6 +261,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
     _feedback.dispose();
     _tolerance.dispose();
     _points.dispose();
+    _name.dispose();
     for (final c in [..._answers, ..._premises]) {
       c.dispose();
     }
@@ -263,6 +275,11 @@ class _QuestionEditorState extends State<_QuestionEditor> {
             width: 680,
             child: SingleChildScrollView(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(
+                  controller: _name,
+                  decoration: const InputDecoration(
+                      labelText: 'Nome da questão',
+                      helperText: 'Se ficar vazio, será usado o enunciado.')),
               DropdownButtonFormField<String>(
                 initialValue: _type,
                 decoration: const InputDecoration(labelText: 'Tipo de questão'),
