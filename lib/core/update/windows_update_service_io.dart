@@ -186,7 +186,16 @@ class WindowsUpdateService {
       p.join(installer.parent.path,
           'lasec_slide_flow_update_${DateTime.now().microsecondsSinceEpoch}.ps1'),
     );
-    await helper.writeAsString(_updaterScript());
+    final ready = File(
+      p.join(installer.parent.path,
+          'lasec_slide_flow_update_${DateTime.now().microsecondsSinceEpoch}.ready'),
+    );
+    await helper.writeAsBytes([
+      0xef,
+      0xbb,
+      0xbf,
+      ...utf8.encode(_updaterScript()),
+    ], flush: true);
     final powershell = p.join(
       Platform.environment['SystemRoot'] ?? r'C:\Windows',
       'System32',
@@ -194,10 +203,14 @@ class WindowsUpdateService {
       'v1.0',
       'powershell.exe',
     );
-    await Process.start(
+    final process = await Process.start(
       powershell,
       [
+        '-NoLogo',
         '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
         '-ExecutionPolicy',
         'Bypass',
         '-File',
@@ -210,8 +223,29 @@ class WindowsUpdateService {
         appPath,
         '-LogPath',
         logPath,
+        '-ReadyPath',
+        ready.path,
       ],
-      mode: ProcessStartMode.detached,
+      mode: ProcessStartMode.normal,
+    );
+    process.stdout.listen((_) {});
+    process.stderr.listen((_) {});
+    final deadline = DateTime.now().add(const Duration(seconds: 45));
+    while (DateTime.now().isBefore(deadline)) {
+      if (await ready.exists()) {
+        await ready.delete();
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    try {
+      Process.killPid(process.pid);
+    } on Object {
+      // O script pode ter encerrado durante a checagem.
+    }
+    throw FileSystemException(
+      'O Windows não confirmou o início da atualização. O aplicativo continuará aberto. Consulte $logPath.',
+      helper.path,
     );
   }
 
@@ -240,35 +274,55 @@ param(
   [int]$ProcessId,
   [string]$MsiPath,
   [string]$AppPath,
-  [string]$LogPath
+  [string]$LogPath,
+  [string]$ReadyPath
 )
-
+$ErrorActionPreference = 'Stop'
+$installSucceeded = $false
 function Write-UpdateLog([string]$Message) {
   Add-Content -LiteralPath $LogPath -Value "$(Get-Date -Format o) $Message" -Encoding UTF8
 }
-
+function Show-UpdateError([string]$Message) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show(
+      "$Message`r`n`r`nLog: $LogPath",
+      'Atualiza??o do LasecSlideFlow',
+      [System.Windows.Forms.MessageBoxButtons]::OK,
+      [System.Windows.Forms.MessageBoxIcon]::Error
+    ) | Out-Null
+  } catch { }
+}
 try {
-  Write-UpdateLog "Aguardando o aplicativo encerrar."
-  Wait-Process -Id $ProcessId -ErrorAction SilentlyContinue
-  if (-not (Test-Path -LiteralPath $MsiPath)) { throw "MSI não encontrado: $MsiPath" }
-  $arguments = '/i "' + $MsiPath + '" /passive /norestart /L*V "' + ($LogPath + '.msi.log') + '"'
-  $result = Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -Verb RunAs -Wait -PassThru
-  Write-UpdateLog "Windows Installer encerrou com código $($result.ExitCode)."
-  if ($result.ExitCode -ne 0 -and $result.ExitCode -ne 3010) {
-    throw "MSI falhou com o código $($result.ExitCode)."
+  [System.IO.File]::WriteAllText($ReadyPath, [DateTime]::UtcNow.ToString('o'))
+  Write-UpdateLog 'Auxiliar iniciado; aguardando o LasecSlideFlow encerrar.'
+  if (-not (Test-Path -LiteralPath $MsiPath)) { throw "MSI n?o encontrado: $MsiPath" }
+  while (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+    Start-Sleep -Milliseconds 400
   }
+  Write-UpdateLog 'Aplicativo encerrado; iniciando Windows Installer.'
+  $msiLog = [System.IO.Path]::ChangeExtension($LogPath, 'msi.log')
+  $arguments = '/i "' + $MsiPath + '" /passive /norestart /L*V "' + $msiLog + '"'
+  $result = Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+  Write-UpdateLog "Windows Installer terminou com c?digo $($result.ExitCode). Log MSI: $msiLog"
+  if ($result.ExitCode -ne 0 -and $result.ExitCode -ne 3010) {
+    throw "MSI falhou com o c?digo $($result.ExitCode)."
+  }
+  if (-not (Test-Path -LiteralPath $AppPath)) { throw "Execut?vel n?o encontrado ap?s atualizar: $AppPath" }
+  Write-UpdateLog 'Instala??o confirmada; reabrindo LasecSlideFlow.'
   Start-Process -FilePath $AppPath -WorkingDirectory (Split-Path -Parent $AppPath)
-  Remove-Item -LiteralPath $MsiPath -Force -ErrorAction SilentlyContinue
+  $installSucceeded = $true
 } catch {
-  Write-UpdateLog "ERRO: $($_.Exception.Message)"
-  Add-Type -AssemblyName PresentationFramework
-  [System.Windows.MessageBox]::Show(
-    "Não foi possível concluir a atualização do LasecSlideFlow. Consulte $LogPath.",
-    'LasecSlideFlow',
-    'OK',
-    'Error'
-  ) | Out-Null
+  $message = $_.Exception.Message
+  try { Write-UpdateLog "ERRO: $message`r`n$($_ | Out-String)" } catch { }
+  Show-UpdateError "N?o foi poss?vel concluir a atualiza??o. $message"
+  if (Test-Path -LiteralPath $AppPath) {
+    Start-Process -FilePath $AppPath -WorkingDirectory (Split-Path -Parent $AppPath)
+  }
 } finally {
+  if ($installSucceeded) {
+    Remove-Item -LiteralPath $MsiPath -Force -ErrorAction SilentlyContinue
+  }
   Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 }
 ''';

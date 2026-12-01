@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'dart:io' show exit;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'windows_update_service.dart';
 
@@ -143,7 +143,7 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
           }
         },
       );
-      await SystemNavigator.pop();
+      exit(0);
     } on Object catch (error) {
       if (mounted) setState(() => _error = '$error');
     }
