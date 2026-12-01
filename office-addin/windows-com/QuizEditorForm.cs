@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 namespace LasecSlideFlow.PowerPointAddin
 {
-    internal sealed class QuizEditorForm : Form
+    internal sealed partial class QuizEditorForm : Form
     {
         private const string MarkerLine = "{QUIZ}";
         private static readonly Regex MarkerRegex = new Regex(@"^\s*\{QUIZ(?:\s*[:;|][^{}]*)?\}\s*$",
@@ -38,7 +38,7 @@ namespace LasecSlideFlow.PowerPointAddin
         private readonly Label _selectedShape = new Label();
         private readonly ComboBox _shapePicker = new ComboBox();
         private readonly List<ShapeEntry> _shapes = new List<ShapeEntry>();
-        private readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        private readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
 
         internal QuizEditorForm(object powerPoint)
         {
@@ -78,6 +78,11 @@ namespace LasecSlideFlow.PowerPointAddin
             _shapePicker.DropDownStyle = ComboBoxStyle.DropDownList;
             _shapePicker.SelectedIndexChanged += (_, __) => LoadSelectedShape();
             quiz.Controls.Add(_shapePicker, 1, quiz.RowCount - 1);
+            AddLabel(quiz, "Tipo de quest?o");
+            _questionType.DropDownStyle = ComboBoxStyle.DropDownList;
+            _questionType.Items.AddRange(new object[] { "multichoice", "truefalse", "shortanswer", "numerical", "essay" });
+            _questionType.SelectedIndex = 0;
+            AddControl(quiz, _questionType);
             AddLabel(quiz, "Enunciado");
             _question.Multiline = true;
             _question.Height = 70;
@@ -147,6 +152,7 @@ namespace LasecSlideFlow.PowerPointAddin
             actions.Controls.Add(close);
             AddControl(quiz, actions);
 
+            BuildSourcesPage(tabs);
             BuildSessionPage(sessionPage);
         }
 
@@ -188,7 +194,7 @@ namespace LasecSlideFlow.PowerPointAddin
             _participants.Dock = DockStyle.Top;
             _participants.Height = 180;
             panel.Controls.Add(_participants);
-            panel.Controls.Add(new Label { Text = "PontuaÃ§Ã£o", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Padding = new Padding(0, 12, 0, 0) });
+            panel.Controls.Add(new Label { Text = "Pontuação", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Padding = new Padding(0, 12, 0, 0) });
             _scores.Dock = DockStyle.Top;
             _scores.Height = 150;
             panel.Controls.Add(_scores);
@@ -268,6 +274,12 @@ namespace LasecSlideFlow.PowerPointAddin
             {
                 var description = (string)entry.Shape.AlternativeText ?? "";
                 var payload = Decode(description);
+                _sourcePayload = payload;
+                _questionType.SelectedItem = GetString(payload, "type", "multichoice");
+                var readOnly = payload.ContainsKey("moodleXml") || GetString(payload,"mode") == "moodle";
+                _question.ReadOnly = readOnly;
+                _questionType.Enabled = !readOnly;
+                foreach (var choice in _choices) choice.ReadOnly = readOnly;
                 _question.Text = GetString(payload, "question");
                 var choices = payload.ContainsKey("choices") ? payload["choices"] as object[] : null;
                 for (var i = 0; i < _choices.Length; i++)
@@ -298,23 +310,29 @@ namespace LasecSlideFlow.PowerPointAddin
                     "LasecSlideFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            if (GetString(_sourcePayload, "mode") == "moodle" || _sourcePayload.ContainsKey("moodleXml"))
+            {
+                MessageBox.Show("Esta quest?o usa dados importados ou um v?nculo Moodle. Para preservar o tipo e as respostas, edite a origem e importe novamente.", "LasecSlideFlow");
+                return;
+            }
             if (string.IsNullOrWhiteSpace(_question.Text))
             {
                 MessageBox.Show("Escreva o enunciado do Quiz.", "LasecSlideFlow",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            if (_choices.Count(choice => !string.IsNullOrWhiteSpace(choice.Text)) < 2)
+            if ((_questionType.SelectedItem as string == "multichoice" || _questionType.SelectedItem as string == "truefalse") && _choices.Count(choice => !string.IsNullOrWhiteSpace(choice.Text)) < 2)
             {
                 MessageBox.Show("Preencha ao menos duas alternativas.", "LasecSlideFlow",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            var quiz = new Dictionary<string, object>
+            var quiz = new Dictionary<string, object>(_sourcePayload)
             {
                 ["schemaVersion"] = 1,
-                ["type"] = "multichoice",
+                ["type"] = _questionType.SelectedItem as string ?? "multichoice",
+                ["mode"] = "local",
                 ["question"] = _question.Text.Trim(),
                 ["choices"] = _choices.Select(choice => choice.Text.Trim()).ToArray(),
                 ["correctIndex"] = _correct.SelectedIndex < 0 ? 0 : _correct.SelectedIndex,
@@ -441,8 +459,7 @@ namespace LasecSlideFlow.PowerPointAddin
 
         private static void AddControl(TableLayoutPanel panel, Control control)
         {
-            var row = panel.RowCount++;
-            panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var row = panel.RowCount - 1;
             control.Margin = new Padding(3, 4, 3, 8);
             panel.Controls.Add(control, 1, row);
         }

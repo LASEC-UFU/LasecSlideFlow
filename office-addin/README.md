@@ -50,3 +50,12 @@ Para executar o painel web de desenvolvimento, use `npm install`, `npx office-ad
 ## Local service API
 
 The Desktop process hosts the local service; the PowerPoint add-in does not start a second application server. Its session tab reads `/api/health`, `/api/capabilities`, `/api/state`, `/api/students`, `/api/scores` and `/api/reset`. Desktop must be open and its presentation service running for those session controls; authoring Quiz metadata in the PPTX works independently.
+
+
+## Importa??o e Moodle no suplemento COM
+
+A aba Quiz oferece **Importar quest?es** (seletor de XML Moodle e sele??o das quest?es) e **Abrir Moodle** (autentica??o, cursos, question?rios e inser??o de v?nculo no slide). Credenciais e tokens permanecem somente na mem?ria do formul?rio.
+
+Cada quest?o XML selecionada insere um slide ap?s o atual. O campo `moodleXml` em `quiz_data` preserva a quest?o original, inclusive anexos embutidos. Quest?es importadas e v?nculos remotos ficam protegidos contra sobrescrita pelo formul?rio simplificado. Sua edi??o deve ser feita na origem e seguida de nova importa??o.
+
+Limita??es atuais: a preserva??o XML e a sele??o remota ainda precisam ser integradas ao motor de execu??o de slides; n?o equivalem a suporte completo ? apresenta??o e corre??o de todos os tipos Moodle. O editor local simplificado tamb?m n?o substitui o banco de quest?es Moodle. A sess?o local depende de um servidor Desktop ativo.

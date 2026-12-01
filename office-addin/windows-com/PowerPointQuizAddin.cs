@@ -34,13 +34,17 @@ namespace LasecSlideFlow.PowerPointAddin
   <ribbon>
     <tabs>
       <tab id=""LasecSlideFlow.QuizTab"" label=""Quiz"" insertAfterMso=""TabDeveloper"">
-        <group id=""LasecSlideFlow.QuizGroup"" label=""LasecSlideFlow""><button id=""LasecSlideFlow.Configure"" label=""Configurar Quiz"" size=""large"" imageMso=""QuestionMark"" onAction=""OnConfigure"" screentip=""Quiz no arquivo PPTX"" supertip=""Configure questões, alternativas, gabarito e opções locais neste slide.""/></group>
+        <group id=""LasecSlideFlow.QuizGroup"" label=""LasecSlideFlow""><button id=""LasecSlideFlow.Configure"" label=""Configurar Quiz"" size=""large"" imageMso=""QuestionMark"" onAction=""OnConfigure"" screentip=""Quiz no arquivo PPTX"" supertip=""Configure questões, alternativas, gabarito e opções locais neste slide.""/><button id=""LasecSlideFlow.Import"" label=""Importar quest?es"" size=""large"" imageMso=""FileOpen"" onAction=""OnImport""/><button id=""LasecSlideFlow.Moodle"" label=""Abrir Moodle"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnMoodle""/></group>
       </tab>
     </tabs>
   </ribbon>
 </customUI>";
 
         public void OnRibbonLoad(object ribbonUi) => _ribbon = ribbonUi;
+
+        public void OnImport(object control) { if (_application == null) return; using (var form = new QuizEditorForm(_application)) { form.Shown += (_, __) => form.OpenImport(); form.ShowDialog(); } }
+
+        public void OnMoodle(object control) { if (_application == null) return; using (var form = new QuizEditorForm(_application)) { form.OpenSources(); form.ShowDialog(); } }
 
         public void OnConfigure(object control)
         {
