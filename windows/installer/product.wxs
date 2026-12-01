@@ -54,7 +54,7 @@
         <RegistryValue Name="CommandLineSafe" Type="integer" Value="1" />
       </RegistryKey>
     </Component>
-    <Component Id="PowerPointQuizComAddin32" Directory="ProgramFilesFolder" Guid="{58B93264-48DF-4CF6-9975-974FB7D2C90D}" Win64="no">
+    <Component Id="PowerPointQuizComAddin32" Directory="TARGETDIR" Guid="{58B93264-48DF-4CF6-9975-974FB7D2C90D}" Win64="no">
       <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{AA0F9F94-22F9-4C11-9800-AF7AB45EE261}">
         <RegistryValue Type="string" Value="LasecSlideFlow PowerPoint Quiz Add-in" KeyPath="yes" />
         <RegistryKey Key="ProgID">
