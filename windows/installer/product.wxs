@@ -85,6 +85,7 @@
     <Component Id="LocalQuizServerFirewall" Directory="INSTALLFOLDER" Guid="{7F46149E-8ED0-42B5-87F2-04FB046D5A20}" Win64="yes">
       <RegistryValue Root="HKLM" Key="Software\LASEC-UFU\LasecSlideFlow" Name="FirewallRuleInstalled" Type="integer" Value="1" KeyPath="yes" />
       <fire:FirewallException Id="LasecSlideFlowQuizServerFirewall" Name="LasecSlideFlow - Quiz na rede local" Protocol="tcp" Port="8080" Scope="localSubnet" />
+      <fire:FirewallException Id="LasecSlideFlowEmbeddedQuizFirewall" Name="LasecSlideFlow - Quiz do PowerPoint" Protocol="tcp" Program="[INSTALLFOLDER]LasecSlideFlow.exe" Scope="localSubnet" />
     </Component>
     <Feature Id="Complete" Title="LasecSlideFlow" Level="1">
       <ComponentGroupRef Id="HarvestedFiles" />

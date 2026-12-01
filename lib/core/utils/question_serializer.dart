@@ -30,6 +30,7 @@ class QuestionSerializer {
     };
 
     if (q.generalFeedback.isNotEmpty) payload['feedback'] = q.generalFeedback;
+    if (q.grading.isNotEmpty) payload['grading'] = q.grading;
     if (q.rightAnswerHtml.isNotEmpty) payload['answer_html'] = q.rightAnswerHtml;
     if (q.imageUrls.isNotEmpty) payload['images'] = q.imageUrls;
     if (q.answerInputName != null && q.answerInputName!.trim().isNotEmpty) {
@@ -82,6 +83,7 @@ class QuestionSerializer {
       htmlText: htmlText,
       displayHtml: htmlText,
       type: type,
+      grading: _obj(j['grading']),
       generalFeedback: j['feedback'] as String? ?? '',
       rightAnswerHtml: j['answer_html'] as String? ?? '',
       inputBaseName: j['input'] as String? ?? '',

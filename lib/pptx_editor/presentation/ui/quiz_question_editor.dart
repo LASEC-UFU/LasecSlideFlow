@@ -1,0 +1,317 @@
+import 'package:flutter/material.dart';
+import 'package:xml/xml.dart';
+import '../../../core/utils/pptx_quiz_definition.dart';
+import '../../../core/utils/quiz_slide_document.dart';
+
+Future<PptxQuizDefinition?> editQuizQuestion(
+        BuildContext context, PptxQuizDefinition definition) =>
+    showDialog<PptxQuizDefinition>(
+        context: context,
+        builder: (_) => _QuestionEditor(definition: definition));
+
+class _QuestionEditor extends StatefulWidget {
+  final PptxQuizDefinition definition;
+  const _QuestionEditor({required this.definition});
+  @override
+  State<_QuestionEditor> createState() => _QuestionEditorState();
+}
+
+class _QuestionEditorState extends State<_QuestionEditor> {
+  static const types = {
+    'multichoice': 'Múltipla escolha',
+    'truefalse': 'Verdadeiro ou falso',
+    'shortanswer': 'Resposta curta',
+    'numerical': 'Resposta numérica',
+    'essay': 'Dissertativa',
+    'matching': 'Associação',
+    'ordering': 'Ordenação',
+    'gapselect': 'Selecionar palavras que faltam',
+  };
+  late XmlElement _question;
+  late String _type;
+  late TextEditingController _prompt;
+  late TextEditingController _feedback;
+  late TextEditingController _tolerance;
+  final _answers = <TextEditingController>[];
+  final _premises = <TextEditingController>[];
+  final _correct = <bool>[];
+  bool _single = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _question = XmlDocument.parse(QuizSlideDocument.toXml(widget.definition))
+        .rootElement
+        .findElements('question')
+        .first;
+    _type = _question.getAttribute('type') ?? 'multichoice';
+    _prompt = TextEditingController(
+        text: _question
+                .getElement('questiontext')
+                ?.getElement('text')
+                ?.innerText ??
+            widget.definition.question);
+    _feedback = TextEditingController(
+        text: _question
+                .getElement('generalfeedback')
+                ?.getElement('text')
+                ?.innerText ??
+            '');
+    _tolerance = TextEditingController(
+        text: _question
+                .findElements('answer')
+                .firstOrNull
+                ?.getElement('tolerance')
+                ?.innerText ??
+            '0');
+    _single = _question.getElement('single')?.innerText != 'false';
+    if (_type == 'matching') {
+      for (final pair in _question.findElements('subquestion')) {
+        _add(pair.getElement('answer')?.getElement('text')?.innerText ?? '',
+            false, pair.getElement('text')?.innerText ?? '');
+      }
+    } else {
+      for (final answer in _question
+          .findElements(_type == 'gapselect' ? 'selectoption' : 'answer')) {
+        _add(answer.getElement('text')?.innerText ?? '',
+            (double.tryParse(answer.getAttribute('fraction') ?? '') ?? 0) > 0);
+      }
+    }
+    if (_answers.isEmpty && _type != 'essay') {
+      if (_type == 'truefalse') {
+        _add('true', true);
+        _add('false', false);
+      } else {
+        _add('', true);
+        _add('', false);
+      }
+    }
+  }
+
+  void _add(String value, bool correct, [String premise = '']) {
+    _answers.add(TextEditingController(text: value));
+    _premises.add(TextEditingController(text: premise));
+    _correct.add(correct);
+  }
+
+  void _replaceText(XmlElement parent, String name, String text,
+      {bool formatted = false}) {
+    final element = parent.getElement(name) ?? XmlElement(XmlName(name));
+    if (element.parent == null) parent.children.add(element);
+    if (formatted) {
+      element.setAttribute('format', 'html');
+      element.children.clear();
+      element.children.add(XmlElement(XmlName('text'), [], [XmlText(text)]));
+    } else {
+      element.children.clear();
+      element.children.add(XmlText(text));
+    }
+  }
+
+  void _save() {
+    try {
+      if (_prompt.text.trim().isEmpty) {
+        throw const FormatException('Escreva o enunciado.');
+      }
+      final q = _question.copy();
+      q.setAttribute('type', _type);
+      _replaceText(q, 'questiontext', _prompt.text, formatted: true);
+      _replaceText(q, 'generalfeedback', _feedback.text, formatted: true);
+      if (types.containsKey(_type)) {
+        q.children.removeWhere((node) =>
+            node is XmlElement &&
+            const {'answer', 'subquestion', 'selectoption'}
+                .contains(node.name.local));
+        if (_type == 'multichoice') _replaceText(q, 'single', '$_single');
+        final filled = [
+          for (var i = 0; i < _answers.length; i++)
+            if (_answers[i].text.trim().isNotEmpty) i
+        ];
+        if (_type != 'essay' && filled.isEmpty) {
+          throw const FormatException('Adicione as respostas.');
+        }
+        if ((_type == 'multichoice' || _type == 'truefalse') &&
+            filled.length < 2) {
+          throw const FormatException('Preencha ao menos duas alternativas.');
+        }
+        final correctCount = filled.where((i) => _correct[i]).length;
+        if (const {'multichoice', 'truefalse', 'shortanswer', 'numerical'}
+                .contains(_type) &&
+            correctCount == 0) {
+          throw const FormatException('Marque ao menos uma resposta correta.');
+        }
+        for (final i in filled) {
+          final answer = XmlElement(XmlName(_type == 'matching'
+              ? 'subquestion'
+              : _type == 'gapselect'
+                  ? 'selectoption'
+                  : 'answer'));
+          if (_type == 'matching') {
+            _replaceText(answer, 'text', _premises[i].text);
+            final value = XmlElement(XmlName('answer'));
+            _replaceText(value, 'text', _answers[i].text);
+            answer.children.add(value);
+          } else {
+            answer.setAttribute(
+                'fraction',
+                _correct[i]
+                    ? '${_single || _type != 'multichoice' ? 100 : 100 / correctCount}'
+                    : '0');
+            _replaceText(answer, 'text', _answers[i].text);
+            if (_type == 'numerical') {
+              if (double.tryParse(_answers[i].text.replaceAll(',', '.')) ==
+                  null) {
+                throw const FormatException(
+                    'Use números nas respostas numéricas.');
+              }
+              final tolerance =
+                  double.tryParse(_tolerance.text.replaceAll(',', '.'));
+              if (tolerance == null || tolerance < 0) {
+                throw const FormatException(
+                    'A tolerância deve ser um número positivo ou zero.');
+              }
+              _replaceText(answer, 'tolerance', '$tolerance');
+            }
+            if (_type == 'gapselect') _replaceText(answer, 'group', '1');
+          }
+          q.children.add(answer);
+        }
+      }
+      final xml = '<quiz>${q.toXmlString()}</quiz>';
+      final result = QuizSlideDocument.importXml(xml).single;
+      Navigator.pop(
+          context,
+          widget.definition.copyWith(
+            question: result.question,
+            choices: result.choices,
+            correctIndex: result.correctIndex,
+            type: result.type,
+            moodleXml: xml,
+          ));
+    } catch (error) {
+      setState(() => _error = '$error');
+    }
+  }
+
+  @override
+  void dispose() {
+    _prompt.dispose();
+    _feedback.dispose();
+    _tolerance.dispose();
+    for (final c in [..._answers, ..._premises]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Editar questão local'),
+        content: SizedBox(
+            width: 680,
+            child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+              DropdownButtonFormField<String>(
+                initialValue: _type,
+                decoration: const InputDecoration(labelText: 'Tipo de questão'),
+                items: [
+                  for (final entry in types.entries)
+                    DropdownMenuItem(
+                        value: entry.key, child: Text(entry.value)),
+                  if (!types.containsKey(_type))
+                    DropdownMenuItem(
+                        value: _type, child: Text('Tipo importado: $_type'))
+                ],
+                onChanged: widget.definition.moodleXml.isNotEmpty
+                    ? null
+                    : (type) => setState(() => _type = type!),
+              ),
+              TextField(
+                  controller: _prompt,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                      labelText: 'Enunciado',
+                      helperText: 'Texto e HTML do Moodle são preservados.')),
+              if (_type == 'multichoice')
+                SwitchListTile(
+                    title: const Text('Uma única resposta correta'),
+                    value: _single,
+                    onChanged: (v) => setState(() => _single = v)),
+              if (_type == 'gapselect')
+                const Text(
+                    'Use [[1]], [[2]]… no enunciado. As primeiras opções correspondem às lacunas, na mesma ordem.'),
+              if (types.containsKey(_type) && _type != 'essay') ...[
+                for (var i = 0; i < _answers.length; i++)
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (const {
+                      'multichoice',
+                      'truefalse',
+                      'shortanswer',
+                      'numerical'
+                    }.contains(_type))
+                      Checkbox(
+                          value: _correct[i],
+                          onChanged: (v) => setState(() {
+                                if (_single &&
+                                    (_type == 'multichoice' ||
+                                        _type == 'truefalse')) {
+                                  for (var j = 0; j < _correct.length; j++) {
+                                    _correct[j] = false;
+                                  }
+                                }
+                                _correct[i] = v ?? false;
+                              })),
+                    if (_type == 'matching')
+                      Expanded(
+                          child: TextField(
+                              controller: _premises[i],
+                              decoration: InputDecoration(
+                                  labelText: 'Premissa ${i + 1}'))),
+                    Expanded(
+                        child: TextField(
+                            controller: _answers[i],
+                            decoration: InputDecoration(
+                                labelText: _type == 'matching'
+                                    ? 'Correspondência'
+                                    : 'Resposta ${i + 1}'))),
+                    IconButton(
+                        tooltip: 'Remover resposta',
+                        onPressed: () => setState(() {
+                              _answers.removeAt(i).dispose();
+                              _premises.removeAt(i).dispose();
+                              _correct.removeAt(i);
+                            }),
+                        icon: const Icon(Icons.remove_circle_outline)),
+                  ]),
+                TextButton.icon(
+                    onPressed: () => setState(() => _add('', false)),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Adicionar resposta')),
+              ],
+              if (_type == 'numerical')
+                TextField(
+                    controller: _tolerance,
+                    decoration: const InputDecoration(
+                        labelText: 'Tolerância numérica (±)')),
+              if (!types.containsKey(_type))
+                const Text(
+                    'As opções específicas deste tipo importado são preservadas. Edite essas opções no Moodle e importe novamente.'),
+              TextField(
+                  controller: _feedback,
+                  maxLines: 3,
+                  decoration:
+                      const InputDecoration(labelText: 'Feedback geral')),
+              if (_error != null)
+                Text(_error!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+            ]))),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar')),
+          FilledButton(onPressed: _save, child: const Text('Salvar questão'))
+        ],
+      );
+}

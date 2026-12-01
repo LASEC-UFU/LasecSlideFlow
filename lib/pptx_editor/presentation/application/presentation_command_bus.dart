@@ -1,3 +1,5 @@
+import '../../../core/utils/pptx_quiz_definition.dart';
+import '../../../core/utils/pptx_quiz_marker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color, RelativeRect;
 import 'dart:convert';
@@ -210,12 +212,83 @@ class PresentationCommandBus extends ChangeNotifier {
       );
       return d.withSlides(slides);
     }
+    if (c.name == 'quiz.insert') {
+      final marker = _string(a, 'marker');
+      if (PptxQuizMarker.parse(marker) == null) {
+        throw const CommandFailure(
+            'invalid_input', 'Configura??o de Quiz inv?lida.');
+      }
+      final definition = PptxQuizDefinition.fromMarker(marker);
+      final index = a['index'];
+      if (index is! int || index < 0 || index > slides.length) {
+        throw const CommandFailure(
+            'invalid_input', 'Posi??o de slide inv?lida.');
+      }
+      final slideId = _id(d);
+      final elementId = '$slideId-quiz';
+      slides.insert(
+          index,
+          PresentationSlide(
+            id: slideId,
+            source: const SlideData(index: -1, elements: []),
+            layers: [
+              PresentationLayer(
+                id: elementId,
+                x: 40,
+                y: 40,
+                width: math.max(1, d.source.canvasWidth - 80),
+                height: math.max(1, d.source.canvasHeight - 80),
+                content: ShapeElement(
+                  xEmu: 0,
+                  yEmu: 0,
+                  cxEmu: 1,
+                  cyEmu: 1,
+                  zOrder: 0,
+                  altText: marker,
+                  bodyProps: const TextBodyProperties(),
+                  paragraphs: [
+                    TextParagraph(props: const ParagraphProperties(), runs: [
+                      TextRun(
+                        text: definition.question.isEmpty
+                            ? 'Quiz — configure as questões na aba Quiz'
+                            : definition.question,
+                        props: const RunProperties(fontSizePt: 28),
+                      )
+                    ])
+                  ],
+                ),
+              )
+            ],
+          ));
+      return d.withSlides(slides);
+    }
     final slideId = _string(a, 'slideId');
     final si = slides.indexWhere((s) => s.id == slideId);
     if (si < 0) {
       throw const CommandFailure('not_found', 'Slide não encontrado.');
     }
     final slide = slides[si];
+    if (c.name == 'quiz.configure') {
+      final quiz = slide.layers.where((layer) {
+        final description = switch (layer.content) {
+          ShapeElement(:final altText) => altText,
+          ImageElement(:final altText) => altText,
+          _ => null,
+        };
+        return PptxQuizMarker.parse(description ?? '') != null;
+      }).firstOrNull;
+      if (quiz == null) {
+        throw const CommandFailure('not_found', 'Este slide n?o cont?m Quiz.');
+      }
+      return _apply(
+          d,
+          PresentationCommand('element.setQuizMarker', {
+            'slideId': slideId,
+            'elementId': quiz.id,
+            'marker': _string(a, 'marker'),
+          }));
+    }
+
     if (c.name == 'slide.setBackground') {
       final color = _color(a, 'color');
       slides[si] = slide.copyWith(
@@ -818,7 +891,9 @@ class PresentationCommandBus extends ChangeNotifier {
             zOrder: layers.length,
             imageBytes: bytes,
             mimeType: mimeType,
-            altText: _string(a, 'description', allowEmpty: true),
+            altText: a.containsKey('description')
+                ? _string(a, 'description', allowEmpty: true)
+                : null,
           );
         } on FormatException {
           throw const CommandFailure(
@@ -857,6 +932,9 @@ class PresentationCommandBus extends ChangeNotifier {
             cyEmu: 1,
             zOrder: layers.length,
             bodyProps: const TextBodyProperties(),
+            altText: a.containsKey('description')
+                ? _string(a, 'description', allowEmpty: true)
+                : null,
             paragraphs: [
               TextParagraph(
                 runs: [

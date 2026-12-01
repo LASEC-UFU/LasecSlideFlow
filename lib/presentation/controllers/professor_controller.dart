@@ -1,3 +1,5 @@
+import '../../core/utils/quiz_slide_document.dart';
+import '../../core/utils/pptx_quiz_definition.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -67,14 +69,23 @@ class ProfessorController extends ChangeNotifier {
   int get selectedQuestionIndex => _selectedQuestionIndex;
   bool get showQuestionThumbnails =>
       navigationMode == QuestionNavigationMode.list || _showQuestionThumbnails;
-  bool get isListNavigation => navigationMode == QuestionNavigationMode.list;
+  bool get isListNavigation => !isSingleQuestionNavigation;
   bool get isSingleQuestionNavigation =>
-      navigationMode == QuestionNavigationMode.single;
+      _activeSlideDocument != null || navigationMode == QuestionNavigationMode.single;
   bool get supportsImport => _quizRepo.supportsImport;
   bool get supportsDelete => _quizRepo.supportsDelete;
   int? get revealQuestionSlot => _revealQuestionSlot;
   String get serverUrl => _server.serverUrl;
   bool get serverRunning => _server.isRunning;
+  bool get supportsManualReview => _quizRepo is IManualQuizReviewRepository;
+  Future<List<Map<String, dynamic>>> pendingReviews() => supportsManualReview
+      ? (_quizRepo as IManualQuizReviewRepository).pendingReviews() : Future.value([]);
+  Future<void> gradeReview(int answerId, int score) async {
+    await (_quizRepo as IManualQuizReviewRepository).gradeReview(answerId, score);
+    await _refreshScores();
+  }
+  QuizSyncServer get syncServer => _server;
+  void restoreServerCallbacks() => _bindServerCallbacks();
 
   // ── Inicialização ─────────────────────────────────────────────────────────
 
@@ -110,7 +121,12 @@ class ProfessorController extends ChangeNotifier {
   }
 
   void _bindServerCallbacks() {
-    _server.onLogin = onStudentLogin;
+    _server.onLogin = (name, password) async {
+      final result = await onStudentLogin?.call(name, password);
+      _students = await _quizRepo.loadStudents();
+      notifyListeners();
+      return result;
+    };
     _server.onGetState = () => _stateService.quizState;
     _server.onGetQuestion = (slot) {
       final q = _selectedQuiz?.questions;
@@ -155,6 +171,35 @@ class ProfessorController extends ChangeNotifier {
     } finally {
       _setLoading(false);
     }
+  }
+
+  String? _activeSlideDocument;
+
+  /// Load exactly the questions embedded in this slide into the shared server.
+  Future<void> activateSlideQuiz(PptxQuizDefinition definition) async {
+    final signature = QuizSlideDocument.toXml(definition);
+    _selectedDuration = definition.durationSeconds;
+    _startTimerOnFirstResponse = definition.startOnFirstResponse;
+    if (_activeSlideDocument == signature && _selectedQuiz != null) {
+      notifyListeners();
+      return;
+    }
+    final questions = QuizSlideDocument.questions(definition);
+    if (questions.isEmpty) {
+      throw const FormatException('O slide n?o cont?m quest?es.');
+    }
+    final quiz = await _quizRepo.saveQuiz(
+      definition.question.trim().isEmpty
+          ? 'Quiz do slide'
+          : definition.question,
+      questions,
+    );
+    await selectQuiz(quiz);
+    if (_error != null) throw StateError(_error!);
+    _selectedDuration = definition.durationSeconds;
+    _startTimerOnFirstResponse = definition.startOnFirstResponse;
+    _activeSlideDocument = signature;
+    notifyListeners();
   }
 
   Future<void> deleteQuiz(int quizId) async {

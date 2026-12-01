@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:html/parser.dart' as html;
 
 import '../../core/config/quiz_runtime_config.dart';
 import '../../core/services/quiz_state_service.dart';
@@ -16,7 +17,15 @@ import '../../domain/repositories/i_quiz_runtime_repository.dart';
 /// Repositório local de quiz – SharedPreferences como fonte de verdade,
 /// compatível com o modelo de banco do Gestor-UFU.
 /// Usado pelo [ProfessorController] e pelo [StudentController].
-class LocalQuizRepository implements IQuizRuntimeRepository {
+class LocalQuizRepository implements IQuizRuntimeRepository, IManualQuizReviewRepository {
+  @override
+  Future<List<Map<String, dynamic>>> pendingReviews() async =>
+      _sessionId == null ? [] : _db.pendingReviews(_sessionId!);
+  @override
+  Future<void> gradeReview(int answerId, int score) async {
+    if (_sessionId == null) throw StateError('Nenhuma sessão aberta.');
+    await _db.gradeReview(_sessionId!, answerId, score);
+  }
   final LocalDatasource _db;
   final QuizStateService _stateService;
 
@@ -154,6 +163,7 @@ class LocalQuizRepository implements IQuizRuntimeRepository {
       isCorrect: correct,
       score: correct ? score : 0,
       answeredAt: DateTime.now(),
+      pendingReview: question.isEssay,
     ));
     return correct;
   }
@@ -167,10 +177,20 @@ class LocalQuizRepository implements IQuizRuntimeRepository {
     final studentName = body['studentName'] as String? ?? 'Desconhecido';
     final slot = (body['questionSlot'] as num?)?.toInt() ?? 0;
     final roundId = body['roundId'] as String? ?? '';
-    final isCorrect = body['isCorrect'] as bool? ?? false;
-    final score = (body['score'] as num?)?.toInt() ?? 0;
     final rawA = (body['answers'] as Map?) ?? {};
     final answers = rawA.map((k, v) => MapEntry(k.toString(), v.toString()));
+    final state = _stateService.quizState;
+    final question = _stateService.currentQuestion;
+    if (state.status != QuizStatus.active ||
+        state.roundId != roundId ||
+        question == null ||
+        question.slot != slot ||
+        (state.endsAt != null && DateTime.now().isAfter(state.endsAt!))) {
+      throw StateError('A questão não está aberta para respostas.');
+    }
+    final isCorrect = LocalQuestionGrader.grade(question, answers);
+    final score =
+        isCorrect ? ((question.grading['points'] as num?)?.round() ?? 1) : 0;
     if (await _db.hasStudentAnswered(sid, studentId, slot, roundId)) return;
     await _db.saveAnswer(AnswerRecordEntity(
       id: 0,
@@ -183,6 +203,7 @@ class LocalQuizRepository implements IQuizRuntimeRepository {
       isCorrect: isCorrect,
       score: score,
       answeredAt: DateTime.now(),
+      pendingReview: question.isEssay,
     ));
   }
 
@@ -196,6 +217,23 @@ class LocalQuestionGrader {
     if (answers.isEmpty) return false;
 
     if (q.isMultiChoice) {
+      if (q.grading['multiple'] == true) {
+        final rules = (q.grading['answers'] as List? ?? []).cast<Map>();
+        if (rules.isEmpty) return false;
+        final controls =
+            q.answerControls.where((c) => c.isMultipleChoice).toList();
+        for (var i = 0; i < rules.length; i++) {
+          final name = i < controls.length
+              ? controls[i].name
+              : q.inputBaseName
+                  .replaceFirst(RegExp(r'_(answer|choice\d+)$'), '_choice$i');
+          final selected = answers[name] == '1';
+          if (selected != ((rules[i]['fraction'] as num? ?? 0) > 0)) {
+            return false;
+          }
+        }
+        return true;
+      }
       final selected = answers[q.inputBaseName];
       if (selected == null) return false;
       try {
@@ -214,6 +252,10 @@ class LocalQuestionGrader {
     }
 
     if (q.isGapSelect || q.isDdwtos) {
+      final expected = q.grading['gapAnswers'] as Map?;
+      if (expected != null && expected.isNotEmpty) {
+        return expected.entries.every((entry) => answers[entry.key] == entry.value);
+      }
       final gap = q.gapInputData;
       if (gap == null) return false;
       for (var i = 1; i <= gap.gapCount; i++) {
@@ -232,15 +274,43 @@ class LocalQuestionGrader {
 
     if (q.isNumerical || q.isShortAnswer) {
       final inputName = q.answerInputName ?? q.inputBaseName;
-      final typed = (answers[inputName] ?? '').trim().toLowerCase();
+      final typed = (answers[inputName] ?? '').trim();
       if (typed.isEmpty) return false;
-      return q.choices
-          .any((c) => c.isCorrect && c.text.trim().toLowerCase() == typed);
+      final rules = (q.grading['answers'] as List? ?? []).cast<Map>();
+      for (final rule in rules) {
+        if ((rule['fraction'] as num? ?? 0) <= 0) continue;
+        final expected = html.parseFragment('${rule['text'] ?? ''}').text ?? '';
+        if (q.isNumerical) {
+          final actual = double.tryParse(typed.replaceAll(',', '.'));
+          final target = double.tryParse(expected.trim().replaceAll(',', '.'));
+          final tolerance = (rule['tolerance'] as num?)?.toDouble() ?? 0;
+          if (actual != null &&
+              target != null &&
+              (actual - target).abs() <= tolerance + 1e-12) {
+            return true;
+          }
+        } else {
+          final pattern =
+              '^${expected.split('*').map(RegExp.escape).join('.*')}\$';
+          if (RegExp(pattern, caseSensitive: q.grading['caseSensitive'] == true)
+              .hasMatch(typed)) {
+            return true;
+          }
+        }
+      }
+      return q.choices.any((c) =>
+          c.isCorrect && c.text.trim().toLowerCase() == typed.toLowerCase());
+    }
+
+    if (q.isOrdering) {
+      final controls = q.answerControls.where((c) => c.isSelect).toList();
+      return controls.isNotEmpty &&
+          controls.indexed
+              .every((entry) => answers[entry.$2.name] == '${entry.$1 + 1}');
     }
 
     if (q.isEssay) {
-      final inputName = q.answerInputName ?? q.inputBaseName;
-      return answers[inputName]?.trim().isNotEmpty ?? false;
+      return false; // A teacher assigns the score during manual review.
     }
 
     return false;

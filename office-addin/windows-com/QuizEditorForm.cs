@@ -242,7 +242,7 @@ namespace LasecSlideFlow.PowerPointAddin
             }
         }
 
-        private void InsertQuizSlide()
+        internal void InsertQuizSlide()
         {
             try
             {
@@ -253,6 +253,12 @@ namespace LasecSlideFlow.PowerPointAddin
                 dynamic slide = presentation.Slides.Add(index, 12); // ppLayoutBlank
                 dynamic shape = slide.Shapes.AddTextbox(1, 50, 60, 850, 560);
                 shape.Name = "LasecSlideFlow Quiz";
+                shape.AlternativeText = Encode(new Dictionary<string, object> {
+                    ["schemaVersion"] = 1, ["type"] = "multichoice", ["mode"] = "local",
+                    ["question"] = "", ["choices"] = new string[] { "", "", "", "" },
+                    ["studentPassword"] = "123456", ["durationSeconds"] = 30,
+                    ["startOnFirstResponse"] = true,
+                }, "");
                 shape.TextFrame.TextRange.Text = "Novo Quiz\r\n\r\nConfigure a pergunta pela aba Quiz.";
                 shape.TextFrame.TextRange.Font.Size = 28;
                 window.View.GotoSlide(index);

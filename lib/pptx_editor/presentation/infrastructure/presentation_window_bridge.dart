@@ -69,12 +69,14 @@ class PresentationWindowBridge {
     required String presentationId,
     required String displayId,
     required Rect displayBounds,
+    String quizServerUrl = '',
   }) async {
     final controller = await WindowController.create(
       WindowConfiguration(
         arguments: jsonEncode({
           'role': 'publicPresentation',
           'presentationId': presentationId,
+          'quizServerUrl': quizServerUrl,
           'displayId': displayId,
           'bounds': [
             displayBounds.left,

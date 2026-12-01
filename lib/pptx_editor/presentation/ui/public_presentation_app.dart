@@ -20,11 +20,13 @@ class PublicPresentationApp extends StatefulWidget {
     required this.presentationId,
     required this.displayId,
     required this.displayBounds,
+    this.quizServerUrl = '',
   });
 
   final String presentationId;
   final String displayId;
   final Rect displayBounds;
+  final String quizServerUrl;
 
   @override
   State<PublicPresentationApp> createState() => _PublicPresentationAppState();
@@ -144,6 +146,7 @@ class _PublicPresentationAppState extends State<PublicPresentationApp>
         debugShowCheckedModeBanner: false,
         home: DocumentPlayer(
           document: session.document,
+          quizServerUrl: widget.quizServerUrl,
           session: session,
           audienceMode: true,
           onExit: () => _endPresentation(),

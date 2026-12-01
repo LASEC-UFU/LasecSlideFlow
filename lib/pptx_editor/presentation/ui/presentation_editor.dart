@@ -1,3 +1,6 @@
+import 'quiz_question_editor.dart';
+import 'quiz_moodle_connection.dart';
+import 'quiz_slide_surface.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:convert';
@@ -36,6 +39,7 @@ import '../infrastructure/presentation_window_bridge.dart';
 import '../infrastructure/public_display_placement.dart';
 import '../domain/presentation_session.dart';
 import '../../../presentation/controllers/auth_controller.dart';
+import '../../../presentation/controllers/professor_controller.dart';
 
 /// First editor increment: in-memory editing over the rich imported model.
 class PresentationEditor extends StatefulWidget {
@@ -60,8 +64,9 @@ class PresentationEditor extends StatefulWidget {
 
 class _PresentationEditorState extends State<PresentationEditor> {
   PresentationCommandBus get bus => widget.bus;
-  late final tools = PresentationTools(bus, originalPptx: widget.originalPptx,
-      onBeforeSourceChanged: () {
+  late final tools = PresentationTools(bus,
+      originalPptx: widget.originalPptx,
+      onRuntimeCommand: _quizRuntimeCommand, onBeforeSourceChanged: () {
     widget.autosave?.flush();
   }, onSourceChanged: (original) {
     if (!mounted) return;
@@ -73,6 +78,71 @@ class _PresentationEditorState extends State<PresentationEditor> {
     });
   });
   late Uint8List? _originalPptx = widget.originalPptx;
+
+  Future<Map<String, Object?>> _quizRuntimeCommand(
+      String name, Map<String, Object?> input) async {
+    final prof = context.read<ProfessorController>();
+    switch (name) {
+      case 'quiz.openSession':
+        final slide = bus.document.slides
+            .where((s) => s.id == input['slideId'])
+            .firstOrNull;
+        final layer = _quizLayer(slide);
+        if (layer == null) throw StateError('Este slide não contém Quiz.');
+        final definition = _definitionFor(layer);
+        await prof.activateSlideQuiz(definition);
+      case 'quiz.releaseQuestion':
+        final index = input['index'] as int;
+        if (index < 0 || index >= prof.questions.length) {
+          throw RangeError.index(index, prof.questions);
+        }
+        await prof.releaseQuestion(prof.questions[index]);
+      case 'quiz.closeQuestion':
+        await prof.stopQuestion();
+      case 'quiz.resetSession':
+        await prof.resetQuiz();
+      case 'quiz.finishSession':
+        await prof.finishQuiz();
+      case 'quiz.getPendingReviews':
+        return {'ok': true, 'answers': await prof.pendingReviews()};
+      case 'quiz.gradeAnswer':
+        await prof.gradeReview(input['answerId'] as int, input['score'] as int);
+      case 'quiz.setStudentPassword':
+        final password = (input['password'] as String).trim();
+        if (password.length < 6) {
+          throw const FormatException('Use ao menos seis caracteres.');
+        }
+        final auth = context.read<AuthController>();
+        await auth
+            .saveSettings(auth.settings.copyWith(studentPassword: password));
+        final commands = <PresentationCommand>[];
+        for (final slide in bus.document.slides) {
+          final layer = _quizLayer(slide);
+          if (layer != null) {
+            commands.add(PresentationCommand('quiz.configure', {
+              'slideId': slide.id,
+              'marker': _definitionFor(layer)
+                  .copyWith(studentPassword: password)
+                  .toMarker(),
+            }));
+          }
+        }
+        bus.executeBatch(commands, origin: CommandOrigin.agent);
+    }
+    return {
+      'ok': true,
+      'status': prof.quizState.status.name,
+      'questionCount': prof.questions.length,
+      'currentSlot': prof.quizState.currentSlot,
+      'serverUrl': prof.serverUrl,
+      'serverRunning': prof.serverRunning,
+      'participants': [
+        for (final student in prof.students)
+          {'id': student.id, 'name': student.name}
+      ],
+    };
+  }
+
   late String _sourceName = widget.sourceName;
   String? _preferredAudienceDisplayId;
   Offset? _dragStart;
@@ -172,7 +242,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(
-          exporting ? 'Projeto JSON Â· cÃ³pia portÃ¡til' : 'Abrir projeto JSON',
+          exporting ? 'Projeto JSON · cópia portátil' : 'Abrir projeto JSON',
         ),
         content: SizedBox(
           width: 640,
@@ -181,7 +251,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
             readOnly: exporting,
             maxLines: 12,
             decoration: const InputDecoration(
-              hintText: 'Cole o conteÃºdo do projeto JSON',
+              hintText: 'Cole o conteúdo do projeto JSON',
             ),
           ),
         ),
@@ -236,7 +306,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       if (!mounted || selected == null) return;
       final file = selected.files.single;
       final bytes = file.bytes;
-      if (bytes == null) throw StateError('NÃ£o foi possÃ­vel ler o arquivo.');
+      if (bytes == null) throw StateError('Não foi possível ler o arquivo.');
       final ext = file.extension?.toLowerCase();
       final result = tools.call(
         ext == 'pptx'
@@ -264,7 +334,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         await showDialog<void>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('Avisos de importaÃ§Ã£o'),
+            title: const Text('Avisos de importação'),
             content: SingleChildScrollView(
               child: SelectableText(warnings.join('\n')),
             ),
@@ -288,7 +358,11 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Future<void> _studentPasswordDialog() async {
     final auth = context.read<AuthController>();
-    final password = TextEditingController(text: auth.settings.studentPassword);
+    final activeQuiz = _quizLayer(bus.currentSlide);
+    final activePassword = activeQuiz == null
+        ? auth.settings.studentPassword
+        : _definitionFor(activeQuiz).studentPassword;
+    final password = TextEditingController(text: activePassword);
     var error = '';
     await showDialog<void>(
       context: context,
@@ -337,6 +411,26 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 }
                 await auth.saveSettings(
                     auth.settings.copyWith(studentPassword: value));
+                for (final slide in bus.document.slides) {
+                  for (final layer in slide.layers) {
+                    final definition = _quizLayerForLayer(layer);
+                    if (definition == null) continue;
+                    final updated =
+                        _definitionFor(layer).copyWith(studentPassword: value);
+                    final existingDescription = switch (layer.content) {
+                      ShapeElement(:final altText) => altText ?? '',
+                      ImageElement(:final altText) => altText ?? '',
+                      _ => '',
+                    };
+                    _call('element.setQuizMarker', {
+                      'slideId': slide.id,
+                      'elementId': layer.id,
+                      'marker': updated.toMarker(
+                        existingDescription: existingDescription,
+                      ),
+                    });
+                  }
+                }
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -367,7 +461,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       final bytes = file.bytes;
       if (bytes == null) return;
       final image = img.decodeImage(bytes);
-      if (image == null) throw const FormatException('Imagem invÃ¡lida.');
+      if (image == null) throw const FormatException('Imagem inválida.');
       final width = math.min(600.0, bus.document.source.canvasWidth * 0.6);
       _call('image.create', {
         'slideId': slideId,
@@ -473,7 +567,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
-          title: const Text('TransiÃ§Ã£o do slide'),
+          title: const Text('Transição do slide'),
           content: SizedBox(
             width: 360,
             child: Column(
@@ -495,11 +589,10 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 TextField(
                   controller: duration,
                   keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'DuraÃ§Ã£o (ms)'),
+                  decoration: const InputDecoration(labelText: 'Duração (ms)'),
                 ),
                 SwitchListTile(
-                  title: const Text('AvanÃ§ar ao clicar'),
+                  title: const Text('Avançar ao clicar'),
                   value: advanceOnClick,
                   onChanged: (value) => update(() => advanceOnClick = value),
                 ),
@@ -507,7 +600,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   controller: advanceAfter,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                      labelText: 'AvanÃ§ar automaticamente apÃ³s (ms)'),
+                      labelText: 'Avançar automaticamente após (ms)'),
                 ),
               ],
             ),
@@ -579,7 +672,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         return;
       }
       final path = await FilePicker.platform.saveFile(
-        dialogTitle: 'Salvar apresentaÃ§Ã£o',
+        dialogTitle: 'Salvar apresentação',
         fileName: 'apresentacao.presentation',
         type: FileType.custom,
         allowedExtensions: ['presentation'],
@@ -601,8 +694,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
           bus.currentSlide!.layers.firstWhere((e) => e.id == cue.elementId),
           existing: cue,
         ),
-        title: Text('${index + 1}. ${cue.effect.name} Â· ${cue.trigger.name}'),
-        subtitle: Text('${cue.duration}s + ${cue.delay}s Â· ${cue.elementId}'),
+        title: Text('${index + 1}. ${cue.effect.name} · ${cue.trigger.name}'),
+        subtitle: Text('${cue.duration}s + ${cue.delay}s · ${cue.elementId}'),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -618,7 +711,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               icon: const Icon(Icons.arrow_upward),
             ),
             IconButton(
-              tooltip: 'Remover animaÃ§Ã£o',
+              tooltip: 'Remover animação',
               onPressed: () => _call('animation.remove', {
                 'slideId': bus.currentSlideId,
                 'animationId': cue.id,
@@ -655,7 +748,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
           title: Text(
-            existing == null ? 'Adicionar animaÃ§Ã£o' : 'Editar animaÃ§Ã£o',
+            existing == null ? 'Adicionar animação' : 'Editar animação',
           ),
           content: SizedBox(
             width: 360,
@@ -684,7 +777,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 ),
                 TextField(
                   controller: duration,
-                  decoration: const InputDecoration(labelText: 'DuraÃ§Ã£o (s)'),
+                  decoration: const InputDecoration(labelText: 'Duração (s)'),
                 ),
                 TextField(
                   controller: delay,
@@ -700,11 +793,11 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   const Padding(
                     padding: EdgeInsets.only(top: 12),
                     child: Text(
-                      'AnimaÃ§Ã£o importada: atraso e objeto alvo podem ser '
-                      'alterados no PPTX. DuraÃ§Ã£o pode ser alterada para '
-                      'esmaecimento. A ordem de grupos simples tambÃ©m pode '
-                      'ser alterada. Trocar efeito ou gatilho ainda nÃ£o Ã© '
-                      'compatÃ­vel.',
+                      'Animação importada: atraso e objeto alvo podem ser '
+                      'alterados no PPTX. Duração pode ser alterada para '
+                      'esmaecimento. A ordem de grupos simples também pode '
+                      'ser alterada. Trocar efeito ou gatilho ainda não é '
+                      'compatível.',
                     ),
                   ),
                 if (_originalPptx != null &&
@@ -767,186 +860,130 @@ class _PresentationEditorState extends State<PresentationEditor> {
   }
 
   Future<void> _quizDialog(PresentationLayer layer) async {
+    final next = await editQuizQuestion(context, _definitionFor(layer));
+    if (next == null || !mounted) return;
+    _saveQuizDefinition(layer, next);
+  }
+
+  Future<void> _openQuizSettings() async {
+    final layer = _quizLayer(bus.currentSlide);
+    if (layer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content:
+            Text('Use "Inserir Slide de Quiz" nesta aba para criar um Quiz.'),
+      ));
+      return;
+    }
+    await _quizDialog(layer);
+  }
+
+  PresentationLayer? _quizLayer(PresentationSlide? slide) {
+    if (slide == null) return null;
+    return slide.layers
+        .where((layer) => _quizLayerForLayer(layer) != null)
+        .firstOrNull;
+  }
+
+  PptxQuizMarker? _quizLayerForLayer(PresentationLayer layer) {
+    final description = switch (layer.content) {
+      ShapeElement(:final altText) => altText,
+      ImageElement(:final altText) => altText,
+      _ => null,
+    };
+    return PptxQuizMarker.parse(description ?? '');
+  }
+
+  Future<void> _insertQuizSlide() async {
+    final index =
+        _currentIndex < 0 ? bus.document.slides.length : _currentIndex + 1;
+    final definition = PptxQuizDefinition(
+        studentPassword:
+            context.read<AuthController>().settings.studentPassword);
+    final result = tools.call(
+        'quiz.insert', {'marker': definition.toMarker(), 'index': index},
+        origin: CommandOrigin.ui);
+    if (result['ok'] != true) return;
+    bus.selectSlide(bus.document.slides[index].id);
+  }
+
+  Future<void> _importQuizXml() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xml'],
+      withData: true,
+    );
+    if (picked == null || !mounted) return;
+    final bytes = picked.files.single.bytes;
+    if (bytes == null) return;
+    try {
+      final index =
+          _currentIndex < 0 ? bus.document.slides.length : _currentIndex + 1;
+      final result = tools.call(
+          'quiz.importXml', {'xml': utf8.decode(bytes), 'index': index},
+          origin: CommandOrigin.ui);
+      if (result['ok'] != true) throw FormatException('${result['message']}');
+      bus.selectSlide(bus.document.slides[index].id);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
+  Future<void> _setCurrentQuizMode(String mode) async {
+    final layer = _quizLayer(bus.currentSlide);
+    if (layer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Insira um Slide de Quiz antes de escolher o modo.'),
+      ));
+      return;
+    }
+    if (mode == 'moodle') {
+      final connection = await _connectMoodleDialog(layer);
+      if (connection == null || !mounted) return;
+      final definition = _definitionFor(layer).copyWith(
+        mode: 'moodle',
+        moodleBaseUrl: connection.baseUrl,
+        moodleCourseId: connection.courseId,
+        moodleQuizId: connection.quizId,
+        question: connection.quizName,
+      );
+      _saveQuizDefinition(layer, definition);
+      return;
+    }
+    _saveQuizDefinition(layer, _definitionFor(layer).copyWith(mode: 'local'));
+  }
+
+  PptxQuizDefinition _definitionFor(PresentationLayer layer) {
+    final description = switch (layer.content) {
+      ShapeElement(:final altText) => altText,
+      ImageElement(:final altText) => altText,
+      _ => '',
+    };
+    return PptxQuizDefinition.fromMarker(description);
+  }
+
+  void _saveQuizDefinition(
+    PresentationLayer layer,
+    PptxQuizDefinition definition,
+  ) {
     final description = switch (layer.content) {
       ShapeElement(:final altText) => altText ?? '',
       ImageElement(:final altText) => altText ?? '',
       _ => '',
     };
-    final current = PptxQuizMarker.parse(description);
-    final definition = PptxQuizDefinition.fromMarker(description);
-    final question = TextEditingController(text: definition.question);
-    final choices = [
-      for (final choice in definition.choices)
-        TextEditingController(text: choice),
-    ];
-    final seconds = TextEditingController(
-      text: '${definition.durationSeconds}',
-    );
-    final points = TextEditingController(text: '${definition.points}');
-    var correctIndex = definition.correctIndex;
-    var showFeedback = definition.showFeedback;
-    var developerMode = definition.developerMode;
-    var startOnFirstResponse = definition.startOnFirstResponse;
-    var enabled = current != null;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (_, setDialogState) => AlertDialog(
-          title: const Text('InteraÃ§Ã£o de quiz'),
-          content: SizedBox(
-            width: 480,
-            child: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: enabled,
-                onChanged: (value) => setDialogState(() => enabled = value),
-                title: const Text('Este objeto abre um quiz'),
-                subtitle: const Text('A marca fica invisÃ­vel no slide.'),
-              ),
-              TextField(
-                controller: question,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Pergunta'),
-              ),
-              for (var i = 0; i < choices.length; i++)
-                TextField(
-                  controller: choices[i],
-                  decoration: InputDecoration(
-                    labelText: 'Alternativa ${String.fromCharCode(65 + i)}',
-                  ),
-                ),
-              DropdownButtonFormField<int>(
-                initialValue: correctIndex,
-                decoration: const InputDecoration(labelText: 'Gabarito'),
-                items: [
-                  for (var i = 0; i < choices.length; i++)
-                    DropdownMenuItem(
-                      value: i,
-                      child: Text('Alternativa ${String.fromCharCode(65 + i)}'),
-                    ),
-                ],
-                onChanged: (value) {
-                  if (value != null) setDialogState(() => correctIndex = value);
-                },
-              ),
-              TextField(
-                controller: points,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Pontos'),
-              ),
-              TextField(
-                controller: seconds,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Tempo em segundos (0 = sem limite)',
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: showFeedback,
-                onChanged: (value) =>
-                    setDialogState(() => showFeedback = value),
-                title: const Text('Mostrar feedback apos a resposta'),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: developerMode,
-                onChanged: (value) =>
-                    setDialogState(() => developerMode = value),
-                title: const Text('Habilitar opÃ§Ãµes avanÃ§adas do Quiz'),
-                subtitle: const Text(
-                  'Salva a opÃ§Ã£o junto da configuraÃ§Ã£o invisÃ­vel do Quiz.',
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: startOnFirstResponse,
-                onChanged: (value) => setDialogState(
-                  () => startOnFirstResponse = value,
-                ),
-                title: const Text('Iniciar cronÃ´metro na primeira resposta'),
-              ),
-            ])),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final marker = enabled
-                    ? PptxQuizDefinition(
-                        question: question.text.trim(),
-                        choices: choices
-                            .map((choice) => choice.text.trim())
-                            .toList(),
-                        correctIndex: correctIndex,
-                        points: int.tryParse(points.text) ?? 1,
-                        showFeedback: showFeedback,
-                        durationSeconds: int.tryParse(seconds.text) ?? 30,
-                        developerMode: developerMode,
-                        startOnFirstResponse: startOnFirstResponse,
-                      ).toMarker(existingDescription: description)
-                    : '';
-                _call('element.setQuizMarker', {
-                  ..._target(layer),
-                  'marker': marker,
-                });
-                Navigator.pop(dialogContext);
-              },
-              child: const Text('Aplicar'),
-            ),
-          ],
-        ),
-      ),
-    );
-    question.dispose();
-    for (final choice in choices) {
-      choice.dispose();
-    }
-    seconds.dispose();
-    points.dispose();
+    _call('element.setQuizMarker', {
+      ..._target(layer),
+      'marker': definition.toMarker(existingDescription: description),
+    });
   }
 
-  Future<void> _openQuizSettings() async {
-    final slide = bus.currentSlide;
-    if (slide == null) return;
-    final candidates = slide.layers
-        .where((layer) =>
-            layer.content is ShapeElement || layer.content is ImageElement)
-        .toList();
-    if (candidates.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Insira um objeto no slide para associar o Quiz.'),
-      ));
-      return;
-    }
-    var layer = candidates
-        .where((candidate) => bus.selection.contains(candidate.id))
-        .firstOrNull;
-    if (layer == null) {
-      final id = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => SimpleDialog(
-          title: const Text('Escolha o objeto que abrirÃ¡ o Quiz'),
-          children: [
-            for (final candidate in candidates)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(dialogContext, candidate.id),
-                child: Text(candidate.label),
-              ),
-          ],
-        ),
-      );
-      if (id == null || !mounted) return;
-      layer = candidates.where((candidate) => candidate.id == id).firstOrNull;
-    }
-    if (layer != null && mounted) await _quizDialog(layer);
-  }
+  Future<({String baseUrl, int courseId, int quizId, String quizName})?>
+      _connectMoodleDialog(PresentationLayer layer) =>
+          connectQuizMoodle(context, _definitionFor(layer));
 
-  // â”€â”€ Layout no estilo PowerPoint â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Layout no estilo PowerPoint ───────────────────────────────────────────
 
   static const _accent = Color(0xFFC43E1C);
   static const _workspace = Color(0xFFE6E6E6);
@@ -986,6 +1023,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Future<void> _play({required bool fromStart, bool presenter = false}) async {
     if (bus.document.slides.isEmpty) return;
+    final quizServerUrl = context.read<ProfessorController>().serverUrl;
     final session = PresentationSession(
       bus.document,
       initialSlide: fromStart ? 0 : math.max(0, _currentIndex),
@@ -1014,6 +1052,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
             presentationId: presentationId,
             displayId: placement.displayId,
             displayBounds: placement.bounds,
+            quizServerUrl: quizServerUrl,
           );
           publicOpened = true;
         }
@@ -1106,16 +1145,16 @@ class _PresentationEditorState extends State<PresentationEditor> {
       final selected = await showDialog<String>(
         context: context,
         builder: (context) => SimpleDialog(
-          title: const Text('Monitor para a apresentaÃ§Ã£o pÃºblica'),
+          title: const Text('Monitor para a apresentação pública'),
           children: [
             for (var i = 0; i < secondary.length; i++)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, secondary[i].id),
                 child: Text(
-                  '${secondary[i].name ?? 'Monitor ${i + 2}'} Â· '
-                  '${secondary[i].size.width.round()} Ã— '
-                  '${secondary[i].size.height.round()} Â· '
-                  '${secondary[i].scaleFactor ?? 1}Ã—',
+                  '${secondary[i].name ?? 'Monitor ${i + 2}'} · '
+                  '${secondary[i].size.width.round()} × '
+                  '${secondary[i].size.height.round()} · '
+                  '${secondary[i].scaleFactor ?? 1}×',
                 ),
               ),
           ],
@@ -1127,7 +1166,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('NÃ£o foi possÃ­vel listar as telas: $error')),
+          SnackBar(content: Text('Não foi possível listar as telas: $error')),
         );
       }
     }
@@ -1247,24 +1286,24 @@ class _PresentationEditorState extends State<PresentationEditor> {
   Future<void> _chooseShape() async {
     var filter = '';
     const labels = <String, String>{
-      'rect': 'RetÃ¢ngulo',
-      'roundRect': 'RetÃ¢ngulo arredondado',
+      'rect': 'Retângulo',
+      'roundRect': 'Retângulo arredondado',
       'ellipse': 'Elipse',
-      'triangle': 'TriÃ¢ngulo',
-      'rtTriangle': 'TriÃ¢ngulo retÃ¢ngulo',
+      'triangle': 'Triângulo',
+      'rtTriangle': 'Triângulo retângulo',
       'diamond': 'Losango',
-      'pentagon': 'PentÃ¡gono',
-      'hexagon': 'HexÃ¡gono',
+      'pentagon': 'Pentágono',
+      'hexagon': 'Hexágono',
       'star5': 'Estrela de 5 pontas',
       'star6': 'Estrela de 6 pontas',
       'rightArrow': 'Seta para direita',
       'leftArrow': 'Seta para esquerda',
       'leftRightArrow': 'Seta dupla',
       'chevron': 'Divisa',
-      'heart': 'CoraÃ§Ã£o',
+      'heart': 'Coração',
       'cloud': 'Nuvem',
       'flowChartProcess': 'Fluxograma: processo',
-      'flowChartDecision': 'Fluxograma: decisÃ£o',
+      'flowChartDecision': 'Fluxograma: decisão',
     };
     final choice = await showDialog<String>(
       context: context,
@@ -1502,7 +1541,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               onPressed: bus.canRedo ? () => _call('history.redo') : null,
             ),
             IconButton(
-              tooltip: 'Do comeÃ§o (F5)',
+              tooltip: 'Do começo (F5)',
               color: Colors.white,
               icon: const Icon(Icons.slideshow_outlined, size: 20),
               onPressed: () => _play(fromStart: true),
@@ -1514,12 +1553,6 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.white, fontSize: 13),
               ),
-            ),
-            IconButton(
-              tooltip: 'Senha dos alunos',
-              color: Colors.white,
-              icon: const Icon(Icons.password_rounded, size: 20),
-              onPressed: _studentPasswordDialog,
             ),
             const SizedBox(width: 8),
           ],
@@ -1538,7 +1571,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     'Registro',
     'Revis\u00e3o',
     'Exibir',
-    'Quiz',
+    'LasecFlow',
     'Ajuda',
   ];
 
@@ -1653,8 +1686,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
             _RibbonButton(Icons.table_chart_outlined, 'Tabela',
                 hasSlide ? _insertTable : null),
           ]),
-          _RibbonGroup('IlustraÃ§Ãµes', [
-            _RibbonButton(Icons.crop_square, 'RetÃ¢ngulo',
+          _RibbonGroup('Ilustrações', [
+            _RibbonButton(Icons.crop_square, 'Retângulo',
                 hasSlide ? () => _insertShape('rect') : null),
             _RibbonButton(Icons.rounded_corner, 'Arredondado',
                 hasSlide ? () => _insertShape('roundRect') : null),
@@ -1703,21 +1736,21 @@ class _PresentationEditorState extends State<PresentationEditor> {
           _RibbonGroup('Personalizar', [
             _RibbonButton(Icons.format_color_fill, 'Formatar Plano de Fundo',
                 hasSlide ? _chooseBackground : null),
-            _RibbonButton(Icons.animation, 'TransiÃ§Ã£o',
+            _RibbonButton(Icons.animation, 'Transição',
                 hasSlide ? _chooseTransition : null),
           ]),
         ];
       case 5:
         return [
-          _RibbonGroup('TransiÃ§Ã£o para este slide', [
-            _RibbonButton(Icons.animation, 'OpÃ§Ãµes de TransiÃ§Ã£o',
+          _RibbonGroup('Transição para este slide', [
+            _RibbonButton(Icons.animation, 'Opções de Transição',
                 hasSlide ? _chooseTransition : null),
           ]),
         ];
       case 6:
         return [
-          _RibbonGroup('AnimaÃ§Ãµes', [
-            _RibbonButton(Icons.animation, 'Abrir painel de AnimaÃ§Ãµes', () {
+          _RibbonGroup('Animações', [
+            _RibbonButton(Icons.animation, 'Abrir painel de Animações', () {
               setState(() {
                 _showSidePane = true;
                 _sideTab = 2;
@@ -1727,8 +1760,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ];
       case 7:
         return [
-          _RibbonGroup('Iniciar ApresentaÃ§Ã£o de Slides', [
-            _RibbonButton(Icons.play_circle_outline, 'Do ComeÃ§o',
+          _RibbonGroup('Iniciar Apresentação de Slides', [
+            _RibbonButton(Icons.play_circle_outline, 'Do Começo',
                 () => _play(fromStart: true)),
             _RibbonButton(Icons.slideshow_outlined, 'Do Slide Atual',
                 () => _play(fromStart: false)),
@@ -1736,7 +1769,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
           _RibbonGroup('Monitores', [
             _RibbonButton(
                 Icons.co_present_outlined,
-                'Modo de ExibiÃ§Ã£o do Apresentador',
+                'Modo de Exibição do Apresentador',
                 () => _play(fromStart: false, presenter: true)),
             _RibbonButton(Icons.monitor_outlined, 'Escolher projetor',
                 _chooseAudienceMonitor),
@@ -1753,8 +1786,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ];
       case 9:
         return [
-          _RibbonGroup('RevisÃ£o', [
-            _RibbonButton(Icons.notes_outlined, 'AnotaÃ§Ãµes do apresentador',
+          _RibbonGroup('Revisão', [
+            _RibbonButton(Icons.notes_outlined, 'Anotações do apresentador',
                 () => setState(() => _showNotes = !_showNotes)),
           ]),
         ];
@@ -1763,7 +1796,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
           _RibbonGroup('Mostrar', [
             _RibbonButton(
               _showNotes ? Icons.check_box : Icons.check_box_outline_blank,
-              'AnotaÃ§Ãµes',
+              'Anotações',
               () => setState(() => _showNotes = !_showNotes),
             ),
             _RibbonButton(
@@ -1772,14 +1805,14 @@ class _PresentationEditorState extends State<PresentationEditor> {
               () => setState(() => _showSidePane = !_showSidePane),
             ),
           ]),
-          _RibbonGroup('PainÃ©is', [
-            _RibbonButton(Icons.layers_outlined, 'SeleÃ§Ã£o', () {
+          _RibbonGroup('Painéis', [
+            _RibbonButton(Icons.layers_outlined, 'Seleção', () {
               setState(() {
                 _showSidePane = true;
                 _sideTab = 1;
               });
             }),
-            _RibbonButton(Icons.animation, 'AnimaÃ§Ãµes', () {
+            _RibbonButton(Icons.animation, 'Animações', () {
               setState(() {
                 _showSidePane = true;
                 _sideTab = 2;
@@ -1795,18 +1828,37 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ];
       case 11:
         return [
-          _RibbonGroup('Quiz', [
+          _RibbonGroup('Slides de Quiz', [
             _RibbonButton(
-              Icons.quiz_outlined,
+                Icons.add_to_queue_rounded, 'Inserir Quiz', _insertQuizSlide),
+            _RibbonButton(Icons.file_open_outlined, 'Importar quest?es XML',
+                _importQuizXml),
+            _RibbonButton(
+              Icons.edit_note_rounded,
               'Configurar Quiz',
-              hasSlide ? _openQuizSettings : null,
+              hasSlide && _quizLayer(bus.currentSlide) != null
+                  ? _openQuizSettings
+                  : null,
+            ),
+          ]),
+          _RibbonGroup('Acesso dos alunos', [
+            _RibbonButton(Icons.password_rounded, 'Senha dos alunos',
+                _studentPasswordDialog),
+          ]),
+          _RibbonGroup('Origem das questoes', [
+            _RibbonButton(
+              Icons.computer_rounded,
+              'Local',
+              hasSlide && _quizLayer(bus.currentSlide) != null
+                  ? () => _setCurrentQuizMode('local')
+                  : null,
             ),
             _RibbonButton(
-              Icons.info_outline,
-              bus.selection.isEmpty
-                  ? 'Selecione um objeto'
-                  : 'Quiz invisÃ­vel no slide',
-              null,
+              Icons.cloud_outlined,
+              'Moodle / Remoto',
+              hasSlide && _quizLayer(bus.currentSlide) != null
+                  ? () => _setCurrentQuizMode('moodle')
+                  : null,
             ),
           ]),
         ];
@@ -1824,7 +1876,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ];
       default:
         return [
-          _RibbonGroup('Ãrea de TransferÃªncia', [
+          _RibbonGroup('Ãrea de Transferência', [
             _RibbonButton(
                 Icons.copy_outlined,
                 'Copiar',
@@ -1913,7 +1965,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
             ),
             _RibbonButton(
               Icons.flip_to_back,
-              'Enviar para TrÃ¡s',
+              'Enviar para Trás',
               bus.selection.isEmpty
                   ? null
                   : () => _call('element.changeLayer', {
@@ -1957,7 +2009,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
             ),
           ]),
           _RibbonGroup('Apresentar', [
-            _RibbonButton(Icons.play_circle_outline, 'Do ComeÃ§o',
+            _RibbonButton(Icons.play_circle_outline, 'Do Começo',
                 () => _play(fromStart: true)),
             _RibbonButton(Icons.co_present_outlined, 'Apresentador',
                 () => _play(fromStart: false, presenter: true)),
@@ -2111,7 +2163,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ),
         const PopupMenuDivider(),
         const PopupMenuItem(
-            value: 'bg', child: Text('Formatar Plano de Fundoâ€¦')),
+            value: 'bg', child: Text('Formatar Plano de Fundo…')),
         const PopupMenuItem(
             value: 'play', child: Text('Apresentar deste slide')),
       ],
@@ -2149,6 +2201,23 @@ class _PresentationEditorState extends State<PresentationEditor> {
           label: const Text('Clique para adicionar o primeiro slide'),
         ),
       );
+    }
+    final quiz = _quizLayer(slide);
+    if (quiz != null) {
+      final source = bus.document.source;
+      return Center(
+          child: AspectRatio(
+              aspectRatio: source.canvasWidth / source.canvasHeight,
+              child: ClipRect(
+                  child: QuizSlideSurface(
+                key: ValueKey(slide.id),
+                definition: _definitionFor(quiz),
+                onChanged: (definition) =>
+                    _saveQuizDefinition(quiz, definition),
+                onConfigure: () => _quizDialog(quiz),
+                onPassword: _studentPasswordDialog,
+                onMoodle: () => _setCurrentQuizMode('moodle'),
+              ))));
     }
     final p = bus.document.source;
     return GestureDetector(
@@ -2293,9 +2362,9 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 builder: (context, _) => Text(
                   widget.autosave!.error ??
                       (widget.autosave!.saving
-                          ? 'Salvando rascunhoâ€¦'
+                          ? 'Salvando rascunho…'
                           : widget.autosave!.dirty
-                              ? 'AlteraÃ§Ãµes ainda nÃ£o salvas'
+                              ? 'Alterações ainda não salvas'
                               : 'Rascunho salvo localmente'),
                   style: TextStyle(
                     color: widget.autosave!.error != null ? Colors.red : null,
@@ -2305,7 +2374,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
             const Spacer(),
             _StatusButton(
               icon: Icons.notes,
-              label: 'AnotaÃ§Ãµes',
+              label: 'Anotações',
               active: _showNotes,
               onTap: () => setState(() => _showNotes = !_showNotes),
             ),
@@ -2326,7 +2395,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
   }
 
   Widget _sidePane() {
-    const titles = ['Formatar', 'SeleÃ§Ã£o', 'AnimaÃ§Ãµes', 'Agente IA'];
+    const titles = ['Formatar', 'Seleção', 'Animações', 'Agente IA'];
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
@@ -2405,7 +2474,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       return const Padding(
         padding: EdgeInsets.all(16),
         child: Text(
-          'Selecione um objeto no slide para formatÃ¡-lo.',
+          'Selecione um objeto no slide para formatá-lo.',
           style: TextStyle(color: Color(0xFF666666)),
         ),
       );
@@ -2434,9 +2503,9 @@ class _PresentationEditorState extends State<PresentationEditor> {
           const SizedBox(height: 8),
           Text(groupMembers.any((member) => member.locked)
               ? 'Desbloqueie todos os membros para mover o grupo. '
-                  'Use Alt+clique no slide ou escolha um objeto abaixo para editÃ¡-lo.'
+                  'Use Alt+clique no slide ou escolha um objeto abaixo para editá-lo.'
               : 'Arraste qualquer membro para mover o grupo. '
-                  'Use Alt+clique no slide ou escolha um objeto abaixo para editÃ¡-lo.'),
+                  'Use Alt+clique no slide ou escolha um objeto abaixo para editá-lo.'),
           if (groupMembers.every((member) => !member.locked)) ...[
             _number(layer, 'Grupo X', left, (value) => applyFrame(x: value)),
             _number(layer, 'Grupo Y', top, (value) => applyFrame(y: value)),
@@ -2485,7 +2554,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
           const Padding(
             padding: EdgeInsets.fromLTRB(12, 0, 12, 6),
             child: Text(
-              'Objetos neste slide (frente â†’ fundo)',
+              'Objetos neste slide (frente → fundo)',
               style: TextStyle(fontSize: 12, color: Color(0xFF666666)),
             ),
           ),
@@ -2559,14 +2628,14 @@ class _PresentationEditorState extends State<PresentationEditor> {
                     ? null
                     : () => _animationDialog(_selectedLayer!),
                 icon: const Icon(Icons.add),
-                label: const Text('Adicionar animaÃ§Ã£o ao objeto selecionado'),
+                label: const Text('Adicionar animação ao objeto selecionado'),
               ),
             ),
           if (slide.animations.isEmpty)
             const Padding(
               padding: EdgeInsets.all(12),
               child: Text(
-                'Nenhuma animaÃ§Ã£o neste slide.',
+                'Nenhuma animação neste slide.',
                 style: TextStyle(color: Color(0xFF666666)),
               ),
             ),
@@ -2763,23 +2832,10 @@ class _PresentationEditorState extends State<PresentationEditor> {
           Text('Propriedades', style: Theme.of(context).textTheme.titleMedium),
           OutlinedButton(
             onPressed: e.locked ? null : () => _animationDialog(e),
-            child: const Text('Adicionar animaÃ§Ã£o'),
+            child: const Text('Adicionar animação'),
           ),
-          if (e.content is ShapeElement || e.content is ImageElement)
-            OutlinedButton.icon(
-              onPressed: e.locked ? null : () => _quizDialog(e),
-              icon: const Icon(Icons.quiz_outlined),
-              label: Text(PptxQuizMarker.parse(switch (e.content) {
-                        ShapeElement(:final altText) => altText ?? '',
-                        ImageElement(:final altText) => altText ?? '',
-                        _ => '',
-                      }) ==
-                      null
-                  ? 'Associar quiz'
-                  : 'Editar quiz associado'),
-            ),
           SwitchListTile(
-            title: const Text('VisÃ­vel'),
+            title: const Text('Visível'),
             value: e.visible,
             onChanged: e.locked
                 ? null
@@ -2797,7 +2853,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               key: ValueKey('${e.id}-text'),
               value: e.text,
               enabled: !e.locked,
-              label: 'Texto completo Â· usa o estilo do primeiro trecho',
+              label: 'Texto completo · usa o estilo do primeiro trecho',
               onApply: (text) =>
                   _call('text.update', {..._target(e), 'text': text}),
             ),
@@ -2827,7 +2883,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               },
               enabled: !e.locked,
               decoration:
-                  const InputDecoration(labelText: 'Cor sÃ³lida (#RRGGBB)'),
+                  const InputDecoration(labelText: 'Cor sólida (#RRGGBB)'),
               onFieldSubmitted: (color) =>
                   _call('shape.setFill', {..._target(e), 'color': color}),
             ),
@@ -2869,7 +2925,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
             if (gradient.kind == 'linear')
               _number(
                   e,
-                  'Ã‚ngulo do gradiente',
+                  'Ângulo do gradiente',
                   gradient.angleDeg,
                   (angle) => _call('shape.setGradientAngle', {
                         ..._target(e),
@@ -2890,7 +2946,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   'position': gradient.stops[i].position,
                 }),
               ),
-              _number(e, 'PosiÃ§Ã£o da parada ${i + 1} (0 a 1)',
+              _number(e, 'Posição da parada ${i + 1} (0 a 1)',
                   gradient.stops[i].position, (position) {
                 final color = gradient.stops[i].color;
                 _call('shape.setGradientStop', {
@@ -2948,13 +3004,12 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   : 'solid',
               decoration: const InputDecoration(labelText: 'Estilo da linha'),
               items: const [
-                DropdownMenuItem(value: 'solid', child: Text('ContÃ­nua')),
+                DropdownMenuItem(value: 'solid', child: Text('Contínua')),
                 DropdownMenuItem(value: 'dot', child: Text('Pontilhada')),
                 DropdownMenuItem(value: 'dash', child: Text('Tracejada')),
+                DropdownMenuItem(value: 'lgDash', child: Text('Traços longos')),
                 DropdownMenuItem(
-                    value: 'lgDash', child: Text('TraÃ§os longos')),
-                DropdownMenuItem(
-                    value: 'dashDot', child: Text('TraÃ§o e ponto')),
+                    value: 'dashDot', child: Text('Traço e ponto')),
               ],
               onChanged: e.locked
                   ? null
@@ -3011,7 +3066,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
           if (e.content is! TableElement)
             _number(
               e,
-              'RotaÃ§Ã£o',
+              'Rotação',
               e.rotation,
               (v) => _call('element.rotate', {..._target(e), 'rotation': v}),
             ),
@@ -3043,7 +3098,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                           ..._target(e),
                           'index': bus.currentSlide!.layers.length - 1,
                         }),
-                child: const Text('Ã€ frente'),
+                child: const Text('À frente'),
               ),
               TextButton(
                 onPressed: e.locked
@@ -3074,7 +3129,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   key: ValueKey('${layer.id}-p$p-r$r'),
                   value: shape.paragraphs[p].runs[r].text,
                   enabled: !layer.locked,
-                  label: 'ParÃ¡grafo ${p + 1}, trecho ${r + 1}',
+                  label: 'Parágrafo ${p + 1}, trecho ${r + 1}',
                   onApply: (text) => _call('text.updateRun', {
                     ..._target(layer),
                     'paragraphIndex': p,
@@ -3204,7 +3259,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               '${layer.id}-cell-$row-$cell-family-${props.fontFamily}'),
           initialValue: props.fontFamily ?? '',
           enabled: !layer.locked,
-          decoration: const InputDecoration(labelText: 'FamÃ­lia da fonte'),
+          decoration: const InputDecoration(labelText: 'Família da fonte'),
           onFieldSubmitted: (value) => apply({'fontFamily': value}),
         ),
         TextFormField(
@@ -3225,7 +3280,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   layer.locked ? null : (value) => apply({'bold': value}),
             ),
             FilterChip(
-              label: const Text('ItÃ¡lico'),
+              label: const Text('Itálico'),
               selected: props.italic,
               onSelected:
                   layer.locked ? null : (value) => apply({'italic': value}),
@@ -3262,7 +3317,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
       children: [
         const Padding(
           padding: EdgeInsets.only(top: 8),
-          child: Text('Texto das cÃ©lulas da tabela'),
+          child: Text('Texto das células da tabela'),
         ),
         for (var row = 0; row < table.rows.length; row++)
           Wrap(
@@ -3395,7 +3450,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   key: ValueKey('${layer.id}-cell-$row-$cell-empty'),
                   value: '',
                   enabled: !layer.locked,
-                  label: 'Linha ${row + 1}, cÃ©lula ${cell + 1}',
+                  label: 'Linha ${row + 1}, célula ${cell + 1}',
                   onApply: (text) => _call('table.fillEmptyCell', {
                     ..._target(layer),
                     'rowIndex': row,
@@ -3418,7 +3473,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                               .rows[row].cells[cell].paragraphs[p].runs[r].text,
                           enabled: !layer.locked,
                           label:
-                              'L${row + 1} C${cell + 1}, parÃ¡grafo ${p + 1}, trecho ${r + 1}',
+                              'L${row + 1} C${cell + 1}, parágrafo ${p + 1}, trecho ${r + 1}',
                           onApply: (text) => _call('table.updateCellRun', {
                             ..._target(layer),
                             'rowIndex': row,
@@ -3456,7 +3511,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     final value = (start ? outline?.headEnd : outline?.tailEnd)?.type ?? 'none';
     const choices = <String, String>{
       'none': 'Nenhuma',
-      'triangle': 'TriÃ¢ngulo',
+      'triangle': 'Triângulo',
       'stealth': 'Flecha',
       'diamond': 'Losango',
       'oval': 'Oval',
@@ -3510,9 +3565,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
       return [
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 8),
-          child:
-              Text('Este conector tem uma ligaÃ§Ã£o nativa que nÃ£o pode ser '
-                  'editada neste painel. Ela serÃ¡ preservada ao salvar.'),
+          child: Text('Este conector tem uma ligação nativa que não pode ser '
+              'editada neste painel. Ela será preservada ao salvar.'),
         ),
       ];
     }
@@ -3539,7 +3593,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
               DropdownMenuItem(
                 value: candidate.id,
                 child: Text(
-                  '${candidate.label} Â· X ${candidate.x.round()}, Y ${candidate.y.round()}',
+                  '${candidate.label} · X ${candidate.x.round()}, Y ${candidate.y.round()}',
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -3642,11 +3696,11 @@ class _PresentationEditorState extends State<PresentationEditor> {
           initialValue: const {'horz', 'vert', 'vert270'}.contains(body.vert)
               ? body.vert
               : null,
-          decoration: const InputDecoration(labelText: 'OrientaÃ§Ã£o do texto'),
+          decoration: const InputDecoration(labelText: 'Orientação do texto'),
           items: const [
             DropdownMenuItem(value: 'horz', child: Text('Horizontal')),
-            DropdownMenuItem(value: 'vert', child: Text('Vertical 90Â°')),
-            DropdownMenuItem(value: 'vert270', child: Text('Vertical 270Â°')),
+            DropdownMenuItem(value: 'vert', child: Text('Vertical 90°')),
+            DropdownMenuItem(value: 'vert270', child: Text('Vertical 270°')),
           ],
           onChanged: layer.locked
               ? null
@@ -3712,18 +3766,18 @@ class _PresentationEditorState extends State<PresentationEditor> {
                     (props.indentEmu ?? 0) / 12700
                   ),
                 ])
-                  _number(layer, 'ParÃ¡grafo ${index + 1}: $label', value,
+                  _number(layer, 'Parágrafo ${index + 1}: $label', value,
                       (next) => apply(field, next)),
                 _number(
                     layer,
-                    'ParÃ¡grafo ${index + 1}: NÃ­vel da lista',
+                    'Parágrafo ${index + 1}: Nível da lista',
                     props.level.toDouble(),
                     (value) => apply('level', value.round())),
                 if (props.spaceBeforePct != null ||
                     props.spaceAfterPct != null ||
                     props.lineSpacingPct != null)
                   const Text(
-                    'O arquivo usa espaÃ§amento percentual; editar um campo em pontos substitui somente esse valor.',
+                    'O arquivo usa espaçamento percentual; editar um campo em pontos substitui somente esse valor.',
                   ),
                 DropdownButtonFormField<String>(
                   key: ValueKey('${layer.id}-bullet-$index-$bulletStyle'),
@@ -3733,8 +3787,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                     DropdownMenuItem(
                         value: 'none', child: Text('Sem marcador')),
                     DropdownMenuItem(value: 'char', child: Text('Marcador')),
-                    DropdownMenuItem(
-                        value: 'number', child: Text('NumeraÃ§Ã£o')),
+                    DropdownMenuItem(value: 'number', child: Text('Numeração')),
                   ],
                   onChanged: layer.locked
                       ? null
@@ -3746,7 +3799,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   TextFormField(
                     key: ValueKey(
                         '${layer.id}-bullet-char-$index-${bullet?.char}'),
-                    initialValue: bullet?.char ?? 'â€¢',
+                    initialValue: bullet?.char ?? '•',
                     enabled: !layer.locked,
                     decoration: const InputDecoration(
                         labelText: 'Caractere do marcador'),
@@ -3757,8 +3810,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
                     key: ValueKey(
                         '${layer.id}-number-scheme-$index-${bullet?.autoNumScheme}'),
                     initialValue: bullet?.autoNumScheme ?? 'arabicPeriod',
-                    decoration: const InputDecoration(
-                        labelText: 'Estilo da numeraÃ§Ã£o'),
+                    decoration:
+                        const InputDecoration(labelText: 'Estilo da numeração'),
                     items: [
                       const DropdownMenuItem(
                           value: 'arabicPeriod', child: Text('1. 2. 3.')),
@@ -3783,7 +3836,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                           }.contains(bullet!.autoNumScheme))
                         DropdownMenuItem(
                           value: bullet.autoNumScheme,
-                          child: const Text('PadrÃ£o do arquivo'),
+                          child: const Text('Padrão do arquivo'),
                         ),
                     ],
                     onChanged: layer.locked
@@ -3798,7 +3851,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 if (bulletStyle == 'number')
                   _number(
                       layer,
-                      'ParÃ¡grafo ${index + 1}: InÃ­cio da numeraÃ§Ã£o',
+                      'Parágrafo ${index + 1}: Início da numeração',
                       (bullet?.startAt ?? 1).toDouble(),
                       (value) => apply('numberStart', value.round())),
               ]);
@@ -3842,7 +3895,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
           key: ValueKey('${layer.id}-family-${props.fontFamily}'),
           initialValue: props.fontFamily ?? '',
           enabled: !layer.locked,
-          decoration: const InputDecoration(labelText: 'FamÃ­lia da fonte'),
+          decoration: const InputDecoration(labelText: 'Família da fonte'),
           onFieldSubmitted: (v) => apply(fontFamily: v),
         ),
         _number(
@@ -3866,7 +3919,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
           onChanged: layer.locked ? null : (v) => apply(bold: v),
         ),
         SwitchListTile(
-          title: const Text('ItÃ¡lico'),
+          title: const Text('Itálico'),
           value: props.italic,
           onChanged: layer.locked ? null : (v) => apply(italic: v),
         ),
@@ -3932,9 +3985,9 @@ class _PresentationEditorState extends State<PresentationEditor> {
               (value) => apply(alpha: value)),
           _number(layer, 'Desfoque da sombra (pt)', shadow.blurEmu / 12700,
               (value) => apply(blurPt: value)),
-          _number(layer, 'DistÃ¢ncia da sombra (pt)', shadow.distEmu / 12700,
+          _number(layer, 'Distância da sombra (pt)', shadow.distEmu / 12700,
               (value) => apply(distancePt: value)),
-          _number(layer, 'DireÃ§Ã£o da sombra (graus)', shadow.dirDeg,
+          _number(layer, 'Direção da sombra (graus)', shadow.dirDeg,
               (value) => apply(angleDeg: value)),
           TextButton(
             onPressed: layer.locked
@@ -3968,7 +4021,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
             final number = double.tryParse(text.replaceAll(',', '.'));
             if (number == null || !number.isFinite) {
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Informe um nÃºmero vÃ¡lido.')),
+                const SnackBar(content: Text('Informe um número válido.')),
               );
             } else {
               apply(number);
@@ -4108,7 +4161,7 @@ class _StatusButton extends StatelessWidget {
       );
 }
 
-/// Painel de anotaÃ§Ãµes que grava enquanto digita (como no PowerPoint).
+/// Painel de anotações que grava enquanto digita (como no PowerPoint).
 class _NotesField extends StatefulWidget {
   final String value;
   final ValueChanged<String> onChanged;
@@ -4161,7 +4214,7 @@ class _NotesFieldState extends State<_NotesField> {
         maxLines: null,
         style: const TextStyle(fontSize: 14),
         decoration: const InputDecoration(
-          hintText: 'Clique para adicionar anotaÃ§Ãµes',
+          hintText: 'Clique para adicionar anotações',
           border: InputBorder.none,
           contentPadding: EdgeInsets.fromLTRB(20, 12, 20, 12),
         ),

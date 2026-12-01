@@ -1,4 +1,6 @@
 import 'package:flutter/widgets.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import '../../data/repositories/in_memory_auth_repository.dart';
 import '../../data/repositories/in_memory_quiz_repository.dart';
@@ -21,16 +23,29 @@ Future<Widget> buildAppFromConfig(QuizRuntimeConfig config) async {
 }
 
 Future<QuizCore> buildCoreFromConfig(QuizRuntimeConfig config) async {
-  AppConfig.localServerPort = config.localServerPort;
-  AppConfig.defaultQuestionTime = config.settings.defaultDurationSeconds;
-  AppConfig.questionTimeOptions = config.settings.durationOptions;
+  final desktopHost = !kIsWeb &&
+      const {
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      }.contains(defaultTargetPlatform);
+  final runtimeConfig = desktopHost
+      ? QuizRuntimeConfig.offline(
+          settings: config.settings,
+          localServerPort: config.localServerPort,
+          startLocalServer: true,
+        )
+      : config;
+  AppConfig.localServerPort = runtimeConfig.localServerPort;
+  AppConfig.defaultQuestionTime = runtimeConfig.settings.defaultDurationSeconds;
+  AppConfig.questionTimeOptions = runtimeConfig.settings.durationOptions;
 
-  final composition = config.isOnline
-      ? await buildOnlineRuntimeComposition(config)
-      : await buildOfflineRuntimeComposition(config);
+  final composition = runtimeConfig.isOnline
+      ? await buildOnlineRuntimeComposition(runtimeConfig)
+      : await buildOfflineRuntimeComposition(runtimeConfig);
 
   return QuizCore(
-    baseConfig: config,
+    baseConfig: runtimeConfig,
     authRepositoryFactory: composition.createAuthRepository,
     quizRepositoryFactory: composition.createQuizRepository,
     syncServerFactory: composition.createSyncServer,

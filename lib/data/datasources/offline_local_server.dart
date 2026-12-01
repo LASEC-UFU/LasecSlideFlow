@@ -146,7 +146,26 @@ class OfflineLocalServer implements QuizSyncServer {
     if (q == null) {
       return Response.notFound('{"error":"Questão não encontrada"}');
     }
-    return _json(_questionToMap(q));
+    final payload = _questionToMap(q);
+    // Answers are graded by the host, never by the student's browser.
+    payload.remove('grading');
+    payload.remove('answer_html');
+    void removeSolutions(Object? value) {
+      if (value is Map) {
+        value.remove('ok');
+        value.remove('correct');
+        for (final child in value.values) {
+          removeSolutions(child);
+        }
+      } else if (value is List) {
+        for (final child in value) {
+          removeSolutions(child);
+        }
+      }
+    }
+
+    removeSolutions(payload);
+    return _json(payload);
   }
 
   Response _handleStudents(Request req) {
@@ -402,50 +421,70 @@ async function handleState(st){
   show('Q');renderQ(st);
 }
 
+
+var answerValues={};
+var answerRound='';
 function renderQ(st){
   if(!curQ)return;
-  document.getElementById('qText').innerHTML=curQ.html||curQ.htmlText||'';
+  if(answerRound!==curRound){answerValues={};answerRound=curRound;}
+  var prompt=document.getElementById('qText');
+  prompt.innerHTML=curQ.html||curQ.htmlText||'';
   var div=document.getElementById('qChoices');div.innerHTML='';
-  var choices=curQ.choices||[];
   var isGuest=S&&S.role==='guest';
-  var closed=st.status!=='active'||submitted;
-  choices.forEach(function(c,i){
-    var val=c.v||c.value||String(i);
-    var btn=document.createElement('button');
-    btn.className='choice';
-    btn.innerHTML=c.h||c.htmlText||'';
-    if(selAns===val)btn.classList.add('sel');
-    if(submitted){
-      if(c.ok||c.isCorrect)btn.classList.add('ok');
-      else if(selAns===val)btn.classList.add('wrong');
-    }
-    if(!isGuest&&!closed){btn.onclick=function(){selAns=val;renderQ(st);};}
-    else{btn.style.cursor='default';}
-    div.appendChild(btn);
+  var disabled=isGuest||st.status!=='active'||submitted;
+  var controls=(curQ.controls||[]).filter(function(c){return c.type!=='hidden';});
+  var inputBase=curQ.input||curQ.inputBaseName||'';
+  if(controls.length){
+    controls.forEach(function(c){
+      var existing=Array.from(prompt.querySelectorAll('[name]')).find(function(e){return e.name===c.name;});
+      if(existing)return;
+      var label=document.createElement('label');label.style.display='block';label.style.margin='12px 0';
+      var text=document.createElement('span');text.innerHTML=c.hl||'';label.appendChild(text);
+      var input=document.createElement(c.type==='select'?'select':c.type==='textarea'?'textarea':'input');
+      input.name=c.name;
+      if(c.type==='select'){
+        var empty=document.createElement('option');empty.value='';empty.textContent='Selecione';input.appendChild(empty);
+        (c.opts||[]).forEach(function(o){var option=document.createElement('option');option.value=o.v;option.textContent=(new DOMParser().parseFromString(o.h||o.v,'text/html')).body.textContent;input.appendChild(option);});
+      }else if(c.type!=='textarea'){input.type=c.type;input.value=c.value||'';}
+      label.appendChild(input);div.appendChild(label);
+    });
+  }else if((curQ.choices||[]).length){
+    (curQ.choices||[]).forEach(function(c,i){
+      var label=document.createElement('label');label.className='choice';
+      var input=document.createElement('input');input.type='radio';input.name=inputBase;input.value=c.v||c.value||String(i);
+      var text=document.createElement('span');text.innerHTML=c.h||c.htmlText||'';
+      label.appendChild(input);label.appendChild(text);div.appendChild(label);
+    });
+  }else if(curQ.type==='essay'||curQ.type==='shortanswer'||curQ.type==='numerical'){
+    var field=document.createElement(curQ.type==='essay'?'textarea':'input');field.name=curQ.answer_field||inputBase;
+    if(curQ.type==='numerical')field.type='number';div.appendChild(field);
+  }
+  Array.from(document.querySelectorAll('#qText [name],#qChoices [name]')).forEach(function(input){
+    input.disabled=disabled;
+    if(input.type==='radio'||input.type==='checkbox') input.checked=answerValues[input.name]===input.value;
+    else if(Object.prototype.hasOwnProperty.call(answerValues,input.name)) input.value=answerValues[input.name];
+    input.oninput=input.onchange=function(){
+      if(input.type==='checkbox') {if(input.checked)answerValues[input.name]=input.value||'1';else delete answerValues[input.name];}
+      else answerValues[input.name]=input.value;
+      updateSubmit(st,isGuest);
+    };
   });
-  var sb=document.getElementById('btnSubmit');
-  var om=document.getElementById('okMsg');
-  if(isGuest){sb.classList.add('hidden');om.style.display='none';}
-  else if(submitted){sb.classList.add('hidden');om.style.display='block';}
-  else if(st.status==='active'&&selAns!==null){sb.classList.remove('hidden');om.style.display='none';}
-  else{sb.classList.add('hidden');om.style.display='none';}
+  updateSubmit(st,isGuest);
 }
-
+function updateSubmit(st,isGuest){
+  var hasAnswer=Object.keys(answerValues).some(function(k){return String(answerValues[k]).trim()!=='';});
+  document.getElementById('btnSubmit').classList[!isGuest&&!submitted&&st.status==='active'&&hasAnswer?'remove':'add']('hidden');
+  document.getElementById('okMsg').style.display=submitted?'block':'none';
+}
 async function doSubmit(){
-  if(!S||S.role==='guest'||!selAns||!curQ)return;
-  var ans={};
-  var inp=curQ.input||curQ.inputBaseName||'';
-  if(inp)ans[inp]=selAns;
-  var choices=curQ.choices||[];
-  var correctChoice=choices.find(function(c){return (c.v||c.value)===selAns;});
-  var isOk=correctChoice?(correctChoice.ok||correctChoice.isCorrect||false):false;
+  if(!S||S.role==='guest'||!curQ||submitted)return;
   try{
-    await fetch('/api/score',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({studentId:S.studentId,studentName:S.name,questionSlot:curSlot,roundId:curRound,isCorrect:isOk,score:isOk?1:0,answers:ans})});
+    var response=await fetch('/api/score',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({studentId:S.studentId,studentName:S.name,questionSlot:curSlot,roundId:curRound,answers:answerValues})});
+    if(!response.ok)throw new Error('A resposta n?o foi registrada. Verifique se a quest?o ainda est? aberta.');
     submitted=true;
-    var st=await(await fetch('/api/state')).json();
-    renderQ(st);
-  }catch(e){}
+    var st=await(await fetch('/api/state')).json();renderQ(st);
+  }catch(error){alert(error.message||String(error));}
 }
 
 function show(v){['Login','Wait','Q','End'].forEach(function(x){document.getElementById('v'+x).classList[x===v?'remove':'add']('hidden');});}

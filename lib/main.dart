@@ -4,10 +4,16 @@ import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 
 import 'core/bootstrap/default_app_factory.dart';
+import 'core/bootstrap/embedded_quiz_host.dart';
 import 'pptx_editor/presentation/ui/public_presentation_app.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final embeddedHost = await buildEmbeddedQuizHost(arguments);
+  if (embeddedHost != null) {
+    runApp(embeddedHost);
+    return;
+  }
   try {
     final controller = await WindowController.fromCurrentEngine();
     final arguments = jsonDecode(controller.arguments);
@@ -23,6 +29,9 @@ Future<void> main() async {
           bounds.every((v) => v is num)) {
         runApp(PublicPresentationApp(
           presentationId: id,
+          quizServerUrl: arguments['quizServerUrl'] is String
+              ? arguments['quizServerUrl'] as String
+              : '',
           displayId: displayId,
           displayBounds: Rect.fromLTWH(
             (bounds[0] as num).toDouble(),

@@ -1,3 +1,9 @@
+import 'package:provider/provider.dart';
+import '../../../core/utils/pptx_quiz_marker.dart';
+import '../../../core/utils/pptx_quiz_definition.dart';
+import '../../../presentation/controllers/professor_controller.dart';
+import 'quiz_slide_runtime.dart';
+import 'quiz_audience_slide.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -108,6 +114,7 @@ class DocumentPlayer extends StatefulWidget {
   final VoidCallback? onExit;
   final bool audienceMode;
   final bool pairedWindow;
+  final String quizServerUrl;
   const DocumentPlayer({
     super.key,
     required this.document,
@@ -117,6 +124,7 @@ class DocumentPlayer extends StatefulWidget {
     this.onExit,
     this.audienceMode = false,
     this.pairedWindow = false,
+    this.quizServerUrl = '',
   });
   @override
   State<DocumentPlayer> createState() => _DocumentPlayerState();
@@ -254,6 +262,37 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
   Widget build(BuildContext context) {
     final slides = widget.document.slides;
     final p = widget.document.source;
+    PptxQuizDefinition? quiz;
+    for (final layer in _slide.layers) {
+      final description = switch (layer.content) {
+        ShapeElement(:final altText) => altText,
+        ImageElement(:final altText) => altText,
+        _ => null,
+      };
+      if (PptxQuizMarker.parse(description ?? '') != null) {
+        quiz = PptxQuizDefinition.fromMarker(description);
+        break;
+      }
+    }
+    if (quiz != null &&
+        context.read<ProfessorController?>() == null &&
+        !_black) {
+      return QuizAudienceSlide(
+          key: ValueKey(_slide.id),
+          serverUrl: widget.quizServerUrl,
+          definition: quiz);
+    }
+    if (quiz != null &&
+        context.read<ProfessorController?>() != null &&
+        !_black) {
+      return QuizSlideRuntime(
+        key: ValueKey(_slide.id),
+        definition: quiz,
+        onPrevious: _previous,
+        onNext: _next,
+        onExit: _exit,
+      );
+    }
     if (_showPresenter) {
       return PresenterPanel(
         slideIndex: _index,

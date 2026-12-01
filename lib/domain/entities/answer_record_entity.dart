@@ -12,6 +12,7 @@ class AnswerRecordEntity extends Equatable {
   final bool isCorrect;
   final int score;
   final DateTime answeredAt;
+  final bool pendingReview;
 
   const AnswerRecordEntity({
     required this.id,
@@ -24,6 +25,7 @@ class AnswerRecordEntity extends Equatable {
     required this.isCorrect,
     required this.score,
     required this.answeredAt,
+    this.pendingReview = false,
   });
 
   @override

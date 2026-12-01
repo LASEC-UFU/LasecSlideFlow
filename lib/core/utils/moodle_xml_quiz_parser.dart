@@ -54,6 +54,25 @@ class MoodleXmlQuizParser {
         inputBaseName: parsed.inputBaseName,
         seqCheck: parsed.seqCheck,
         type: type,
+        grading: {
+          'caseSensitive': _childText(node, 'usecase') == '1',
+          'multiple': _childText(node, 'single') == 'false',
+          'points': double.tryParse(_childText(node, 'defaultgrade')) ?? 1,
+          'gapAnswers': {
+            for (final match in RegExp(r'\[\[(\d+)\]\]').allMatches(questionText))
+              'q0:${slot}_p${match.group(1)}': match.group(1),
+          },
+          'answers': [
+            for (final answer in node.findElements('answer'))
+              {
+                'text': _answerText(answer),
+                'fraction':
+                    double.tryParse(answer.getAttribute('fraction') ?? '') ?? 0,
+                'tolerance':
+                    double.tryParse(_childText(answer, 'tolerance')) ?? 0,
+              }
+          ],
+        },
         generalFeedback: feedback,
         rightAnswerHtml: rightAnswerHtml,
         answerControls: parsed.answerControls,
@@ -135,12 +154,13 @@ class MoodleXmlQuizParser {
 
   static String _multichoiceHtml(xml.XmlElement question, String qName) {
     final answers = question.findElements('answer').toList(growable: false);
+    final multiple = _childText(question, 'single') == 'false';
     final buffer = StringBuffer('<div class="answer">');
     for (var i = 0; i < answers.length; i++) {
       final id = '${qName.replaceAll(':', '_')}_answer$i';
       buffer.write('''
 <div class="r$i">
-  <input type="radio" name="${qName}_answer" value="$i" id="$id" />
+  <input type="${multiple ? 'checkbox' : 'radio'}" name="${qName}_${multiple ? 'choice$i' : 'answer'}" value="${multiple ? '1' : i}" id="$id" />
   <label for="$id"><span class="answernumber">${_letter(i)}. </span>${_answerText(answers[i])}</label>
 </div>
 ''');
@@ -180,9 +200,10 @@ class MoodleXmlQuizParser {
     final options = _gapOptions(question);
     return prompt.replaceAllMapped(RegExp(r'\[\[(\d+)\]\]'), (match) {
       final gap = int.tryParse(match.group(1) ?? '') ?? 1;
+      final target = options.where((o) => o.index == gap).firstOrNull;
       final groupOptions = type == 'ddwtos'
           ? <_GapOption>[]
-          : options.where((o) => o.group == gap).toList();
+          : options.where((o) => o.group == (target?.group ?? gap)).toList();
       final visibleOptions = groupOptions.isEmpty ? options : groupOptions;
       final buffer = StringBuffer('<select name="${qName}_p$gap">');
       buffer.write('<option value="0"></option>');

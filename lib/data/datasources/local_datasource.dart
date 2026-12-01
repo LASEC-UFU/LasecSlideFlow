@@ -332,6 +332,7 @@ class LocalDatasource {
       'roundId': answer.roundId,
       'answerData': answer.answerData,
       'isCorrect': answer.isCorrect,
+      'pendingReview': answer.pendingReview,
       'score': answer.score,
       'answeredAt': answer.answeredAt.toUtc().toIso8601String(),
     });
@@ -352,6 +353,21 @@ class LocalDatasource {
           (item['questionSlot'] as num?)?.toInt() == questionSlot &&
           item['roundId'] == roundId,
     );
+  }
+
+  Future<List<Map<String, dynamic>>> pendingReviews(int sessionId) async =>
+      _maps((await _read())['answers']).where((answer) =>
+          answer['sessionId'] == sessionId && answer['pendingReview'] == true).toList();
+
+  Future<void> gradeReview(int sessionId, int answerId, int score) async {
+    if (score < 0) throw ArgumentError.value(score);
+    final document = await _read();
+    final answers = _maps(document['answers']);
+    final answer = answers.where((a) => a['sessionId'] == sessionId && a['id'] == answerId).firstOrNull;
+    if (answer == null) throw StateError('Resposta não encontrada nesta sessão.');
+    answer['score'] = score; answer['isCorrect'] = score > 0; answer['pendingReview'] = false;
+    document['answers'] = answers;
+    await _write(document);
   }
 
   Future<List<ScoreEntity>> loadScores(int sessionId) async {

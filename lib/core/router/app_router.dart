@@ -30,7 +30,10 @@ class AppRouter {
   static GoRouter build(BuildContext context) {
     return GoRouter(
       navigatorKey: rootNavigatorKey,
-      initialLocation: login,
+      // O desktop jÃ¡ Ã© o host/apresentador. Iniciar em /login cria um frame
+      // escuro de Quiz antes do redirect para o editor de slides.
+      initialLocation:
+          context.read<AuthController>().isDesktopHost ? pptxEditor : login,
       redirect: (context, state) {
         final auth = context.read<AuthController>();
         final loc = state.matchedLocation;

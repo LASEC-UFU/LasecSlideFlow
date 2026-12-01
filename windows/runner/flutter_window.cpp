@@ -4,14 +4,28 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, HWND parent)
+    : project_(project), embedded_parent_(parent) {}
 
 FlutterWindow::~FlutterWindow() {}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
+  }
+
+  if (embedded_parent_ != nullptr) {
+    if (!::IsWindow(embedded_parent_)) return false;
+    HWND handle = GetHandle();
+    const LONG_PTR style = ::GetWindowLongPtr(handle, GWL_STYLE);
+    ::SetWindowLongPtr(handle, GWL_STYLE,
+        (style & ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) | WS_CHILD | WS_CLIPSIBLINGS);
+    ::SetLastError(0);
+    if (::SetParent(handle, embedded_parent_) == nullptr && ::GetLastError() != 0) return false;
+    // The Office host positions and reveals this window only after computing
+    // the slide rectangle. Never flash a standalone Quiz over the editor.
+    ::SetWindowPos(handle, nullptr, 0, 0, 1, 1,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   }
 
   RECT frame = GetClientArea();
@@ -28,7 +42,7 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (embedded_parent_ == nullptr) this->Show();
   });
 
   // Flutter can complete the first frame before the "show window" callback is

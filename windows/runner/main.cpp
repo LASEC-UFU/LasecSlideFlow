@@ -22,9 +22,22 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  HWND quiz_parent = nullptr;
+  for (size_t i = 0; i + 1 < command_line_arguments.size(); ++i) {
+    if (command_line_arguments[i] == "--quiz-parent") {
+      try {
+        quiz_parent = reinterpret_cast<HWND>(
+            static_cast<uintptr_t>(std::stoull(command_line_arguments[i + 1])));
+      } catch (...) {
+        return EXIT_FAILURE;
+      }
+      if (!::IsWindow(quiz_parent)) return EXIT_FAILURE;
+    }
+  }
+
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, quiz_parent);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"LasecSlideFlow", origin, size)) {

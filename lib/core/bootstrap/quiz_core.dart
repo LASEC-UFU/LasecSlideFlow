@@ -140,5 +140,4 @@ class QuizCore {
 
     return parsed[questionXmlIndex];
   }
-
 }

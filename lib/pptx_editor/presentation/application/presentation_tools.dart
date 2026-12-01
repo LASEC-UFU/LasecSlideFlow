@@ -1,3 +1,4 @@
+import '../../../core/utils/quiz_slide_document.dart';
 import 'presentation_command_bus.dart';
 import '../infrastructure/project_codec.dart';
 import '../infrastructure/presentation_package.dart';
@@ -15,6 +16,7 @@ class PresentationTools {
   final PresentationCommandBus bus;
   final void Function()? onBeforeSourceChanged;
   final void Function(Uint8List? originalPptx)? onSourceChanged;
+  final Future<Map<String, Object?>> Function(String, Map<String, Object?>)? onRuntimeCommand;
   Uint8List? _originalPptx;
   List<PresentationLayer>? _clipboard;
   String? _clipboardSlideId;
@@ -23,10 +25,22 @@ class PresentationTools {
   PresentationTools(this.bus,
       {Uint8List? originalPptx,
       this.onBeforeSourceChanged,
-      this.onSourceChanged})
+      this.onSourceChanged, this.onRuntimeCommand})
       : _originalPptx = originalPptx;
 
   static const _inputs = <String, Map<String, String>>{
+    'quiz.insert': {'marker': 'string', 'index': 'integer'},
+    'quiz.configure': {'slideId': 'string', 'marker': 'string'},
+    'quiz.importXml': {'xml': 'string', 'index': 'integer'},
+    'quiz.openSession': {'slideId': 'string'},
+    'quiz.getSession': {},
+    'quiz.releaseQuestion': {'index': 'integer'},
+    'quiz.closeQuestion': {},
+    'quiz.resetSession': {},
+    'quiz.finishSession': {},
+    'quiz.getPendingReviews': {},
+    'quiz.gradeAnswer': {'answerId': 'integer', 'score': 'integer'},
+    'quiz.setStudentPassword': {'password': 'string'},
     'text.changeStyle': {
       'slideId': 'string',
       'elementId': 'string',
@@ -385,6 +399,7 @@ class PresentationTools {
   };
 
   static const _optionalInputs = <String, Map<String, String>>{
+    'text.create': {'description': 'string'},
     'connector.create': {
       'startElementId': 'string',
       'endElementId': 'string',
@@ -440,6 +455,7 @@ class PresentationTools {
 
   List<Map<String, Object?>> get schemas => [
         for (final entry in _inputs.entries)
+          if (!_runtimeNames.contains(entry.key) || onRuntimeCommand != null)
           {
             'name': entry.key,
             'description':
@@ -463,6 +479,23 @@ class PresentationTools {
           },
       ];
 
+  static const _runtimeNames = {
+    'quiz.openSession', 'quiz.getSession', 'quiz.releaseQuestion',
+    'quiz.closeQuestion', 'quiz.resetSession', 'quiz.finishSession',
+    'quiz.getPendingReviews', 'quiz.gradeAnswer', 'quiz.setStudentPassword',
+  };
+
+  Future<Map<String, Object?>> invoke(String name, Map<String, Object?> input,
+      {CommandOrigin origin = CommandOrigin.agent}) async {
+    if (!_runtimeNames.contains(name)) return call(name, input, origin: origin);
+    try {
+      _validate(name, input);
+      final callback = onRuntimeCommand;
+      if (callback == null) throw const CommandFailure('unavailable', 'Sessão de Quiz indisponível neste ambiente.');
+      return await callback(name, input);
+    } catch (error) { return {'ok': false, 'message': '$error'}; }
+  }
+
   Map<String, Object?> call(
     String name,
     Map<String, Object?> input, {
@@ -471,6 +504,20 @@ class PresentationTools {
     try {
       _validate(name, input);
       switch (name) {
+        case 'quiz.importXml':
+          final definitions =
+              QuizSlideDocument.importXml(input['xml'] as String);
+          if (definitions.isEmpty) {
+            throw const FormatException('O arquivo n?o cont?m quest?es.');
+          }
+          bus.executeBatch([
+            for (var i = 0; i < definitions.length; i++)
+              PresentationCommand('quiz.insert', {
+                'marker': definitions[i].toMarker(),
+                'index': (input['index'] as int) + i,
+              }),
+          ], origin: origin);
+
         case 'shape.listPresets':
           return {'ok': true, 'presets': OoxmlGeometry.presetNames};
         case 'import.pptx':

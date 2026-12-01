@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/config/app_config.dart';
+import 'ranking_page.dart';
 import '../../../core/config/quiz_runtime_config.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
@@ -19,10 +20,13 @@ import '../../controllers/professor_controller.dart';
 import '../../widgets/question_engine_widget.dart';
 import '../../widgets/moodle_html_renderer.dart';
 import '../../widgets/timer_widget.dart';
+import '../../widgets/quiz_review_dialog.dart';
 
 /// Painel do professor – controle de questões + status do quiz.
 class ProfessorHomePage extends StatefulWidget {
-  const ProfessorHomePage({super.key});
+  const ProfessorHomePage({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   State<ProfessorHomePage> createState() => _ProfessorHomePageState();
@@ -88,7 +92,8 @@ class _ProfessorHomePageState extends State<ProfessorHomePage> {
             },
             child: Scaffold(
               body: Container(
-                decoration: BoxDecoration(gradient: context.appColors.bgGradient),
+                decoration:
+                    BoxDecoration(gradient: context.appColors.bgGradient),
                 child: SafeArea(
                   child: Responsive.isDesktop(context)
                       ? _DesktopLayout(
@@ -144,7 +149,11 @@ class _DesktopLayout extends StatelessWidget {
     return Row(
       children: [
         // Painel lateral – lista de questões
-        if (prof.isListNavigation) ...[
+        if (prof.isListNavigation &&
+            context
+                    .findAncestorWidgetOfExactType<ProfessorHomePage>()
+                    ?.embedded !=
+                true) ...[
           SizedBox(
             width: 320,
             child: _QuestionListPanel(
@@ -269,22 +278,25 @@ class _ProfessorAppBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
-          Builder(
-            builder: (ctx) {
-              final isOffline =
-                  ctx.read<QuizRuntimeConfig>().isOffline;
-              return IconButton(
-                icon: Icon(Icons.arrow_back_ios_new_rounded,
-                    color: ctx.appColors.textSecondary, size: 20),
-                tooltip: isOffline
-                    ? 'Configurações do quiz'
-                    : 'Seleção de questionário',
-                onPressed: () => isOffline
-                    ? ctx.push('${AppRouter.professorSetup}?force')
-                    : ctx.push(AppRouter.professorQuiz),
-              );
-            },
-          ),
+          if (context
+                  .findAncestorWidgetOfExactType<ProfessorHomePage>()
+                  ?.embedded !=
+              true)
+            Builder(
+              builder: (ctx) {
+                final isOffline = ctx.read<QuizRuntimeConfig>().isOffline;
+                return IconButton(
+                  icon: Icon(Icons.arrow_back_ios_new_rounded,
+                      color: ctx.appColors.textSecondary, size: 20),
+                  tooltip: isOffline
+                      ? 'Configurações do quiz'
+                      : 'Seleção de questionário',
+                  onPressed: () => isOffline
+                      ? ctx.push('${AppRouter.professorSetup}?force')
+                      : ctx.push(AppRouter.professorQuiz),
+                );
+              },
+            ),
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -321,9 +333,8 @@ class _ProfessorAppBar extends StatelessWidget {
                       ? AppTheme.accent
                       : AppTheme.textSecondary,
                 ),
-                onPressed: isTimerOptionEnabled
-                    ? () => onToggleStartTimer!()
-                    : null,
+                onPressed:
+                    isTimerOptionEnabled ? () => onToggleStartTimer!() : null,
               ),
             ),
           if (onToggleFeedback != null)
@@ -332,7 +343,9 @@ class _ProfessorAppBar extends StatelessWidget {
                 showFeedback
                     ? Icons.visibility_off_rounded
                     : Icons.feedback_rounded,
-                color: showFeedback ? AppTheme.warning : (hasFeedback ? AppTheme.accent : AppTheme.textSecondary),
+                color: showFeedback
+                    ? AppTheme.warning
+                    : (hasFeedback ? AppTheme.accent : AppTheme.textSecondary),
               ),
               tooltip: showFeedback ? 'Ocultar feedback' : 'Mostrar feedback',
               onPressed: hasFeedback ? onToggleFeedback : null,
@@ -361,16 +374,20 @@ class _ProfessorAppBar extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.bar_chart_rounded, color: AppTheme.accent),
             tooltip: 'Ver Ranking',
-            onPressed: () => context.push(AppRouter.professorRank),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RankingPage())),
           ),
-          IconButton(
-            icon: Icon(Icons.logout, color: context.appColors.textSecondary),
-            tooltip: 'Sair',
-            onPressed: () async {
-              await auth.logout();
-              if (context.mounted) context.go(AppRouter.login);
-            },
-          ),
+          if (context
+                  .findAncestorWidgetOfExactType<ProfessorHomePage>()
+                  ?.embedded !=
+              true)
+            IconButton(
+              icon: Icon(Icons.logout, color: context.appColors.textSecondary),
+              tooltip: 'Sair',
+              onPressed: () async {
+                await auth.logout();
+                if (context.mounted) context.go(AppRouter.login);
+              },
+            ),
         ],
       ),
     );
@@ -401,8 +418,8 @@ class _QuestionListPanel extends StatelessWidget {
           child: Text(
             'Nenhuma questão disponível.\nConsulte o log de carregamento.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-                color: context.appColors.textSecondary, fontSize: 13),
+            style:
+                TextStyle(color: context.appColors.textSecondary, fontSize: 13),
           ),
         ),
       );
@@ -678,7 +695,8 @@ class _ControlPanelState extends State<_ControlPanel> {
     final isSingle = prof.isSingleQuestionNavigation;
     final runtime = context.read<QuizRuntimeConfig>();
     final displayIndex = isSingle && runtime.slideDisplayIndex > 0
-        ? runtime.slideDisplayIndex - 1   // converte para 0-based para manter compatibilidade
+        ? runtime.slideDisplayIndex -
+            1 // converte para 0-based para manter compatibilidade
         : selectedIndex;
     final hasFeedback =
         selectedQ != null && selectedQ.generalFeedback.trim().isNotEmpty;
@@ -697,9 +715,7 @@ class _ControlPanelState extends State<_ControlPanel> {
             onToggleCorrectAnswer: isSingle
                 ? () => setState(() => _showCorrectAnswer = !_showCorrectAnswer)
                 : null,
-            onResetQuiz: isSingle
-                ? () => _confirmReset(context, prof)
-                : null,
+            onResetQuiz: isSingle ? () => _confirmReset(context, prof) : null,
             showFeedback: _showFeedback,
             hasFeedback: hasFeedback,
             onToggleFeedback: isSingle
@@ -752,16 +768,15 @@ class _ControlPanelState extends State<_ControlPanel> {
                   OutlinedButton.icon(
                     onPressed: selectedQ.generalFeedback.trim().isEmpty
                         ? null
-                        : () =>
-                            setState(() => _showFeedback = !_showFeedback),
+                        : () => setState(() => _showFeedback = !_showFeedback),
                     icon: Icon(
                       _showFeedback
                           ? Icons.visibility_off_rounded
                           : Icons.feedback_rounded,
                       size: 16,
                     ),
-                    label: Text(
-                        _showFeedback ? 'Ocultar feedback' : 'Feedback'),
+                    label:
+                        Text(_showFeedback ? 'Ocultar feedback' : 'Feedback'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: _showFeedback
                           ? AppTheme.warning
@@ -772,8 +787,7 @@ class _ControlPanelState extends State<_ControlPanel> {
                             : AppTheme.textSecondary,
                       ),
                       minimumSize: const Size(0, 34),
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
@@ -783,6 +797,8 @@ class _ControlPanelState extends State<_ControlPanel> {
           ],
 
           // ── Botões de ação ───────────────────────────────────────────
+          if (prof.supportsManualReview)
+            OutlinedButton.icon(onPressed: () => showQuizReviewDialog(context), icon: const Icon(Icons.rate_review_outlined), label: const Text('Corrigir respostas dissertativas')),
           if (state.isActive)
             _ActionButton(
               label: 'Encerrar Questão',
@@ -844,8 +860,7 @@ class _ControlPanelState extends State<_ControlPanel> {
                     Border.all(color: AppTheme.danger.withValues(alpha: 0.4)),
               ),
               child: Text(prof.error!,
-                  style:
-                      const TextStyle(color: AppTheme.danger, fontSize: 13)),
+                  style: const TextStyle(color: AppTheme.danger, fontSize: 13)),
             ),
           ],
         ],
@@ -981,8 +996,8 @@ class _TopControlsColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showAppBar = Responsive.isDesktop(context) ||
-        prof.isSingleQuestionNavigation;
+    final showAppBar =
+        Responsive.isDesktop(context) || prof.isSingleQuestionNavigation;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -999,8 +1014,8 @@ class _TopControlsColumn extends StatelessWidget {
             onToggleFeedback: onToggleFeedback,
             startTimerOnFirstResponse: prof.startTimerOnFirstResponse,
             isTimerOptionEnabled: !state.isActive,
-            onToggleStartTimer: () =>
-                prof.setStartTimerOnFirstResponse(!prof.startTimerOnFirstResponse),
+            onToggleStartTimer: () => prof
+                .setStartTimerOnFirstResponse(!prof.startTimerOnFirstResponse),
           ),
         _StatusCard(state: state),
         const SizedBox(height: 16),
@@ -1080,10 +1095,9 @@ class _QrBox extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final qrSize = (constraints.maxWidth.isFinite
-                ? constraints.maxWidth
-                : 160.0)
-            .clamp(80.0, 260.0);
+        final qrSize =
+            (constraints.maxWidth.isFinite ? constraints.maxWidth : 160.0)
+                .clamp(80.0, 260.0);
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1103,8 +1117,8 @@ class _QrBox extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               url,
-              style: const TextStyle(
-                  color: AppTheme.textSecondary, fontSize: 10),
+              style:
+                  const TextStyle(color: AppTheme.textSecondary, fontSize: 10),
               textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1137,7 +1151,11 @@ class _StatusCard extends StatelessWidget {
           AppTheme.accent,
           Icons.emoji_events
         ),
-      _ => ('Aguardando Início', context.appColors.textSecondary, Icons.hourglass_empty),
+      _ => (
+          'Aguardando Início',
+          context.appColors.textSecondary,
+          Icons.hourglass_empty
+        ),
     };
 
     return Container(
@@ -1531,8 +1549,8 @@ class _MiniRanking extends StatelessWidget {
                 Expanded(
                   child: Text(
                     s.studentName,
-                    style: TextStyle(
-                        color: appColors.textPrimary, fontSize: 13),
+                    style:
+                        TextStyle(color: appColors.textPrimary, fontSize: 13),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -1551,4 +1569,3 @@ class _MiniRanking extends StatelessWidget {
     );
   }
 }
-

@@ -42,3 +42,8 @@ abstract class IQuizRuntimeRepository {
   });
   Future<void> saveRemoteAnswer(Map<String, dynamic> body);
 }
+
+abstract interface class IManualQuizReviewRepository {
+  Future<List<Map<String, dynamic>>> pendingReviews();
+  Future<void> gradeReview(int answerId, int score);
+}

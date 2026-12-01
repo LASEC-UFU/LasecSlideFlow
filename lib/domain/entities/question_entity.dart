@@ -24,6 +24,7 @@ class QuestionEntity extends Equatable {
   final String generalFeedback;
   final String rightAnswerHtml;
   final List<MoodleAnswerControl> answerControls;
+  final Map<String, dynamic> grading;
 
   // Dados específicos por tipo
   final String? answerInputName; // campo de texto para numerical/shortanswer
@@ -45,6 +46,7 @@ class QuestionEntity extends Equatable {
     this.generalFeedback = '',
     this.rightAnswerHtml = '',
     this.answerControls = const [],
+    this.grading = const {},
     this.answerInputName,
     this.matchData,
     this.gapInputData,

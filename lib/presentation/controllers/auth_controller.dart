@@ -31,7 +31,6 @@ class AuthController extends ChangeNotifier {
   bool get isLoggedIn => _user != null;
   bool get isDesktopHost =>
       !kIsWeb &&
-      _repo.supportsLocalSetup &&
       const {
         TargetPlatform.windows,
         TargetPlatform.macOS,

@@ -49,7 +49,7 @@
     <Resources>
       <bt:Images><bt:Image id="Icon.16" DefaultValue="https://localhost:3000/assets/icon-16.png" /><bt:Image id="Icon.32" DefaultValue="https://localhost:3000/assets/icon-32.png" /><bt:Image id="Icon.80" DefaultValue="https://localhost:3000/assets/icon-80.png" /></bt:Images>
       <bt:Urls><bt:Url id="Taskpane.Url" DefaultValue="https://localhost:3000/taskpane.html" /><bt:Url id="Welcome.Url" DefaultValue="https://github.com/LASEC-UFU/LasecSlideFlow" /></bt:Urls>
-      <bt:ShortStrings><bt:String id="Welcome.Title" DefaultValue="LasecSlideFlow" /><bt:String id="Tab.Label" DefaultValue="Quiz" /><bt:String id="Group.Label" DefaultValue="Quiz" /><bt:String id="Pane.Label" DefaultValue="Abrir LasecSlideFlow" /></bt:ShortStrings>
+      <bt:ShortStrings><bt:String id="Welcome.Title" DefaultValue="LasecSlideFlow" /><bt:String id="Tab.Label" DefaultValue="LasecFlow" /><bt:String id="Group.Label" DefaultValue="Quiz" /><bt:String id="Pane.Label" DefaultValue="Abrir LasecSlideFlow" /></bt:ShortStrings>
       <bt:LongStrings><bt:String id="Welcome.Description" DefaultValue="Abra o painel do LasecSlideFlow para configurar Quiz e acompanhar participantes." /><bt:String id="Pane.Description" DefaultValue="Conecte o PowerPoint ao serviço local LasecSlideFlow." /></bt:LongStrings>
     </Resources>
   </VersionOverrides>

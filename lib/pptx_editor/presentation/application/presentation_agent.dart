@@ -125,7 +125,7 @@ class PresentationAgent extends ChangeNotifier {
                     : 'Preview anexado para visão.',
               };
             } else {
-              result = tools.call(name, input);
+              result = await tools.invoke(name, input);
             }
           } catch (_) {
             result = {

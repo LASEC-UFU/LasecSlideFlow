@@ -1,61 +1,46 @@
-# LasecSlideFlow PowerPoint add-in
+# LasecFlow no PowerPoint e no Desktop
 
-The add-in and the Desktop editor use the same Quiz fields and the same PPTX metadata. The PowerPoint add-in opens from the **Quiz** ribbon tab; the Desktop editor exposes the same Quiz panel from its **Quiz** ribbon tab.
+O MSI instala o suplemento COM e o motor Flutter local. A aba **LasecFlow** aparece no PowerPoint e no editor Desktop. No modo de edição, o Quiz ocupa o retângulo do slide; o restante do editor permanece acessível. Durante a apresentação, a superfície ocupa o slide projetado.
 
-## Quiz fields
+## Fluxo de uso
 
-Both editors write these fields inside the selected PowerPoint object's alt-text description:
+1. Crie ou abra uma apresentação PPTX.
+2. Na aba LasecFlow, use **Inserir Quiz**. O Quiz entra após o slide atual.
+3. Configure a questão dentro da superfície do slide, ou use **Importar questões** para selecionar um XML Moodle. Cada questão importada gera um slide.
+4. Escolha **Local** para usar questões embutidas e senha compartilhada, ou **Abrir Moodle** para selecionar um curso e questionário remoto.
+5. Abra a sessão no próprio slide. O QR Code aponta para o servidor real daquela sessão. Libere e encerre questões nos controles do slide; acompanhe o ranking e corrija respostas dissertativas.
+6. Salve o PPTX no editor que estiver usando. As alterações do complemento modificam a apresentação em memória e seguem o fluxo de salvamento do PowerPoint.
 
-- Question and four choices
-- Correct choice, points, feedback visibility and time limit
-- Advanced Quiz options and timer start behavior
+## Dados compartilhados
 
-The serialized contract is `quiz_data=<base64url-json>` under the existing invisible `{QUIZ}` marker. The schema is:
+Os dois editores armazenam `{QUIZ}` e `quiz_data=<base64url-json>` no texto alternativo de uma forma. Esse marcador não aparece no slide. O JSON mantém `schemaVersion: 1`, pergunta, alternativas, gabarito, pontos, duração, início do timer, feedback, modo e senha local. Importações preservam `moodleXml` com a questão original e seus recursos embutidos. Campos desconhecidos são mantidos ao editar.
 
-```json
-{
-  "schemaVersion": 1,
-  "type": "multichoice",
-  "question": "Question text",
-  "choices": ["A", "B", "C", "D"],
-  "correctIndex": 0,
-  "points": 1,
-  "showFeedback": true,
-  "durationSeconds": 30,
-  "developerMode": false,
-  "startOnFirstResponse": false
-}
+No modo remoto, somente a URL, os IDs de curso e questionário e o título ficam no PPTX. Senhas e tokens Moodle permanecem na memória do processo e precisam ser informados novamente ao abrir outra sessão. Alunos usam suas próprias credenciais; o servidor encaminha as respostas para as tentativas individuais no Moodle.
+
+## Hospedagem nativa
+
+`windows-com/QuizSlideHost.cs` acompanha o slide ativo no STA do Office e inicia o executável instalado com `--quiz-state`, `--quiz-parent` e `--quiz-port`. O runner cria uma janela filha oculta; o suplemento calcula o retângulo do slide antes de exibi-la. Em slides comuns, a janela é ocultada. No encerramento, o suplemento fecha o host que criou.
+
+O host Flutter usa uma porta disponível por sessão para coexistir com o Desktop. O MSI permite o executável na sub-rede local. O arquivo de comunicação fica em uma pasta temporária exclusiva e transporta apenas o estado do slide e as alterações de metadados, sem credenciais Moodle. Falhas do host são registradas em `%LOCALAPPDATA%\LasecSlideFlow\logs\powerpoint-host.log`.
+
+O PowerPoint de 32 ou 64 bits usa a mesma DLL AnyCPU .NET Framework 4.8; o MSI registra ambas as visualizações do registro. A execução dentro do Office e a compatibilidade com escalas DPI diferentes precisam ser verificadas no PowerPoint instalado, além da compilação e do teste de hospedagem nativa.
+
+## Verificação
+
+```powershell
+flutter analyze
+flutter test
+flutter build windows --release
+dotnet build office-addin/windows-com/LasecSlideFlow.PowerPointAddin.csproj --configuration Release
+dotnet build tool/quiz_host_probe/QuizHostProbe.csproj --configuration Release
 ```
 
-The Quiz stays in the PPTX. There is no separate `.slideflow` quiz archive. The marker is stored in alt text and never drawn on the slide. Both editors preserve the object's existing descriptive alt text outside the marker.
+Copie a DLL compilada para `build/windows/x64/runner/Release/office-addin/com/` e passe esse caminho ao `QuizHostProbe.exe`. O probe verifica janela filha, limites na edição, servidor local, ativação durante a apresentação, retorno de alterações e ocultação em slides comuns. Ele não substitui a validação do carregamento COM pelo Office.
 
-## Add-in nativo offline para Windows
+## Tipos de questão
 
-O MSI instala `LasecSlideFlow.PowerPointAddin.dll` como add-in COM e registra-o para carregar automaticamente com o PowerPoint. Reinicie o PowerPoint após instalar; a aba **Quiz** aparecerá na faixa de opções. Não é necessário baixar ou carregar um manifesto XML.
+O editor local oferece múltipla escolha, verdadeiro/falso, resposta curta, numérica com tolerância, dissertativa com revisão manual, associação, ordenação e seleção de palavras. Importações preservam os demais tipos Moodle. Preservar o XML não implica que todos os plugins de terceiros ou scripts Moodle sejam executáveis offline; recursos que dependem do Moodle continuam exigindo conexão e suporte do tipo no motor.
 
-O add-in nativo usa a automação local do PowerPoint para ler e gravar `quiz_data=<base64url-json>` no texto alternativo do objeto PPTX. A edição não depende da internet. A aba **Sessão local** consulta `http://localhost:8080`; para acompanhar alunos ou reiniciar uma sessão, abra o LasecSlideFlow Desktop na mesma máquina.
+## Variante Office.js
 
-## Add-in conectado baseado em Office.js
-
-O `manifest.production.xml` e o painel web hospedado no GitHub Pages são uma alternativa conectada. A interface usa Office.js servido pelo CDN da Microsoft, portanto precisa de internet para iniciar. Essa versão não é a instalação offline incluída no MSI.
-
-## Desenvolvimento do add-in COM offline
-
-O projeto .NET Framework 4.8 em `windows-com/` implementa `IDTExtensibility2`, `IRibbonExtensibility` e os callbacks RibbonX. O MSI registra o add-in no Office para as visualizações de registro de 32 e 64 bits.
-
-## Desenvolvimento do add-in Office.js
-
-Para executar o painel web de desenvolvimento, use `npm install`, `npx office-addin-dev-certs install` e `npm start`; carregue `manifest.xml` em **Insert > My Add-ins > Upload My Add-in**. Esse modo requer Office.js e não funciona totalmente offline.
-
-## Local service API
-
-The Desktop process hosts the local service; the PowerPoint add-in does not start a second application server. Its session tab reads `/api/health`, `/api/capabilities`, `/api/state`, `/api/students`, `/api/scores` and `/api/reset`. Desktop must be open and its presentation service running for those session controls; authoring Quiz metadata in the PPTX works independently.
-
-
-## Importa??o e Moodle no suplemento COM
-
-A aba Quiz oferece **Importar quest?es** (seletor de XML Moodle e sele??o das quest?es) e **Abrir Moodle** (autentica??o, cursos, question?rios e inser??o de v?nculo no slide). Credenciais e tokens permanecem somente na mem?ria do formul?rio.
-
-Cada quest?o XML selecionada insere um slide ap?s o atual. O campo `moodleXml` em `quiz_data` preserva a quest?o original, inclusive anexos embutidos. Quest?es importadas e v?nculos remotos ficam protegidos contra sobrescrita pelo formul?rio simplificado. Sua edi??o deve ser feita na origem e seguida de nova importa??o.
-
-Limita??es atuais: a preserva??o XML e a sele??o remota ainda precisam ser integradas ao motor de execu??o de slides; n?o equivalem a suporte completo ? apresenta??o e corre??o de todos os tipos Moodle. O editor local simplificado tamb?m n?o substitui o banco de quest?es Moodle. A sess?o local depende de um servidor Desktop ativo.
+Os manifestos de desenvolvimento continuam disponíveis no repositório, com a aba LasecFlow. Essa variante carrega Office.js pela rede e não é a hospedagem COM offline distribuída no MSI. O manifesto externo não é publicado como instalador separado.
