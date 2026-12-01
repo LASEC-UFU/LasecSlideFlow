@@ -481,7 +481,7 @@ class MoodleStateDatasource implements IStateDatasource {
     final now = DateTime.now();
     final roundId = now.microsecondsSinceEpoch.toString();
     final startedAt = startOnFirstResponse ? '' : now.toUtc().toIso8601String();
-    final endsAt = startOnFirstResponse
+    final endsAt = startOnFirstResponse || duration <= 0
         ? ''
         : now.add(Duration(seconds: duration)).toUtc().toIso8601String();
 

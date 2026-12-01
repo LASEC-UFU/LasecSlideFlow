@@ -13,7 +13,8 @@ import '../../domain/entities/user_entity.dart';
 import '../../domain/repositories/i_quiz_repository.dart';
 import '../../domain/repositories/i_quiz_runtime_repository.dart';
 
-class MoodleRuntimeQuizRepository implements IQuizRuntimeRepository {
+class MoodleRuntimeQuizRepository
+    implements IQuizRuntimeRepository, IQuizTimerRuntimeRepository {
   final IQuizRepository _moodleQuiz;
   final QuizRuntimeConfig _config;
 
@@ -161,6 +162,13 @@ class MoodleRuntimeQuizRepository implements IQuizRuntimeRepository {
     final user = _requireUser();
     final course = await _resolveCourse();
     return _moodleQuiz.getQuizState(user, course.id);
+  }
+
+  @override
+  Future<QuizStateEntity> startTimerIfNeeded() async {
+    final user = _requireUser();
+    final course = await _resolveCourse();
+    return _moodleQuiz.startQuestionTimerIfNeeded(user, course.id);
   }
 
   @override

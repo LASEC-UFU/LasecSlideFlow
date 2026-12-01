@@ -30,6 +30,9 @@ class _Datasource implements IMoodleDatasource {
 }
 
 class _Api implements IQuizRepository {
+  QuizStateEntity state = QuizStateEntity.empty();
+  int releases = 0;
+  int timerStarts = 0;
   final submissions =
       <({int user, int attempt, Map<String, String> answers})>[];
   @override
@@ -73,9 +76,49 @@ class _Api implements IQuizRepository {
       required bool startOnFirstResponse,
       required int totalPages,
       required String quizName,
-      required int quizId}) async {}
+      required int quizId}) async {
+    releases++;
+    state = QuizStateEntity(
+        status: QuizStatus.active,
+        currentPage: page,
+        currentSlot: slot,
+        totalPages: totalPages,
+        courseId: courseId,
+        quizId: quizId,
+        roundId: 'moodle-round-$releases',
+        durationSeconds: duration,
+        startOnFirstResponse: startOnFirstResponse,
+        timerStarted: !startOnFirstResponse);
+  }
+
   @override
-  Future<void> closeQuestion(UserEntity user, int courseId) async {}
+  Future<void> closeQuestion(UserEntity user, int courseId) async {
+    state = const QuizStateEntity(status: QuizStatus.closed);
+  }
+
+  @override
+  Future<QuizStateEntity> getQuizState(UserEntity user, int courseId) async =>
+      state;
+  @override
+  Future<QuizStateEntity> startQuestionTimerIfNeeded(
+      UserEntity user, int courseId) async {
+    timerStarts++;
+    final now = DateTime.now();
+    state = QuizStateEntity(
+        status: state.status,
+        currentPage: state.currentPage,
+        currentSlot: state.currentSlot,
+        quizId: state.quizId,
+        courseId: state.courseId,
+        roundId: state.roundId,
+        durationSeconds: state.durationSeconds,
+        startOnFirstResponse: true,
+        timerStarted: true,
+        startedAt: now,
+        endsAt: now.add(Duration(seconds: state.durationSeconds)));
+    return state;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -108,7 +151,7 @@ void main() {
     Map<String, dynamic> answer(int id) => {
           'studentId': id,
           'questionSlot': 1,
-          'roundId': 'round-1',
+          'roundId': 'moodle-round-1',
           'answers': {'q99:1_answer': '2'}
         };
     await relay.saveRemoteAnswer(answer(11));
@@ -124,5 +167,36 @@ void main() {
     await relay.updateState(const QuizStateEntity(
         status: QuizStatus.closed, currentSlot: 1, roundId: 'round-1'));
     await expectLater(relay.saveRemoteAnswer(answer(12)), throwsStateError);
+  });
+
+  test(
+      'starting a remote timer preserves Moodle round and does not release again',
+      () async {
+    final api = _Api();
+    final relay = MoodleRelayQuizRepository(
+        datasource: _Datasource(),
+        api: api,
+        config: QuizRuntimeConfig.online(
+            moodleBaseUrl: 'https://moodle.example', courseId: 7));
+    await relay.initialize(const LocalUserEntity(
+        id: 1,
+        name: 'Professor',
+        isTeacher: true,
+        token: 'teacher-token',
+        baseUrl: 'https://moodle.example'));
+    await relay.updateState(const QuizStateEntity(
+        status: QuizStatus.active,
+        currentSlot: 1,
+        quizId: 42,
+        roundId: 'local-round',
+        durationSeconds: 30,
+        startOnFirstResponse: true));
+    expect((await relay.getLiveState()).roundId, 'moodle-round-1');
+    final started = await relay.startTimerIfNeeded();
+    expect(started.roundId, 'moodle-round-1');
+    expect(started.timerStarted, true);
+    expect(started.endsAt, isNotNull);
+    expect(api.releases, 1);
+    expect(api.timerStarts, 1);
   });
 }

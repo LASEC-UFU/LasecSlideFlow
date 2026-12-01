@@ -43,7 +43,7 @@ Copie a DLL compilada para `build/windows/x64/runner/Release/office-addin/com/` 
 
 ## Tipos de questão
 
-O editor local oferece múltipla escolha, verdadeiro/falso, resposta curta, numérica com tolerância, dissertativa com revisão manual, associação, ordenação e seleção de palavras. Importações preservam os demais tipos Moodle. Preservar o XML não implica que todos os plugins de terceiros ou scripts Moodle sejam executáveis offline; recursos que dependem do Moodle continuam exigindo conexão e suporte do tipo no motor.
+O editor local oferece múltipla escolha, verdadeiro/falso, resposta curta, numérica com tolerância, dissertativa com revisão manual, associação, ordenação, seleção de palavras, arrastar palavras no texto e texto informativo sem resposta. Importações preservam os demais tipos Moodle. Preservar o XML não implica que todos os plugins de terceiros ou scripts Moodle sejam executáveis offline; recursos que dependem do Moodle continuam exigindo conexão e suporte do tipo no motor.
 
 ## Variante Office.js
 

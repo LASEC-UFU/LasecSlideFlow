@@ -272,13 +272,16 @@ class ProfessorController extends ChangeNotifier {
       startOnFirstResponse: _startTimerOnFirstResponse,
       timerStarted: !_startTimerOnFirstResponse,
       startedAt: _startTimerOnFirstResponse ? null : now,
-      endsAt: _startTimerOnFirstResponse
+      endsAt: _startTimerOnFirstResponse || _selectedDuration <= 0
           ? null
           : now.add(Duration(seconds: _selectedDuration)),
     );
 
     await _quizRepo.updateState(newState);
-    _stateService.updateState(state: newState, question: q);
+    final effectiveState = _quizRepo.operationMode == QuizOperationMode.online
+        ? await _quizRepo.getLiveState()
+        : newState;
+    _stateService.updateState(state: effectiveState, question: q);
     _addLog('Questão ${page + 1} liberada (slot=${q.slot}, round=$roundId).');
   }
 
@@ -395,6 +398,13 @@ class ProfessorController extends ChangeNotifier {
   }
 
   Future<void> _startTimer(QuizStateEntity state) async {
+    if (state.durationSeconds <= 0) return;
+    if (_quizRepo is IQuizTimerRuntimeRepository) {
+      final authoritative =
+          await (_quizRepo as IQuizTimerRuntimeRepository).startTimerIfNeeded();
+      _stateService.updateState(state: authoritative);
+      return;
+    }
     final now = DateTime.now();
     final newState = QuizStateEntity(
       status: QuizStatus.active,

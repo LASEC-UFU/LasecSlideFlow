@@ -120,4 +120,4 @@ jobs:
             ${{ needs.prepare.outputs.msi_name }}
             ${{ needs.prepare.outputs.msi_name }}.sha256
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}

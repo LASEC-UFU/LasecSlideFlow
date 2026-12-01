@@ -47,3 +47,8 @@ abstract interface class IManualQuizReviewRepository {
   Future<List<Map<String, dynamic>>> pendingReviews();
   Future<void> gradeReview(int answerId, int score);
 }
+
+/// Starts a pending timer without releasing the question a second time.
+abstract interface class IQuizTimerRuntimeRepository {
+  Future<QuizStateEntity> startTimerIfNeeded();
+}

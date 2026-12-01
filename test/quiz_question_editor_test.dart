@@ -3,11 +3,75 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xml/xml.dart';
 import 'package:lasec_slide_flow/core/utils/pptx_quiz_definition.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/quiz_question_editor.dart';
+import 'package:lasec_slide_flow/core/utils/quiz_slide_document.dart';
 
 void main() {
-  testWidgets('editing imported question preserves attachments and answer metadata', (tester) async {
+  testWidgets('author can create a drag-word question using the same editor',
+      (tester) async {
+    PptxQuizDefinition? saved;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () async {
+                      saved = await editQuizQuestion(
+                          context, const PptxQuizDefinition());
+                    },
+                    child: const Text('Editar'))))));
+    await tester.tap(find.text('Editar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Arrastar palavras no texto').last);
+    await tester.pumpAndSettle();
+    Finder field(String name) => find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == name);
+    await tester.enterText(field('Enunciado'), 'A unidade de pressão é [[1]].');
+    await tester.enterText(field('Resposta 1'), 'pascal');
+    await tester.enterText(field('Resposta 2'), 'kelvin');
+    await tester.tap(find.text('Salvar questão'));
+    await tester.pumpAndSettle();
+    expect(saved?.type, 'ddwtos');
+    expect(saved!.moodleXml, contains('<dragbox'));
+    final question = QuizSlideDocument.questions(saved!).single;
+    expect(question.gapInputData?.gapCount, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('informational question saves without requiring alternatives',
+      (tester) async {
+    PptxQuizDefinition? saved;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () async {
+                      saved = await editQuizQuestion(
+                          context, const PptxQuizDefinition());
+                    },
+                    child: const Text('Editar'))))));
+    await tester.tap(find.text('Editar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Texto informativo (sem resposta)').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byWidgetPredicate(
+            (w) => w is TextField && w.decoration?.labelText == 'Enunciado'),
+        'Instruções da atividade.');
+    await tester.tap(find.text('Salvar questão'));
+    await tester.pumpAndSettle();
+    expect(saved?.type, 'description');
+    expect(
+        XmlDocument.parse(saved!.moodleXml).findAllElements('answer'), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+      'editing imported question preserves attachments and answer metadata',
+      (tester) async {
     const source = '''<quiz><question type="multichoice">
-      <name><text>Importada</text></name><defaultgrade>2</defaultgrade><single>false</single>
+      <name><text>Importada</text></name><defaultgrade>2.0000000</defaultgrade><single>false</single>
       <questiontext format="html"><text><![CDATA[Observe <img src="@@PLUGINFILE@@/figura.png" />]]></text>
         <file name="figura.png" path="/" encoding="base64">iVBORw0KGgo=</file></questiontext>
       <generalfeedback format="html"><text>Feedback geral</text>
@@ -19,17 +83,28 @@ void main() {
       <shuffleanswers>1</shuffleanswers><penalty>0.25</penalty>
     </question></quiz>''';
     PptxQuizDefinition? saved;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) => TextButton(
-      onPressed: () async { saved = await editQuizQuestion(context, const PptxQuizDefinition(moodleXml: source)); }, child: const Text('Editar'))))));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () async {
+                      saved = await editQuizQuestion(
+                          context, const PptxQuizDefinition(moodleXml: source));
+                    },
+                    child: const Text('Editar'))))));
     await tester.tap(find.text('Editar'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Salvar questão'));
     await tester.pumpAndSettle();
     expect(saved, isNotNull);
-    final q = XmlDocument.parse(saved!.moodleXml).rootElement.getElement('question')!;
-    expect(q.findAllElements('file').map((f) => f.getAttribute('name')), containsAll(['figura.png','feedback.png','alternativa.png']));
-    expect(q.findElements('answer').map((a) => a.getAttribute('fraction')), ['75','25','-100']);
-    expect(q.findElements('answer').first.getElement('feedback')?.innerText, 'Feedback A');
+    final q =
+        XmlDocument.parse(saved!.moodleXml).rootElement.getElement('question')!;
+    expect(q.findAllElements('file').map((f) => f.getAttribute('name')),
+        containsAll(['figura.png', 'feedback.png', 'alternativa.png']));
+    expect(q.findElements('answer').map((a) => a.getAttribute('fraction')),
+        ['75', '25', '-100']);
+    expect(q.findElements('answer').first.getElement('feedback')?.innerText,
+        'Feedback A');
     expect(q.getElement('penalty')?.innerText, '0.25');
     expect(q.getElement('shuffleanswers')?.innerText, '1');
     expect(saved!.points, 2);

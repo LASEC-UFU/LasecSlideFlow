@@ -16,22 +16,9 @@ class MoodleRelayQuizRepository extends MoodleRuntimeQuizRepository {
   final _attempts = <int, int>{};
   final _submitted = <String>{};
   final _submitting = <String>{};
-  QuizStateEntity? _hostState;
-
-  @override
-  Future<void> updateState(QuizStateEntity state) async {
-    await super.updateState(state);
-    _hostState = state;
-  }
-
-  @override
-  Future<QuizStateEntity> getLiveState() async =>
-      _hostState ?? await super.getLiveState();
-
   @override
   Future<QuizStateEntity> resetSession(int quizId, String quizTitle) async {
     final state = await super.resetSession(quizId, quizTitle);
-    _hostState = state;
     _submitted.clear();
     return state;
   }

@@ -181,9 +181,10 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
                       const SizedBox(height: 16),
                       const Text('Tempo por questão'),
                       Wrap(spacing: 6, children: [
-                        for (final seconds in [15, 20, 30, 45, 60, 90, 120])
+                        for (final seconds in [0, 15, 20, 30, 45, 60, 90, 120])
                           ChoiceChip(
-                              label: Text('${seconds}s'),
+                              label: Text(
+                                  seconds == 0 ? 'Sem limite' : '${seconds}s'),
                               selected: definition.durationSeconds == seconds,
                               onSelected: (_) => onChanged(definition.copyWith(
                                   durationSeconds: seconds)))

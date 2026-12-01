@@ -26,6 +26,8 @@ class _QuestionEditorState extends State<_QuestionEditor> {
     'matching': 'Associação',
     'ordering': 'Ordenação',
     'gapselect': 'Selecionar palavras que faltam',
+    'ddwtos': 'Arrastar palavras no texto',
+    'description': 'Texto informativo (sem resposta)',
   };
   late XmlElement _question;
   late String _type;
@@ -48,9 +50,13 @@ class _QuestionEditorState extends State<_QuestionEditor> {
         .findElements('question')
         .first;
     _type = _question.getAttribute('type') ?? 'multichoice';
+    final originalPoints = _question.getElement('defaultgrade')?.innerText;
+    final numericPoints = double.tryParse(originalPoints ?? '');
     _points = TextEditingController(
-        text: _question.getElement('defaultgrade')?.innerText ??
-            '${widget.definition.points}');
+        text: numericPoints != null &&
+                numericPoints == numericPoints.roundToDouble()
+            ? '${numericPoints.toInt()}'
+            : originalPoints ?? '${widget.definition.points}');
     _prompt = TextEditingController(
         text: _question
                 .getElement('questiontext')
@@ -78,14 +84,17 @@ class _QuestionEditorState extends State<_QuestionEditor> {
         _originalAnswers[_originalAnswers.length - 1] = pair.copy();
       }
     } else {
-      for (final answer in _question
-          .findElements(_type == 'gapselect' ? 'selectoption' : 'answer')) {
+      for (final answer in _question.findElements(_type == 'gapselect'
+          ? 'selectoption'
+          : _type == 'ddwtos'
+              ? 'dragbox'
+              : 'answer')) {
         _add(answer.getElement('text')?.innerText ?? '',
             (double.tryParse(answer.getAttribute('fraction') ?? '') ?? 0) > 0);
         _originalAnswers[_originalAnswers.length - 1] = answer.copy();
       }
     }
-    if (_answers.isEmpty && _type != 'essay') {
+    if (_answers.isEmpty && !const {'essay', 'description'}.contains(_type)) {
       if (_type == 'truefalse') {
         _add('true', true);
         _add('false', false);
@@ -138,14 +147,14 @@ class _QuestionEditorState extends State<_QuestionEditor> {
       if (types.containsKey(_type)) {
         q.children.removeWhere((node) =>
             node is XmlElement &&
-            const {'answer', 'subquestion', 'selectoption'}
+            const {'answer', 'subquestion', 'selectoption', 'dragbox'}
                 .contains(node.name.local));
         if (_type == 'multichoice') _replaceText(q, 'single', '$_single');
         final filled = [
           for (var i = 0; i < _answers.length; i++)
             if (_answers[i].text.trim().isNotEmpty) i
         ];
-        if (_type != 'essay' && filled.isEmpty) {
+        if (!const {'essay', 'description'}.contains(_type) && filled.isEmpty) {
           throw const FormatException('Adicione as respostas.');
         }
         if ((_type == 'multichoice' || _type == 'truefalse') &&
@@ -158,13 +167,17 @@ class _QuestionEditorState extends State<_QuestionEditor> {
             correctCount == 0) {
           throw const FormatException('Marque ao menos uma resposta correta.');
         }
-        for (final i in filled) {
+        for (final i in const {'essay', 'description'}.contains(_type)
+            ? <int>[]
+            : filled) {
           final answer = _originalAnswers[i]?.copy() ??
               XmlElement(XmlName(_type == 'matching'
                   ? 'subquestion'
                   : _type == 'gapselect'
                       ? 'selectoption'
-                      : 'answer'));
+                      : _type == 'ddwtos'
+                          ? 'dragbox'
+                          : 'answer'));
           if (_type == 'matching') {
             _replaceText(answer, 'text', _premises[i].text);
             final value =
@@ -206,7 +219,8 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                 _replaceText(answer, 'tolerance', '$tolerance');
               }
             }
-            if (_type == 'gapselect' && answer.getElement('group') == null) {
+            if (const {'gapselect', 'ddwtos'}.contains(_type) &&
+                answer.getElement('group') == null) {
               _replaceText(answer, 'group', '1');
             }
           }
@@ -275,10 +289,11 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                     title: const Text('Uma única resposta correta'),
                     value: _single,
                     onChanged: (v) => setState(() => _single = v)),
-              if (_type == 'gapselect')
+              if (const {'gapselect', 'ddwtos'}.contains(_type))
                 const Text(
                     'Use [[1]], [[2]]… no enunciado. As primeiras opções correspondem às lacunas, na mesma ordem.'),
-              if (types.containsKey(_type) && _type != 'essay') ...[
+              if (types.containsKey(_type) &&
+                  !const {'essay', 'description'}.contains(_type)) ...[
                 for (var i = 0; i < _answers.length; i++)
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     if (const {
