@@ -1,9 +1,28 @@
 import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/utils/moodle_xml_quiz_parser.dart';
 
 void main() {
+  test('embedded Moodle image files resolve offline in prompt and choices', () {
+    const image = 'iVBORw0KGgo=';
+    final questions =
+        MoodleXmlQuizParser.parseQuestions(Uint8List.fromList(utf8.encode('''
+      <quiz><question type="multichoice"><name><text>Imagem</text></name>
+        <questiontext format="html"><text><![CDATA[<p>Observe <img src="@@PLUGINFILE@@/imagem.png" /></p>]]></text>
+          <file name="imagem.png" path="/" encoding="base64">$image</file></questiontext>
+        <single>true</single>
+        <answer fraction="100" format="html"><text><![CDATA[<img src="@@PLUGINFILE@@/resposta.png" />]]></text>
+          <file name="resposta.png" path="/" encoding="base64">$image</file></answer>
+        <answer fraction="0"><text>Outra</text></answer>
+      </question></quiz>''')));
+    expect(questions.single.htmlText, contains('data:image/png;base64,$image'));
+    expect(questions.single.choices.first.htmlText,
+        contains('data:image/png;base64,$image'));
+    expect(questions.single.htmlText, isNot(contains('@@PLUGINFILE@@')));
+  });
   test('parses Moodle XML export into the shared question engine model', () {
     final bytes =
         File('questoes_erros_incertezas_moodle.xml').readAsBytesSync();

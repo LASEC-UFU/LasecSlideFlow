@@ -36,6 +36,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
   final _answers = <TextEditingController>[];
   final _premises = <TextEditingController>[];
   final _correct = <bool>[];
+  final _originalAnswers = <XmlElement?>[];
   bool _single = true;
   String? _error;
 
@@ -74,12 +75,14 @@ class _QuestionEditorState extends State<_QuestionEditor> {
       for (final pair in _question.findElements('subquestion')) {
         _add(pair.getElement('answer')?.getElement('text')?.innerText ?? '',
             false, pair.getElement('text')?.innerText ?? '');
+        _originalAnswers[_originalAnswers.length - 1] = pair.copy();
       }
     } else {
       for (final answer in _question
           .findElements(_type == 'gapselect' ? 'selectoption' : 'answer')) {
         _add(answer.getElement('text')?.innerText ?? '',
             (double.tryParse(answer.getAttribute('fraction') ?? '') ?? 0) > 0);
+        _originalAnswers[_originalAnswers.length - 1] = answer.copy();
       }
     }
     if (_answers.isEmpty && _type != 'essay') {
@@ -97,6 +100,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
     _answers.add(TextEditingController(text: value));
     _premises.add(TextEditingController(text: premise));
     _correct.add(correct);
+    _originalAnswers.add(null);
   }
 
   void _replaceText(XmlElement parent, String name, String text,
@@ -105,8 +109,11 @@ class _QuestionEditorState extends State<_QuestionEditor> {
     if (element.parent == null) parent.children.add(element);
     if (formatted) {
       element.setAttribute('format', 'html');
-      element.children.clear();
-      element.children.add(XmlElement(XmlName('text'), [], [XmlText(text)]));
+      final textElement =
+          element.getElement('text') ?? XmlElement(XmlName('text'));
+      if (textElement.parent == null) element.children.insert(0, textElement);
+      textElement.children.clear();
+      textElement.children.add(XmlText(text));
     } else {
       element.children.clear();
       element.children.add(XmlText(text));
@@ -152,22 +159,29 @@ class _QuestionEditorState extends State<_QuestionEditor> {
           throw const FormatException('Marque ao menos uma resposta correta.');
         }
         for (final i in filled) {
-          final answer = XmlElement(XmlName(_type == 'matching'
-              ? 'subquestion'
-              : _type == 'gapselect'
-                  ? 'selectoption'
-                  : 'answer'));
+          final answer = _originalAnswers[i]?.copy() ??
+              XmlElement(XmlName(_type == 'matching'
+                  ? 'subquestion'
+                  : _type == 'gapselect'
+                      ? 'selectoption'
+                      : 'answer'));
           if (_type == 'matching') {
             _replaceText(answer, 'text', _premises[i].text);
-            final value = XmlElement(XmlName('answer'));
+            final value =
+                answer.getElement('answer') ?? XmlElement(XmlName('answer'));
             _replaceText(value, 'text', _answers[i].text);
-            answer.children.add(value);
+            if (value.parent == null) answer.children.add(value);
           } else {
-            answer.setAttribute(
-                'fraction',
-                _correct[i]
-                    ? '${_single || _type != 'multichoice' ? 100 : 100 / correctCount}'
-                    : '0');
+            final originalCorrect =
+                (double.tryParse(answer.getAttribute('fraction') ?? '') ?? 0) >
+                    0;
+            if (_originalAnswers[i] == null || originalCorrect != _correct[i]) {
+              answer.setAttribute(
+                  'fraction',
+                  _correct[i]
+                      ? '${_single || _type != 'multichoice' ? 100 : 100 / correctCount}'
+                      : '0');
+            }
             _replaceText(answer, 'text', _answers[i].text);
             if (_type == 'numerical') {
               if (double.tryParse(_answers[i].text.replaceAll(',', '.')) ==
@@ -181,9 +195,20 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                 throw const FormatException(
                     'A tolerância deve ser um número positivo ou zero.');
               }
-              _replaceText(answer, 'tolerance', '$tolerance');
+              final originalTolerance = _question
+                      .findElements('answer')
+                      .firstOrNull
+                      ?.getElement('tolerance')
+                      ?.innerText ??
+                  '0';
+              if (_originalAnswers[i] == null ||
+                  _tolerance.text != originalTolerance) {
+                _replaceText(answer, 'tolerance', '$tolerance');
+              }
             }
-            if (_type == 'gapselect') _replaceText(answer, 'group', '1');
+            if (_type == 'gapselect' && answer.getElement('group') == null) {
+              _replaceText(answer, 'group', '1');
+            }
           }
           q.children.add(answer);
         }
@@ -293,6 +318,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                               _answers.removeAt(i).dispose();
                               _premises.removeAt(i).dispose();
                               _correct.removeAt(i);
+                              _originalAnswers.removeAt(i);
                             }),
                         icon: const Icon(Icons.remove_circle_outline)),
                   ]),

@@ -59,7 +59,8 @@ class MoodleXmlQuizParser {
           'multiple': _childText(node, 'single') == 'false',
           'points': double.tryParse(_childText(node, 'defaultgrade')) ?? 1,
           'gapAnswers': {
-            for (final match in RegExp(r'\[\[(\d+)\]\]').allMatches(questionText))
+            for (final match
+                in RegExp(r'\[\[(\d+)\]\]').allMatches(questionText))
               'q0:${slot}_p${match.group(1)}': match.group(1),
           },
           'answers': [
@@ -369,7 +370,34 @@ class MoodleXmlQuizParser {
   static String _textElement(xml.XmlElement parent) {
     final text = parent.findElements('text').firstOrNull;
     if (text == null) return '';
-    return text.innerText.trim();
+    var html = text.innerText.trim();
+    for (final file in parent.findElements('file')) {
+      final name = file.getAttribute('name');
+      if (name == null || file.getAttribute('encoding') != 'base64') continue;
+      final extension = name.split('.').last.toLowerCase();
+      final mime = switch (extension) {
+        'png' => 'image/png',
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'gif' => 'image/gif',
+        'webp' => 'image/webp',
+        'svg' => 'image/svg+xml',
+        _ => 'application/octet-stream',
+      };
+      final payload = file.innerText.replaceAll(RegExp(r'\s'), '');
+      try {
+        base64Decode(payload);
+      } on FormatException {
+        continue;
+      }
+      final path = file.getAttribute('path') ?? '/';
+      final relative =
+          '${path.startsWith('/') ? path.substring(1) : path}$name';
+      final uri = 'data:$mime;base64,$payload';
+      html = html
+          .replaceAll('@@PLUGINFILE@@/${Uri.encodeFull(relative)}', uri)
+          .replaceAll('@@PLUGINFILE@@/$relative', uri);
+    }
+    return html;
   }
 
   static String _childText(xml.XmlElement parent, String childName) {

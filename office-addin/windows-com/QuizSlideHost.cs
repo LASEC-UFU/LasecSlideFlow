@@ -59,13 +59,13 @@ namespace LasecSlideFlow.PowerPointAddin
                 {
                     dynamic show = _powerPoint.SlideShowWindows.Item(1);
                     view = show.View;
-                    parent = new IntPtr((int)show.HWND);
+                    parent = ResolveParent(show, true);
                 }
                 else
                 {
                     dynamic window = _powerPoint.ActiveWindow;
                     view = window.View;
-                    parent = new IntPtr((int)window.HWND);
+                    parent = ResolveParent(window, false);
                 }
                 dynamic slide = view.Slide;
                 dynamic target = null;
@@ -90,8 +90,17 @@ namespace LasecSlideFlow.PowerPointAddin
                 }
                 if (_process != null && _process.HasExited)
                 {
+                    if (_lastParent != IntPtr.Zero && !IsWindow(_lastParent))
+                    {
+                        // PowerPoint destroys the slideshow window on Esc.
+                        // Windows also destroys its child: rebuild in the editor.
+                        _process.Dispose(); _process = null; _handle = IntPtr.Zero;
+                    }
+                    else
+                    {
                     _enabled = false;
                     throw new InvalidOperationException("O motor do Quiz encerrou. Use Configurar Quiz para tentar novamente.");
+                    }
                 }
                 if (_process == null)
                 {
@@ -225,6 +234,41 @@ namespace LasecSlideFlow.PowerPointAddin
             return _handle;
         }
 
+        private IntPtr ResolveParent(dynamic window, bool presenting)
+        {
+            // DocumentWindow does not expose HWND in all PowerPoint versions.
+            // Resolve the actual native frame from the slide's screen position.
+            try {
+                IntPtr direct = new IntPtr(Convert.ToInt64(window.HWND));
+                if (direct != IntPtr.Zero && IsWindow(direct)) return direct;
+            } catch { }
+            if (!presenting) {
+                dynamic presentation = _powerPoint.ActivePresentation;
+                var center = new POINT {
+                    X = window.PointsToScreenPixelsX((float)presentation.PageSetup.SlideWidth / 2),
+                    Y = window.PointsToScreenPixelsY((float)presentation.PageSetup.SlideHeight / 2),
+                };
+                var frame = GetAncestor(WindowFromPoint(center), 2);
+                var name = new StringBuilder(128);
+                GetClassName(frame, name, name.Capacity);
+                if (name.ToString().StartsWith("PPTFrameClass", StringComparison.Ordinal)) return frame;
+            }
+            IntPtr result = IntPtr.Zero;
+            string caption = presenting ? "" : (string)_powerPoint.ActivePresentation.Name;
+            EnumWindows((handle, data) => {
+                var name = new StringBuilder(128);
+                GetClassName(handle, name, name.Capacity);
+                var title = new StringBuilder(512);
+                GetWindowText(handle, title, title.Capacity);
+                if ((presenting && name.ToString() == "screenClass") ||
+                    (!presenting && name.ToString().StartsWith("PPTFrameClass", StringComparison.Ordinal) && title.ToString().Contains(caption)))
+                { result = handle; return false; }
+                return true;
+            }, IntPtr.Zero);
+            if (result == IntPtr.Zero) throw new InvalidOperationException("Não foi possível localizar a área nativa do PowerPoint.");
+            return result;
+        }
+
         [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
         [DllImport("user32.dll")] private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
@@ -234,6 +278,10 @@ namespace LasecSlideFlow.PowerPointAddin
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
         private delegate bool EnumWindowCallback(IntPtr window, IntPtr data);
         [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumWindowCallback callback, IntPtr data);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr data);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT point);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr handle, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr handle, StringBuilder text, int length);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr handle, StringBuilder name, int length);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr handle);
