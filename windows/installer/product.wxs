@@ -26,13 +26,13 @@
         <RegistryValue Root="HKCU" Key="Software\LASEC-UFU\LasecSlideFlow" Name="DesktopInstalled" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
-    <Component Id="PowerPointQuizComAddin64" Guid="{4CB2CDE8-287A-45D6-A701-7BA22E7949A9}" Win64="yes">
+    <Component Id="PowerPointQuizComAddin64" Directory="INSTALLFOLDER" Guid="{4CB2CDE8-287A-45D6-A701-7BA22E7949A9}" Win64="yes">
       <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{AA0F9F94-22F9-4C11-9800-AF7AB45EE261}">
         <RegistryValue Type="string" Value="LasecSlideFlow PowerPoint Quiz Add-in" KeyPath="yes" />
-        <RegistryKey Name="ProgID">
+        <RegistryKey Key="ProgID">
           <RegistryValue Type="string" Value="LasecSlideFlow.PowerPointQuizAddin" />
         </RegistryKey>
-        <RegistryKey Name="InprocServer32">
+        <RegistryKey Key="InprocServer32">
           <RegistryValue Type="string" Value="mscoree.dll" />
           <RegistryValue Name="ThreadingModel" Type="string" Value="Both" />
           <RegistryValue Name="Class" Type="string" Value="LasecSlideFlow.PowerPointAddin.PowerPointQuizAddin" />
@@ -43,7 +43,7 @@
       </RegistryKey>
       <RegistryKey Root="HKLM" Key="Software\Classes\LasecSlideFlow.PowerPointQuizAddin">
         <RegistryValue Type="string" Value="LasecSlideFlow PowerPoint Quiz Add-in" />
-        <RegistryKey Name="CLSID">
+        <RegistryKey Key="CLSID">
           <RegistryValue Type="string" Value="{AA0F9F94-22F9-4C11-9800-AF7AB45EE261}" />
         </RegistryKey>
       </RegistryKey>
@@ -54,13 +54,13 @@
         <RegistryValue Name="CommandLineSafe" Type="integer" Value="1" />
       </RegistryKey>
     </Component>
-    <Component Id="PowerPointQuizComAddin32" Guid="{58B93264-48DF-4CF6-9975-974FB7D2C90D}" Win64="no">
+    <Component Id="PowerPointQuizComAddin32" Directory="INSTALLFOLDER" Guid="{58B93264-48DF-4CF6-9975-974FB7D2C90D}" Win64="no">
       <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{AA0F9F94-22F9-4C11-9800-AF7AB45EE261}">
         <RegistryValue Type="string" Value="LasecSlideFlow PowerPoint Quiz Add-in" KeyPath="yes" />
-        <RegistryKey Name="ProgID">
+        <RegistryKey Key="ProgID">
           <RegistryValue Type="string" Value="LasecSlideFlow.PowerPointQuizAddin" />
         </RegistryKey>
-        <RegistryKey Name="InprocServer32">
+        <RegistryKey Key="InprocServer32">
           <RegistryValue Type="string" Value="mscoree.dll" />
           <RegistryValue Name="ThreadingModel" Type="string" Value="Both" />
           <RegistryValue Name="Class" Type="string" Value="LasecSlideFlow.PowerPointAddin.PowerPointQuizAddin" />
@@ -71,7 +71,7 @@
       </RegistryKey>
       <RegistryKey Root="HKLM" Key="Software\Classes\LasecSlideFlow.PowerPointQuizAddin">
         <RegistryValue Type="string" Value="LasecSlideFlow PowerPoint Quiz Add-in" />
-        <RegistryKey Name="CLSID">
+        <RegistryKey Key="CLSID">
           <RegistryValue Type="string" Value="{AA0F9F94-22F9-4C11-9800-AF7AB45EE261}" />
         </RegistryKey>
       </RegistryKey>
