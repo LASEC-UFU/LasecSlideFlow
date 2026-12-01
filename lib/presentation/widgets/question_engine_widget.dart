@@ -528,23 +528,26 @@ class QuestionEngineWidget extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: colors.cardDecoration(),
-      child: Column(
-        children: controls.map((control) {
-          final selected = selectedAnswers[control.name] == control.value;
-          return CheckboxListTile(
-            value: selected,
-            onChanged: _controlsDisabled
-                ? null
-                : (next) => onSelectAnswer?.call(
-                      control.name,
-                      next == true ? control.value : '',
-                    ),
-            controlAffinity: ListTileControlAffinity.leading,
-            activeColor: AppTheme.primary,
-            title: _controlLabel(control, colors),
-          );
-        }).toList(),
-      ),
+      // ListTile paints ink on the nearest Material; keep it above the card.
+      child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            children: controls.map((control) {
+              final selected = selectedAnswers[control.name] == control.value;
+              return CheckboxListTile(
+                value: selected,
+                onChanged: _controlsDisabled
+                    ? null
+                    : (next) => onSelectAnswer?.call(
+                          control.name,
+                          next == true ? control.value : '',
+                        ),
+                controlAffinity: ListTileControlAffinity.leading,
+                activeColor: AppTheme.primary,
+                title: _controlLabel(control, colors),
+              );
+            }).toList(),
+          )),
     );
   }
 

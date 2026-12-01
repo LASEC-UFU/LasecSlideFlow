@@ -14,9 +14,13 @@ class QuizSlideRuntime extends StatefulWidget {
   final VoidCallback? onNext;
   final VoidCallback? onExit;
   final ValueChanged<PptxQuizDefinition>? onChanged;
+
+  /// Slide configuration controls shown in the header (editor and slideshow).
+  final Widget? toolbar;
   const QuizSlideRuntime(
       {super.key,
       required this.definition,
+      this.toolbar,
       this.onConfigure,
       this.onPrevious,
       this.onNext,
@@ -96,12 +100,19 @@ class _QuizSlideRuntimeState extends State<QuizSlideRuntime> {
                   onPressed: widget.onPrevious,
                   icon: const Icon(Icons.chevron_left),
                   tooltip: 'Slide anterior'),
-            if (widget.onConfigure != null)
-              TextButton.icon(
-                  onPressed: widget.onConfigure,
-                  icon: const Icon(Icons.tune),
-                  label: const Text('Configurar este Quiz')),
-            const Spacer(),
+            if (widget.toolbar != null)
+              Expanded(
+                  child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                      child: widget.toolbar!))
+            else ...[
+              if (widget.onConfigure != null)
+                TextButton.icon(
+                    onPressed: widget.onConfigure,
+                    icon: const Icon(Icons.tune),
+                    label: const Text('Gerenciar questões')),
+              const Spacer(),
+            ],
             if (widget.onNext != null)
               TextButton.icon(
                   onPressed: widget.onNext,

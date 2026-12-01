@@ -38,7 +38,7 @@ namespace LasecSlideFlow.PowerPointAddin
   <ribbon>
     <tabs>
       <tab id=""LasecSlideFlow.QuizTab"" label=""LasecFlow"" insertAfterMso=""TabDeveloper"">
-        <group id=""LasecSlideFlow.QuizGroup"" label=""LasecSlideFlow""><button id=""LasecSlideFlow.Insert"" label=""Inserir Quiz"" size=""large"" imageMso=""NewSlide"" onAction=""OnInsert""/><button id=""LasecSlideFlow.Configure"" label=""Configurar Quiz"" size=""large"" imageMso=""QuestionMark"" onAction=""OnConfigure"" screentip=""Quiz no arquivo PPTX"" supertip=""Configure questões, alternativas, gabarito e opções locais neste slide.""/><button id=""LasecSlideFlow.Import"" label=""Importar quest?es"" size=""large"" imageMso=""FileOpen"" onAction=""OnImport""/><button id=""LasecSlideFlow.Moodle"" label=""Abrir Moodle"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnMoodle""/></group>
+        <group id=""LasecSlideFlow.QuizGroup"" label=""LasecSlideFlow""><button id=""LasecSlideFlow.Insert"" label=""Inserir Quiz"" size=""large"" imageMso=""NewSlide"" onAction=""OnInsert""/><button id=""LasecSlideFlow.Configure"" label=""Configurar Quiz"" size=""large"" imageMso=""QuestionMark"" onAction=""OnConfigure"" screentip=""Quiz no arquivo PPTX"" supertip=""Configure questões, alternativas, gabarito e opções locais neste slide.""/><button id=""LasecSlideFlow.Import"" label=""Importar questões"" size=""large"" imageMso=""FileOpen"" onAction=""OnImport""/><button id=""LasecSlideFlow.Moodle"" label=""Abrir Moodle"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnMoodle""/></group>
       </tab>
     </tabs>
   </ribbon>

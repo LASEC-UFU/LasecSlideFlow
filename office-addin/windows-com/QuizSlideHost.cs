@@ -54,6 +54,7 @@ namespace LasecSlideFlow.PowerPointAddin
             {
                 dynamic view;
                 IntPtr parent;
+                RECT slideRect = default(RECT);
                 bool presenting = (int)_powerPoint.SlideShowWindows.Count > 0;
                 if (presenting)
                 {
@@ -64,8 +65,10 @@ namespace LasecSlideFlow.PowerPointAddin
                 else
                 {
                     dynamic window = _powerPoint.ActiveWindow;
+                    if ((int)window.WindowState == 2) { Hide(); return; } // minimized
                     view = window.View;
-                    parent = ResolveParent(window, false);
+                    if (!TryGetSlideScreenRect(window, out slideRect)) { Hide(); return; }
+                    parent = ResolveParent(window, false, slideRect);
                 }
                 dynamic slide = view.Slide;
                 dynamic target = null;
@@ -115,7 +118,7 @@ namespace LasecSlideFlow.PowerPointAddin
                         throw new InvalidOperationException("O motor do Quiz não criou sua janela. Consulte o log do host.");
                     return;
                 }
-                if (_lastParent != parent)
+                if (_lastParent != parent || GetParent(handle) != parent)
                 {
                     SetParent(handle, parent);
                     _lastParent = parent;
@@ -125,26 +128,118 @@ namespace LasecSlideFlow.PowerPointAddin
                 int x = 0, y = 0, width = bounds.Right, height = bounds.Bottom;
                 if (!presenting)
                 {
-                    dynamic window = _powerPoint.ActiveWindow;
-                    dynamic presentation = _powerPoint.ActivePresentation;
-                    int left = window.PointsToScreenPixelsX(0);
-                    int top = window.PointsToScreenPixelsY(0);
-                    int right = window.PointsToScreenPixelsX(Convert.ToInt32(presentation.PageSetup.SlideWidth));
-                    int bottom = window.PointsToScreenPixelsY(Convert.ToInt32(presentation.PageSetup.SlideHeight));
-                    var origin = new POINT { X = left, Y = top };
+                    var origin = new POINT { X = slideRect.Left, Y = slideRect.Top };
                     ScreenToClient(parent, ref origin);
                     x = Math.Max(0, origin.X); y = Math.Max(0, origin.Y);
-                    width = Math.Min(right - left, bounds.Right - x);
-                    height = Math.Min(bottom - top, bounds.Bottom - y);
+                    width = Math.Min(slideRect.Right - slideRect.Left, bounds.Right - x);
+                    height = Math.Min(slideRect.Bottom - slideRect.Top, bounds.Bottom - y);
                 }
                 if (width > 0 && height > 0)
                 {
                     SetWindowPos(handle, IntPtr.Zero, x, y, width, height, 0x0010 | 0x0040);
                 }
             }
-            catch (COMException) { Hide(); } // No active presentation / view transition.
+            catch (COMException error) { LogOnce(error); Hide(); } // No active presentation / view transition.
             catch (Exception error) { Log(error); Hide(); }
             finally { _busy = false; }
+        }
+
+        // PointsToScreenPixels only works while the slide pane is active. With
+        // the thumbnail or notes pane focused it throws "Illegal value", which
+        // used to keep the Quiz hidden in edit mode. Measure through the slide
+        // pane once per layout and reuse the result while the layout is the same.
+        private RECT _cachedSlideRect;
+        private string _cachedLayout;
+        private string _failedLayout;
+
+        private bool TryGetSlideScreenRect(dynamic window, out RECT rect)
+        {
+            rect = default(RECT);
+            string layout = LayoutKey(window);
+            try
+            {
+                rect = MeasureSlide(window);
+                _cachedSlideRect = rect; _cachedLayout = layout;
+                return true;
+            }
+            catch (COMException) { }
+            if (layout != null && layout == _cachedLayout) { rect = _cachedSlideRect; return true; }
+            // Never fight the user's focus: one pane switch per layout change.
+            if (layout == null || layout == _failedLayout) return false;
+            _failedLayout = layout;
+            dynamic panes = window.Panes;
+            int active = 0, slidePane = 0;
+            int activeType = (int)window.ActivePane.ViewType;
+            for (int i = 1; i <= (int)panes.Count; i++)
+            {
+                int type = (int)panes.Item(i).ViewType;
+                if (type == activeType && active == 0) active = i;
+                if (type == 1 /* ppViewSlide */) slidePane = i;
+            }
+            if (slidePane == 0) return false;
+            try
+            {
+                panes.Item(slidePane).Activate();
+                rect = MeasureSlide(window);
+                _cachedSlideRect = rect; _cachedLayout = layout;
+                return true;
+            }
+            catch (COMException) { return false; }
+            finally
+            {
+                if (active != 0 && active != slidePane)
+                {
+                    try { panes.Item(active).Activate(); } catch (COMException) { }
+                }
+            }
+        }
+
+        private RECT MeasureSlide(dynamic window)
+        {
+            dynamic setup = _powerPoint.ActivePresentation.PageSetup;
+            float slideWidth = (float)setup.SlideWidth, slideHeight = (float)setup.SlideHeight;
+            return new RECT
+            {
+                Left = window.PointsToScreenPixelsX(0f),
+                Top = window.PointsToScreenPixelsY(0f),
+                Right = window.PointsToScreenPixelsX(slideWidth),
+                Bottom = window.PointsToScreenPixelsY(slideHeight),
+            };
+        }
+
+        private string LayoutKey(dynamic window)
+        {
+            try
+            {
+                dynamic presentation = _powerPoint.ActivePresentation;
+                string zoom = "";
+                try
+                {
+                    dynamic panes = window.Panes;
+                    for (int i = 1; i <= (int)panes.Count; i++)
+                        if ((int)panes.Item(i).ViewType == 1) zoom = Convert.ToString(panes.Item(i).View.Zoom);
+                }
+                catch (COMException) { }
+                // The MDI client moves with the ribbon, the status bar and the window size.
+                IntPtr frame = _lastParent != IntPtr.Zero && IsWindow(_lastParent) ? _lastParent : IntPtr.Zero;
+                IntPtr mdi = frame == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(frame, IntPtr.Zero, "MDIClient", null);
+                RECT area = default(RECT);
+                if (mdi != IntPtr.Zero) GetWindowRect(mdi, out area);
+                return string.Join("|", new object[] {
+                    (string)presentation.FullName, (int)window.WindowState, (int)window.SplitHorizontal,
+                    (int)window.SplitVertical, zoom, area.Left, area.Top, area.Right, area.Bottom,
+                    (float)presentation.PageSetup.SlideWidth, (float)presentation.PageSetup.SlideHeight });
+            }
+            catch (Exception) { return null; }
+        }
+
+        private string _lastLogged;
+        private void LogOnce(Exception error)
+        {
+            string message = error.GetType().Name + ": " + error.Message;
+            if (message == _lastLogged) return;
+            _lastLogged = message;
+            Log(error);
         }
 
         private void ReadChanges(string slideKey, dynamic shape)
@@ -234,7 +329,7 @@ namespace LasecSlideFlow.PowerPointAddin
             return _handle;
         }
 
-        private IntPtr ResolveParent(dynamic window, bool presenting)
+        private IntPtr ResolveParent(dynamic window, bool presenting, RECT slideRect = default(RECT))
         {
             // DocumentWindow does not expose HWND in all PowerPoint versions.
             // Resolve the actual native frame from the slide's screen position.
@@ -243,10 +338,9 @@ namespace LasecSlideFlow.PowerPointAddin
                 if (direct != IntPtr.Zero && IsWindow(direct)) return direct;
             } catch { }
             if (!presenting) {
-                dynamic presentation = _powerPoint.ActivePresentation;
                 var center = new POINT {
-                    X = window.PointsToScreenPixelsX((float)presentation.PageSetup.SlideWidth / 2),
-                    Y = window.PointsToScreenPixelsY((float)presentation.PageSetup.SlideHeight / 2),
+                    X = (slideRect.Left + slideRect.Right) / 2,
+                    Y = (slideRect.Top + slideRect.Bottom) / 2,
                 };
                 var frame = GetAncestor(WindowFromPoint(center), 2);
                 var name = new StringBuilder(128);
@@ -254,7 +348,7 @@ namespace LasecSlideFlow.PowerPointAddin
                 if (name.ToString().StartsWith("PPTFrameClass", StringComparison.Ordinal)) return frame;
             }
             IntPtr result = IntPtr.Zero;
-            string caption = presenting ? "" : (string)_powerPoint.ActivePresentation.Name;
+            string caption = presenting ? "" : Path.GetFileNameWithoutExtension((string)_powerPoint.ActivePresentation.Name);
             EnumWindows((handle, data) => {
                 var name = new StringBuilder(128);
                 GetClassName(handle, name, name.Capacity);
@@ -285,6 +379,9 @@ namespace LasecSlideFlow.PowerPointAddin
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr handle, StringBuilder name, int length);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr handle);
+        [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr handle);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr handle, out RECT rect);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
         [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr handle, uint message, IntPtr wparam, IntPtr lparam);
     }
 }

@@ -190,7 +190,7 @@ class ProfessorController extends ChangeNotifier {
     }
     final questions = QuizSlideDocument.questions(definition);
     if (questions.isEmpty) {
-      throw const FormatException('O slide n?o cont?m quest?es.');
+      throw const FormatException('O slide não contém questões.');
     }
     final quiz = await _quizRepo.saveQuiz(
       definition.question.trim().isEmpty
@@ -457,6 +457,44 @@ class ProfessorController extends ChangeNotifier {
   void clearError() {
     _error = null;
     notifyListeners();
+  }
+
+  // ── Diagnóstico (mesmos botões do painel MoodleQuiz) ──────────────────────
+
+  Future<void> runConnectionDiagnostics({
+    QuestionEntity? question,
+    int? index,
+  }) async {
+    _addLog('━━ Diagnóstico de conexão e questão ━━');
+    _addLog('Servidor: ${_server.isRunning ? "ativo" : "parado"} '
+        '${_server.serverUrl.isEmpty ? "(sem URL)" : _server.serverUrl}');
+    _addLog('Quiz: ${_selectedQuiz?.name ?? "(nenhum)"} · '
+        'questões=${questions.length} · alunos=${_students.length}');
+    final state = quizState;
+    _addLog('Estado: status=${state.status.name} page=${state.currentPage} '
+        'slot=${state.currentSlot} round=${state.roundId}');
+    try {
+      await _refreshScores();
+      _addLog('Pontuações OK: ${scores.length} registro(s).');
+    } catch (e) {
+      _addLog('Pontuações ERRO: $e');
+    }
+    if (question != null) {
+      logQuestionDiagnostics(question, index ?? questions.indexOf(question));
+    }
+  }
+
+  void logQuestionDiagnostics(QuestionEntity question, int index) {
+    final displayIndex = index >= 0 ? index + 1 : '?';
+    _addLog(
+        '━━ Diagnóstico da questão $displayIndex / slot ${question.slot} ━━');
+    _addLog('Tipo=${question.type} page=${question.page} '
+        'choices=${question.choices.length} '
+        'controls=${question.answerControls.length}');
+    _addLog('text len=${question.text.length} '
+        'htmlText len=${question.htmlText.length} '
+        'rightAnswer len=${question.rightAnswerHtml.length} '
+        'feedback len=${question.generalFeedback.length}');
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────

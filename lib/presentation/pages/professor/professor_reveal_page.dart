@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
-import 'package:go_router/go_router.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:provider/provider.dart';
@@ -97,7 +96,7 @@ class _RevealScaffoldState extends State<_RevealScaffold> {
                         IconButton(
                           icon: Icon(Icons.arrow_back_ios_new_rounded,
                               color: context.appColors.textSecondary, size: 20),
-                          onPressed: () => context.pop(),
+                          onPressed: () => Navigator.of(context).maybePop(),
                         ),
                         const SizedBox(width: 4),
                         RichText(

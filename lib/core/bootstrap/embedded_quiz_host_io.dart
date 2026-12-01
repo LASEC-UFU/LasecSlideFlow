@@ -65,7 +65,6 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
   Timer? _watch;
   String _last = '';
   String _slide = '';
-  bool _presenting = false;
   String _originalMarker = '';
   PptxQuizDefinition? _definition;
   String? _error;
@@ -91,7 +90,6 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
       setState(() {
         _last = source;
         _slide = data['slide'] as String;
-        _presenting = data['presenting'] == true;
         _originalMarker = data['marker'] as String;
         _definition = definition;
         _error = null;
@@ -193,8 +191,9 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
     }
     return Scaffold(
         body: QuizSlideSurface(
-      key: ValueKey('$_slide:$_presenting'),
-      initialLive: _presenting,
+      // Same live panel while editing and presenting; keep the session
+      // widget alive when PowerPoint switches between the two.
+      key: ValueKey(_slide),
       definition: definition,
       onChanged: _save,
       onConfigure: _editQuestion,

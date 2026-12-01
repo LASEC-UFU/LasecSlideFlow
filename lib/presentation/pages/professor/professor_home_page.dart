@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/config/app_config.dart';
+import 'professor_reveal_page.dart';
 import 'ranking_page.dart';
 import '../../../core/config/quiz_runtime_config.dart';
 import '../../../core/router/app_router.dart';
@@ -248,29 +249,46 @@ class _MobileLayout extends StatelessWidget {
 class _ProfessorAppBar extends StatelessWidget {
   final AuthController auth;
   final ProfessorController prof;
-  final bool showCorrectAnswer;
-  final VoidCallback? onToggleCorrectAnswer;
-  final VoidCallback? onResetQuiz;
-  final bool showFeedback;
-  final bool hasFeedback;
-  final VoidCallback? onToggleFeedback;
-  final bool startTimerOnFirstResponse;
-  final bool isTimerOptionEnabled;
-  final VoidCallback? onToggleStartTimer;
+  const _ProfessorAppBar({required this.auth, required this.prof});
 
-  const _ProfessorAppBar({
-    required this.auth,
-    required this.prof,
-    this.showCorrectAnswer = false,
-    this.onToggleCorrectAnswer,
-    this.onResetQuiz,
-    this.showFeedback = false,
-    this.hasFeedback = false,
-    this.onToggleFeedback,
-    this.startTimerOnFirstResponse = true,
-    this.isTimerOptionEnabled = true,
-    this.onToggleStartTimer,
-  });
+  void _showQr(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.all(24),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final side = (constraints.biggest.shortestSide - 48)
+              .clamp(160.0, 720.0)
+              .toDouble();
+          return InkWell(
+            onTap: () => Navigator.pop(dialogContext),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                QrImageView(data: prof.serverUrl, size: side, gapless: true),
+                const SizedBox(height: 12),
+                SelectableText(prof.serverUrl,
+                    style: const TextStyle(
+                        color: Colors.black87,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700)),
+              ]),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  void _showAnswerKey(BuildContext context) {
+    final index =
+        prof.selectedQuestionIndex.clamp(0, prof.questions.length - 1);
+    final question = prof.questions[index];
+    prof.setRevealQuestion(question);
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ProfessorRevealPage(question: question)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -319,62 +337,23 @@ class _ProfessorAppBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (onToggleStartTimer != null)
-            Tooltip(
-              message: startTimerOnFirstResponse
-                  ? 'Timer inicia na 1ª resposta\n(toque para desativar)'
-                  : 'Timer inicia imediatamente\n(toque para ativar)',
-              child: IconButton(
-                icon: Icon(
-                  startTimerOnFirstResponse
-                      ? Icons.alarm_rounded
-                      : Icons.alarm_off_rounded,
-                  color: startTimerOnFirstResponse
-                      ? AppTheme.accent
-                      : AppTheme.textSecondary,
-                ),
-                onPressed:
-                    isTimerOptionEnabled ? () => onToggleStartTimer!() : null,
-              ),
-            ),
-          if (onToggleFeedback != null)
-            IconButton(
-              icon: Icon(
-                showFeedback
-                    ? Icons.visibility_off_rounded
-                    : Icons.feedback_rounded,
-                color: showFeedback
-                    ? AppTheme.warning
-                    : (hasFeedback ? AppTheme.accent : AppTheme.textSecondary),
-              ),
-              tooltip: showFeedback ? 'Ocultar feedback' : 'Mostrar feedback',
-              onPressed: hasFeedback ? onToggleFeedback : null,
-            ),
-          if (onToggleCorrectAnswer != null)
-            IconButton(
-              icon: Icon(
-                showCorrectAnswer
-                    ? Icons.check_circle_rounded
-                    : Icons.check_circle_outline_rounded,
-                color: showCorrectAnswer
-                    ? AppTheme.success
-                    : AppTheme.textSecondary,
-              ),
-              tooltip: showCorrectAnswer
-                  ? 'Ocultar resposta correta'
-                  : 'Mostrar resposta correta',
-              onPressed: onToggleCorrectAnswer,
-            ),
-          if (onResetQuiz != null)
-            IconButton(
-              icon: const Icon(Icons.refresh_rounded, color: AppTheme.danger),
-              tooltip: 'Reiniciar Quiz',
-              onPressed: onResetQuiz,
-            ),
+          IconButton(
+            icon: Icon(Icons.qr_code_2_rounded,
+                color: context.appColors.textSecondary),
+            tooltip: 'QR Code do Aluno',
+            onPressed: prof.serverUrl.isEmpty ? null : () => _showQr(context),
+          ),
+          IconButton(
+            icon: const Icon(Icons.fact_check_rounded, color: AppTheme.accent),
+            tooltip: 'Mostrar Gabarito',
+            onPressed:
+                prof.questions.isEmpty ? null : () => _showAnswerKey(context),
+          ),
           IconButton(
             icon: const Icon(Icons.bar_chart_rounded, color: AppTheme.accent),
             tooltip: 'Ver Ranking',
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RankingPage())),
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const RankingPage())),
           ),
           if (context
                   .findAncestorWidgetOfExactType<ProfessorHomePage>()
@@ -698,8 +677,6 @@ class _ControlPanelState extends State<_ControlPanel> {
         ? runtime.slideDisplayIndex -
             1 // converte para 0-based para manter compatibilidade
         : selectedIndex;
-    final hasFeedback =
-        selectedQ != null && selectedQ.generalFeedback.trim().isNotEmpty;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -711,16 +688,6 @@ class _ControlPanelState extends State<_ControlPanel> {
             auth: auth,
             state: state,
             scores: prof.scores,
-            showCorrectAnswer: _showCorrectAnswer,
-            onToggleCorrectAnswer: isSingle
-                ? () => setState(() => _showCorrectAnswer = !_showCorrectAnswer)
-                : null,
-            onResetQuiz: isSingle ? () => _confirmReset(context, prof) : null,
-            showFeedback: _showFeedback,
-            hasFeedback: hasFeedback,
-            onToggleFeedback: isSingle
-                ? () => setState(() => _showFeedback = !_showFeedback)
-                : null,
           ),
           const SizedBox(height: 16),
 
@@ -731,7 +698,6 @@ class _ControlPanelState extends State<_ControlPanel> {
               index: displayIndex,
               showCorrect: _showCorrectAnswer,
               showFeedback: _showFeedback,
-              showNavigationArrows: isSingle,
               onPrevious: selectedIndex > 0
                   ? () => widget.onIndexChanged(selectedIndex - 1)
                   : null,
@@ -740,65 +706,66 @@ class _ControlPanelState extends State<_ControlPanel> {
                   : null,
             ),
             const SizedBox(height: 8),
-            if (!isSingle)
-              Row(
-                children: [
-                  SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: Checkbox(
-                      value: _showCorrectAnswer,
-                      onChanged: (v) =>
-                          setState(() => _showCorrectAnswer = v ?? false),
-                      activeColor: AppTheme.success,
-                      side: const BorderSide(color: AppTheme.textSecondary),
-                    ),
+            Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: Checkbox(
+                    value: _showCorrectAnswer,
+                    onChanged: (v) =>
+                        setState(() => _showCorrectAnswer = v ?? false),
+                    activeColor: AppTheme.success,
+                    side: const BorderSide(color: AppTheme.textSecondary),
                   ),
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () => setState(
-                        () => _showCorrectAnswer = !_showCorrectAnswer),
-                    child: const Text(
-                      'Mostrar resposta correta',
-                      style: TextStyle(
-                          color: AppTheme.textSecondary, fontSize: 12),
-                    ),
+                ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: () =>
+                      setState(() => _showCorrectAnswer = !_showCorrectAnswer),
+                  child: const Text(
+                    'Mostrar resposta correta',
+                    style:
+                        TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                   ),
-                  const Spacer(),
-                  OutlinedButton.icon(
-                    onPressed: selectedQ.generalFeedback.trim().isEmpty
-                        ? null
-                        : () => setState(() => _showFeedback = !_showFeedback),
-                    icon: Icon(
-                      _showFeedback
-                          ? Icons.visibility_off_rounded
-                          : Icons.feedback_rounded,
-                      size: 16,
-                    ),
-                    label:
-                        Text(_showFeedback ? 'Ocultar feedback' : 'Feedback'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: _showFeedback
+                ),
+                const Spacer(),
+                OutlinedButton.icon(
+                  onPressed: selectedQ.generalFeedback.trim().isEmpty
+                      ? null
+                      : () => setState(() => _showFeedback = !_showFeedback),
+                  icon: Icon(
+                    _showFeedback
+                        ? Icons.visibility_off_rounded
+                        : Icons.feedback_rounded,
+                    size: 16,
+                  ),
+                  label: Text(_showFeedback ? 'Ocultar feedback' : 'Feedback'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _showFeedback
+                        ? AppTheme.warning
+                        : AppTheme.textSecondary,
+                    side: BorderSide(
+                      color: _showFeedback
                           ? AppTheme.warning
                           : AppTheme.textSecondary,
-                      side: BorderSide(
-                        color: _showFeedback
-                            ? AppTheme.warning
-                            : AppTheme.textSecondary,
-                      ),
-                      minimumSize: const Size(0, 34),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                ],
-              ),
+                ),
+              ],
+            ),
             const SizedBox(height: 16),
           ],
 
           // ── Botões de ação ───────────────────────────────────────────
           if (prof.supportsManualReview)
-            OutlinedButton.icon(onPressed: () => showQuizReviewDialog(context), icon: const Icon(Icons.rate_review_outlined), label: const Text('Corrigir respostas dissertativas')),
+            OutlinedButton.icon(
+                onPressed: () => showQuizReviewDialog(context),
+                icon: const Icon(Icons.rate_review_outlined),
+                label: const Text('Corrigir respostas dissertativas')),
           if (state.isActive)
             _ActionButton(
               label: 'Encerrar Questão',
@@ -822,29 +789,46 @@ class _ControlPanelState extends State<_ControlPanel> {
 
           const SizedBox(height: 12),
 
-          // Reiniciar Quiz — apenas no modo lista (no single fica na AppBar)
-          if (!isSingle)
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: prof.isLoading
-                        ? null
-                        : () => _confirmReset(context, prof),
-                    icon: const Icon(Icons.refresh_rounded,
-                        color: AppTheme.danger, size: 18),
-                    label: const Text('Reiniciar Quiz',
-                        style: TextStyle(color: AppTheme.danger)),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: AppTheme.danger),
-                      minimumSize: const Size(double.infinity, 44),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                  ),
+          Row(
+            children: [
+              Expanded(
+                child: _OutlineAction(
+                  label: 'Testar conexão/logs',
+                  icon: Icons.wifi_tethering_rounded,
+                  color: AppTheme.accent,
+                  onPressed: prof.isLoading
+                      ? null
+                      : () => prof.runConnectionDiagnostics(
+                            question: selectedQ,
+                            index: selectedIndex,
+                          ),
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _OutlineAction(
+                  label: 'Diagnosticar questão',
+                  icon: Icons.bug_report_rounded,
+                  color: AppTheme.warning,
+                  onPressed: selectedQ == null
+                      ? null
+                      : () =>
+                          prof.logQuestionDiagnostics(selectedQ, selectedIndex),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _OutlineAction(
+                  label: 'Reiniciar Quiz',
+                  icon: Icons.refresh_rounded,
+                  color: AppTheme.danger,
+                  onPressed: prof.isLoading
+                      ? null
+                      : () => _confirmReset(context, prof),
+                ),
+              ),
+            ],
+          ),
 
           const SizedBox(height: 12),
 
@@ -862,6 +846,12 @@ class _ControlPanelState extends State<_ControlPanel> {
               child: Text(prof.error!,
                   style: const TextStyle(color: AppTheme.danger, fontSize: 13)),
             ),
+          ],
+
+          // ── Log de carregamento/diagnóstico ─────────────────────────
+          if (prof.log.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _CollapsibleLogPanel(log: prof.log),
           ],
         ],
       ),
@@ -903,24 +893,12 @@ class _ProfessorTopSection extends StatelessWidget {
   final AuthController auth;
   final QuizStateEntity state;
   final List<dynamic> scores;
-  final bool showCorrectAnswer;
-  final VoidCallback? onToggleCorrectAnswer;
-  final VoidCallback? onResetQuiz;
-  final bool showFeedback;
-  final bool hasFeedback;
-  final VoidCallback? onToggleFeedback;
 
   const _ProfessorTopSection({
     required this.prof,
     required this.auth,
     required this.state,
     required this.scores,
-    this.showCorrectAnswer = false,
-    this.onToggleCorrectAnswer,
-    this.onResetQuiz,
-    this.showFeedback = false,
-    this.hasFeedback = false,
-    this.onToggleFeedback,
   });
 
   @override
@@ -930,20 +908,12 @@ class _ProfessorTopSection extends StatelessWidget {
       auth: auth,
       state: state,
       scores: scores,
-      showCorrectAnswer: showCorrectAnswer,
-      onToggleCorrectAnswer: onToggleCorrectAnswer,
-      onResetQuiz: onResetQuiz,
-      showFeedback: showFeedback,
-      hasFeedback: hasFeedback,
-      onToggleFeedback: onToggleFeedback,
     );
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide =
             Responsive.isDesktop(context) && constraints.maxWidth >= 760;
-        // QR menor — dá mais espaço para os controles
-        final qrFlex = prof.isSingleQuestionNavigation ? 7 : 4;
 
         if (!isWide) {
           return Column(
@@ -956,10 +926,11 @@ class _ProfessorTopSection extends StatelessWidget {
           );
         }
 
+        // Mesma proporção do painel MoodleQuiz: QR grande à esquerda.
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(flex: qrFlex, child: const _CompactQrCard()),
+            const Expanded(flex: 7, child: _CompactQrCard()),
             const SizedBox(width: 16),
             Expanded(flex: 22, child: controls),
           ],
@@ -974,24 +945,12 @@ class _TopControlsColumn extends StatelessWidget {
   final AuthController auth;
   final QuizStateEntity state;
   final List<dynamic> scores;
-  final bool showCorrectAnswer;
-  final VoidCallback? onToggleCorrectAnswer;
-  final VoidCallback? onResetQuiz;
-  final bool showFeedback;
-  final bool hasFeedback;
-  final VoidCallback? onToggleFeedback;
 
   const _TopControlsColumn({
     required this.prof,
     required this.auth,
     required this.state,
     required this.scores,
-    this.showCorrectAnswer = false,
-    this.onToggleCorrectAnswer,
-    this.onResetQuiz,
-    this.showFeedback = false,
-    this.hasFeedback = false,
-    this.onToggleFeedback,
   });
 
   @override
@@ -1001,22 +960,7 @@ class _TopControlsColumn extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showAppBar) const SizedBox(height: 32),
-        if (showAppBar)
-          _ProfessorAppBar(
-            auth: auth,
-            prof: prof,
-            showCorrectAnswer: showCorrectAnswer,
-            onToggleCorrectAnswer: onToggleCorrectAnswer,
-            onResetQuiz: onResetQuiz,
-            showFeedback: showFeedback,
-            hasFeedback: hasFeedback,
-            onToggleFeedback: onToggleFeedback,
-            startTimerOnFirstResponse: prof.startTimerOnFirstResponse,
-            isTimerOptionEnabled: !state.isActive,
-            onToggleStartTimer: () => prof
-                .setStartTimerOnFirstResponse(!prof.startTimerOnFirstResponse),
-          ),
+        if (showAppBar) _ProfessorAppBar(auth: auth, prof: prof),
         _StatusCard(state: state),
         const SizedBox(height: 16),
         if (state.isActive && state.isTimerPending) ...[
@@ -1067,6 +1011,12 @@ class _TopControlsColumn extends StatelessWidget {
           onChange: prof.setDuration,
           enabled: !state.isActive,
         ),
+        const SizedBox(height: 12),
+        _StartTimerOption(
+          value: prof.startTimerOnFirstResponse,
+          enabled: !state.isActive,
+          onChanged: prof.setStartTimerOnFirstResponse,
+        ),
         if (scores.isNotEmpty) ...[
           const SizedBox(height: 16),
           _MiniRanking(scores: scores),
@@ -1093,38 +1043,45 @@ class _QrBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final qrSize =
-            (constraints.maxWidth.isFinite ? constraints.maxWidth : 160.0)
-                .clamp(80.0, 260.0);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: QrImageView(
-                data: url,
-                version: QrVersions.auto,
-                size: qrSize - 16,
-                gapless: true,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              url,
-              style:
-                  const TextStyle(color: AppTheme.textSecondary, fontSize: 10),
-              textAlign: TextAlign.center,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        );
-      },
+    // QR ocupa toda a largura da coluna, como no painel MoodleQuiz.
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: AspectRatio(
+            aspectRatio: 1,
+            child: url.isEmpty
+                ? const Icon(Icons.qr_code_2_rounded,
+                    color: AppTheme.textSecondary, size: 96)
+                : QrImageView(
+                    data: url,
+                    version: QrVersions.auto,
+                    padding: const EdgeInsets.all(8),
+                    gapless: true,
+                    eyeStyle: const QrEyeStyle(
+                        eyeShape: QrEyeShape.square, color: Colors.black),
+                    dataModuleStyle: const QrDataModuleStyle(
+                        dataModuleShape: QrDataModuleShape.circle,
+                        color: Colors.black),
+                  ),
+          ),
+        ),
+        if (url.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            url,
+            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1264,7 +1221,6 @@ class _SelectedQuestionCard extends StatefulWidget {
   final int index;
   final bool showCorrect;
   final bool showFeedback;
-  final bool showNavigationArrows;
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
   const _SelectedQuestionCard({
@@ -1272,7 +1228,6 @@ class _SelectedQuestionCard extends StatefulWidget {
     required this.index,
     this.showCorrect = false,
     this.showFeedback = false,
-    this.showNavigationArrows = true,
     this.onPrevious,
     this.onNext,
   });
@@ -1282,93 +1237,125 @@ class _SelectedQuestionCard extends StatefulWidget {
 }
 
 class _SelectedQuestionCardState extends State<_SelectedQuestionCard> {
+  bool _expanded = false;
   final Map<String, String> _selectedAnswers = {};
+
+  void _toggle() => setState(() => _expanded = !_expanded);
 
   @override
   Widget build(BuildContext context) {
     final question = widget.question;
-    final hasLeft = widget.showNavigationArrows && widget.onPrevious != null;
-    final hasRight = widget.showNavigationArrows && widget.onNext != null;
-    final leftPad = hasLeft ? 52.0 : 16.0;
-    final rightPad = hasRight ? 52.0 : 16.0;
-    final plainTitle = _questionPreviewText(question);
+    final colors = context.appColors;
+    final previewText = _questionPreviewText(question);
+    // Feedback/gabarito pedidos explicitamente abrem o card.
+    final expanded = _expanded || widget.showFeedback || widget.showCorrect;
 
     return Stack(
       alignment: Alignment.center,
       children: [
         Container(
-          padding: EdgeInsets.fromLTRB(leftPad, 12, rightPad, 12),
-          decoration: context.appColors.cardDecoration(),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Título: "Questão X — enunciado" (sem duplicar no corpo)
-              RichText(
-                text: TextSpan(
+          padding: const EdgeInsets.fromLTRB(52, 16, 52, 16),
+          decoration: colors.cardDecoration(),
+          // Alternativas usam ListTile: precisam de um Material acima do card.
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    const TextSpan(
-                      text: 'Questão ',
-                      style: TextStyle(
-                        color: AppTheme.accent,
-                        fontSize: 25,
-                        fontWeight: FontWeight.w700,
-                        height: 1.6,
+                    Expanded(
+                      child: Text('Questão ${widget.index + 1}',
+                          style: const TextStyle(
+                              color: AppTheme.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                    IconButton(
+                      onPressed: _toggle,
+                      tooltip: expanded
+                          ? 'Recolher enunciado'
+                          : 'Expandir enunciado',
+                      icon: Icon(
+                        expanded
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        color: colors.textSecondary,
                       ),
                     ),
-                    TextSpan(
-                      text: '${widget.question.slot}',
-                      style: const TextStyle(
-                        color: AppTheme.accent,
-                        fontSize: 25,
-                        fontWeight: FontWeight.w700,
-                        height: 1.6,
-                      ),
-                    ),
-                    if (plainTitle.isNotEmpty)
-                      TextSpan(
-                        text: ' — $plainTitle',
-                        style: TextStyle(
-                          color: context.appColors.textPrimary,
-                          fontSize: 25,
-                          fontWeight: FontWeight.w600,
-                          height: 1.6,
-                        ),
-                      ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              widget.showFeedback
-                  ? _QuestionFeedbackView(question: question)
-                  : QuestionEngineWidget(
-                      question: question,
-                      mode: QuestionEngineMode.preview,
-                      showCorrect: widget.showCorrect,
-                      showTypeHeader: false,
-                      showPrompt: false,
-                      compact: true,
-                      baseFontSize: 25,
-                      selectedAnswers: _selectedAnswers,
-                      onSelectAnswer: (name, value) =>
-                          setState(() => _selectedAnswers[name] = value),
+                GestureDetector(
+                  onTap: _toggle,
+                  child: AnimatedCrossFade(
+                    firstChild: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          previewText.isEmpty
+                              ? 'Questão sem enunciado.'
+                              : previewText,
+                          style: TextStyle(
+                            color: colors.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            height: 1.4,
+                          ),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                     ),
-            ],
+                    secondChild: widget.showFeedback
+                        ? _QuestionFeedbackView(question: question)
+                        : QuestionEngineWidget(
+                            question: question,
+                            mode: QuestionEngineMode.preview,
+                            showCorrect: widget.showCorrect,
+                            compact: true,
+                            selectedAnswers: _selectedAnswers,
+                            onSelectAnswer: (name, value) =>
+                                setState(() => _selectedAnswers[name] = value),
+                          ),
+                    crossFadeState: expanded
+                        ? CrossFadeState.showSecond
+                        : CrossFadeState.showFirst,
+                    duration: const Duration(milliseconds: 180),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _toggle,
+                  icon: Icon(
+                    expanded
+                        ? Icons.unfold_less_rounded
+                        : Icons.unfold_more_rounded,
+                    size: 18,
+                  ),
+                  label: Text(expanded ? 'Recolher' : 'Expandir'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.textSecondary,
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        if (hasLeft)
-          _QuestionNavArrow(
-            alignment: Alignment.centerLeft,
-            icon: Icons.chevron_left_rounded,
-            tooltip: 'Questão anterior',
-            onPressed: widget.onPrevious,
-          ),
-        if (hasRight)
-          _QuestionNavArrow(
-            alignment: Alignment.centerRight,
-            icon: Icons.chevron_right_rounded,
-            tooltip: 'Próxima questão',
-            onPressed: widget.onNext,
-          ),
+        _QuestionNavArrow(
+          alignment: Alignment.centerLeft,
+          icon: Icons.chevron_left_rounded,
+          tooltip: 'Questão anterior',
+          onPressed: widget.onPrevious,
+        ),
+        _QuestionNavArrow(
+          alignment: Alignment.centerRight,
+          icon: Icons.chevron_right_rounded,
+          tooltip: 'Próxima questão',
+          onPressed: widget.onNext,
+        ),
       ],
     );
   }
@@ -1466,6 +1453,189 @@ class _QuestionNavArrow extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _StartTimerOption extends StatelessWidget {
+  final bool value;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  const _StartTimerOption({
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return InkWell(
+      onTap: enabled ? () => onChanged(!value) : null,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: Checkbox(
+                value: value,
+                onChanged: enabled ? (next) => onChanged(next ?? true) : null,
+                side: BorderSide(color: colors.textSecondary),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Começar tempo na 1ª resposta',
+                    style: TextStyle(
+                      color:
+                          enabled ? colors.textPrimary : colors.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Marcado por padrão. A questão abre na hora, mas o '
+                    'cronômetro só inicia quando o primeiro aluno responder.',
+                    style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OutlineAction extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onPressed;
+
+  const _OutlineAction({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, color: color, size: 18),
+      label: Text(label,
+          style: TextStyle(color: color), overflow: TextOverflow.ellipsis),
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(color: color),
+        minimumSize: const Size(double.infinity, 44),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+}
+
+class _CollapsibleLogPanel extends StatefulWidget {
+  final List<String> log;
+  const _CollapsibleLogPanel({required this.log});
+
+  @override
+  State<_CollapsibleLogPanel> createState() => _CollapsibleLogPanelState();
+}
+
+class _CollapsibleLogPanelState extends State<_CollapsibleLogPanel> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Column(
+      children: [
+        InkWell(
+          onTap: () => setState(() => _expanded = !_expanded),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: colors.bgSurface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: colors.bgCard),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.terminal_rounded,
+                    color: AppTheme.accent, size: 14),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text('Log de carregamento/diagnóstico',
+                      style: TextStyle(
+                          color: AppTheme.accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700)),
+                ),
+                if (_expanded)
+                  IconButton(
+                    icon: const Icon(Icons.copy_rounded, size: 14),
+                    color: colors.textSecondary,
+                    tooltip: 'Copiar log',
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: () {
+                      Clipboard.setData(
+                          ClipboardData(text: widget.log.join('\n')));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Log copiado!'),
+                          duration: Duration(seconds: 1),
+                        ),
+                      );
+                    },
+                  ),
+                const SizedBox(width: 4),
+                Text('${widget.log.length} linhas',
+                    style:
+                        TextStyle(color: colors.textSecondary, fontSize: 11)),
+                const SizedBox(width: 8),
+                Icon(_expanded ? Icons.expand_less : Icons.expand_more,
+                    color: AppTheme.accent, size: 20),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded)
+          Container(
+            height: 220,
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.bgSurface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: colors.bgCard),
+            ),
+            child: SingleChildScrollView(
+              reverse: true,
+              child: SelectableText(
+                widget.log.join('\n'),
+                style: TextStyle(
+                    color: colors.textSecondary,
+                    fontSize: 11,
+                    fontFamily: 'monospace'),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

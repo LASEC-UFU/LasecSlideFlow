@@ -2,42 +2,37 @@ import 'quiz_slide_runtime.dart';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/pptx_quiz_definition.dart';
-import '../../../presentation/controllers/professor_controller.dart';
 import '../../../core/utils/quiz_slide_document.dart';
-import '../../../presentation/widgets/question_engine_widget.dart';
 
-/// Interactive authoring surface embedded in the slide workspace.
+/// Quiz slide shown in the editor and in the presentation.
+///
+/// The live professor panel (QR Code, timer, release controls) is always
+/// visible, so the slide looks the same while editing and presenting. Slide
+/// configuration (questions, import, password, Local/Moodle) lives in a
+/// toolbar at the top of that same panel.
 class QuizSlideSurface extends StatefulWidget {
   final PptxQuizDefinition definition;
   final ValueChanged<PptxQuizDefinition> onChanged;
   final VoidCallback onConfigure;
   final VoidCallback onPassword;
   final VoidCallback onMoodle;
-  final bool initialLive;
   const QuizSlideSurface(
       {super.key,
       required this.definition,
       required this.onChanged,
       required this.onConfigure,
       required this.onPassword,
-      required this.onMoodle,
-      this.initialLive = false});
+      required this.onMoodle});
 
   @override
   State<QuizSlideSurface> createState() => _QuizSlideSurfaceState();
 }
 
 class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
-  int _previewIndex = 0;
-  late bool _live = widget.initialLive;
   PptxQuizDefinition get definition => widget.definition;
   ValueChanged<PptxQuizDefinition> get onChanged => widget.onChanged;
-  VoidCallback get onConfigure => widget.onConfigure;
-  VoidCallback get onPassword => widget.onPassword;
-  VoidCallback get onMoodle => widget.onMoodle;
 
   Future<void> _importQuestion({bool wholeQuiz = false}) async {
     final picked = await FilePicker.platform.pickFiles(
@@ -48,10 +43,9 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
       if (bytes == null) {
         throw const FormatException('Não foi possível ler o arquivo.');
       }
-      final questions = QuizSlideDocument.importXml(utf8.decode(bytes));
+      final source = utf8.decode(bytes);
       if (wholeQuiz) {
-        final imported = QuizSlideDocument.importQuestionnaire(
-            utf8.decode(bytes),
+        final imported = QuizSlideDocument.importQuestionnaire(source,
             title: picked.files.single.name);
         onChanged(definition.copyWith(
             mode: 'local',
@@ -63,6 +57,7 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
             points: imported.points));
         return;
       }
+      final questions = QuizSlideDocument.importXml(source);
       if (questions.isEmpty) {
         throw const FormatException('Nenhuma questão encontrada no arquivo.');
       }
@@ -95,157 +90,139 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
     }
   }
 
-  Widget _preview() {
-    if (definition.mode == 'moodle') {
-      return ListTile(
-          title: Text(definition.question),
-          subtitle: Text(definition.moodleBaseUrl),
-          leading: const Icon(Icons.cloud_outlined));
-    }
-    try {
-      final questions = QuizSlideDocument.questions(definition);
-      if (questions.isEmpty || definition.question.isEmpty) {
-        return const Text('Crie uma questão ou importe do Moodle.');
-      }
-      final index = _previewIndex.clamp(0, questions.length - 1);
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          IconButton(
-              tooltip: 'Questão anterior',
-              onPressed: index == 0
-                  ? null
-                  : () => setState(() => _previewIndex = index - 1),
-              icon: const Icon(Icons.chevron_left)),
-          Expanded(
-              child: Text('Questão ${index + 1} de ${questions.length}',
-                  textAlign: TextAlign.center)),
-          IconButton(
-              tooltip: 'Próxima questão',
-              onPressed: index == questions.length - 1
-                  ? null
-                  : () => setState(() => _previewIndex = index + 1),
-              icon: const Icon(Icons.chevron_right)),
-        ]),
-        QuestionEngineWidget(
-            key: ValueKey(index),
-            question: questions[index],
-            mode: QuestionEngineMode.preview),
-      ]);
-    } catch (error) {
-      return Text('Verifique a questão: $error');
-    }
+  @override
+  Widget build(BuildContext context) {
+    return QuizSlideRuntime(
+      definition: definition,
+      onChanged: onChanged,
+      toolbar: _QuizConfigToolbar(
+        mode: definition.mode,
+        onQuestions: widget.onConfigure,
+        onImportQuestion: () => _importQuestion(),
+        onImportQuestionnaire: () => _importQuestion(wholeQuiz: true),
+        onPassword: widget.onPassword,
+        onLocal: () => onChanged(definition.copyWith(mode: 'local')),
+        onMoodle: widget.onMoodle,
+      ),
+    );
   }
+}
+
+/// Compact configuration bar shown above the live professor panel.
+class _QuizConfigToolbar extends StatelessWidget {
+  final String mode;
+  final VoidCallback onQuestions;
+  final VoidCallback onImportQuestion;
+  final VoidCallback onImportQuestionnaire;
+  final VoidCallback onPassword;
+  final VoidCallback onLocal;
+  final VoidCallback onMoodle;
+
+  const _QuizConfigToolbar({
+    required this.mode,
+    required this.onQuestions,
+    required this.onImportQuestion,
+    required this.onImportQuestionnaire,
+    required this.onPassword,
+    required this.onLocal,
+    required this.onMoodle,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final server = context.watch<ProfessorController>();
-    if (_live) {
-      return QuizSlideRuntime(
-        definition: definition,
-        onChanged: onChanged,
-        onConfigure: () => setState(() => _live = false),
-      );
-    }
-    return Theme(
-      data: ThemeData.dark(useMaterial3: true).copyWith(
-          scaffoldBackgroundColor: const Color(0xFF100B29),
-          colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF6655FF), brightness: Brightness.dark)),
-      child: Material(
-          color: const Color(0xFF100B29),
+    final colors = context.appColors;
+    final local = mode != 'moodle';
+    final buttonStyle = TextButton.styleFrom(
+      foregroundColor: AppTheme.primary,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      minimumSize: const Size(0, 34),
+      textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+    );
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (local)
+          TextButton.icon(
+            style: buttonStyle,
+            onPressed: onQuestions,
+            icon: const Icon(Icons.edit_note_rounded, size: 18),
+            label: const Text('Gerenciar questões'),
+          ),
+        PopupMenuButton<bool>(
+          tooltip: 'Importar questões do Moodle (XML)',
+          onSelected: (whole) =>
+              whole ? onImportQuestionnaire() : onImportQuestion(),
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+                value: true,
+                child: ListTile(
+                    leading: Icon(Icons.playlist_add),
+                    title: Text('Questionário completo'),
+                    subtitle: Text('Todas as questões neste slide'))),
+            PopupMenuItem(
+                value: false,
+                child: ListTile(
+                    leading: Icon(Icons.file_open_outlined),
+                    title: Text('Uma questão'),
+                    subtitle: Text('Escolher uma questão do arquivo'))),
+          ],
           child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: ListView(children: [
-              Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.icon(
-                      onPressed: () => setState(() => _live = true),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Abrir sessão neste slide'))),
-              const SizedBox(height: 12),
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SizedBox(
-                    width: 180,
-                    child: Column(children: [
-                      if (server.serverRunning && server.serverUrl.isNotEmpty)
-                        Container(
-                            color: Colors.white,
-                            padding: const EdgeInsets.all(8),
-                            child: QrImageView(
-                                data: server.serverUrl,
-                                size: 164,
-                                backgroundColor: Colors.white))
-                      else
-                        const SizedBox(
-                            height: 180,
-                            child: Center(
-                                child: Text('Servidor local indisponível',
-                                    textAlign: TextAlign.center))),
-                      if (server.serverRunning)
-                        SelectableText(server.serverUrl),
-                    ])),
-                const SizedBox(width: 20),
-                Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      const Text('Quiz',
-                          style: TextStyle(
-                              fontSize: 24, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 12),
-                      const Text('Configuração do slide de Quiz'),
-                      const SizedBox(height: 12),
-                      Wrap(spacing: 8, runSpacing: 8, children: [
-                        OutlinedButton.icon(
-                            onPressed: () => _importQuestion(),
-                            icon: const Icon(Icons.file_open_outlined),
-                            label: const Text('Importar questão pronta')),
-                        OutlinedButton.icon(
-                            onPressed: () => _importQuestion(wholeQuiz: true),
-                            icon: const Icon(Icons.playlist_add),
-                            label:
-                                const Text('Importar questionário completo')),
-                        FilledButton.icon(
-                            onPressed: onConfigure,
-                            icon: const Icon(Icons.edit),
-                            label: const Text('Gerenciar questões')),
-                        OutlinedButton(
-                            onPressed: onPassword,
-                            child: const Text('Senha dos alunos')),
-                        OutlinedButton(
-                            onPressed: () =>
-                                onChanged(definition.copyWith(mode: 'local')),
-                            child: const Text('Local')),
-                        OutlinedButton(
-                            onPressed: onMoodle,
-                            child: const Text('Abrir Moodle')),
-                      ]),
-                      const SizedBox(height: 16),
-                      const Text('Tempo por questão'),
-                      Wrap(spacing: 6, children: [
-                        for (final seconds in [0, 15, 20, 30, 45, 60, 90, 120])
-                          ChoiceChip(
-                              label: Text(
-                                  seconds == 0 ? 'Sem limite' : '${seconds}s'),
-                              selected: definition.durationSeconds == seconds,
-                              onSelected: (_) => onChanged(definition.copyWith(
-                                  durationSeconds: seconds)))
-                      ]),
-                      CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Começar tempo na 1ª resposta'),
-                          value: definition.startOnFirstResponse,
-                          onChanged: (value) => onChanged(definition.copyWith(
-                              startOnFirstResponse: value))),
-                    ])),
-              ]),
-              const SizedBox(height: 16),
-              Card(
-                  color: const Color(0xFF1A193D),
-                  child: Padding(
-                      padding: const EdgeInsets.all(20), child: _preview())),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(mainAxisSize: MainAxisSize.min, children: const [
+              Icon(Icons.upload_file_rounded,
+                  size: 18, color: AppTheme.primary),
+              SizedBox(width: 6),
+              Text('Importar XML',
+                  style: TextStyle(
+                      color: AppTheme.primary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600)),
+              Icon(Icons.arrow_drop_down, color: AppTheme.primary),
             ]),
-          )),
+          ),
+        ),
+        if (local)
+          TextButton.icon(
+            style: buttonStyle,
+            onPressed: onPassword,
+            icon: const Icon(Icons.key_rounded, size: 18),
+            label: const Text('Senha dos alunos'),
+          )
+        else
+          TextButton.icon(
+            style: buttonStyle,
+            onPressed: onMoodle,
+            icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+            label: const Text('Trocar questionário Moodle'),
+          ),
+        const SizedBox(width: 6),
+        SegmentedButton<bool>(
+          showSelectedIcon: false,
+          style: SegmentedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            foregroundColor: colors.textSecondary,
+            selectedForegroundColor: Colors.white,
+            selectedBackgroundColor: AppTheme.primary,
+            side: BorderSide(color: colors.bgCardAlt),
+            textStyle:
+                const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+          segments: const [
+            ButtonSegment(
+                value: true,
+                icon: Icon(Icons.wifi_rounded, size: 16),
+                label: Text('Local')),
+            ButtonSegment(
+                value: false,
+                icon: Icon(Icons.cloud_outlined, size: 16),
+                label: Text('Moodle')),
+          ],
+          selected: {local},
+          onSelectionChanged: (value) => value.first ? onLocal() : onMoodle(),
+        ),
+      ],
     );
   }
 }
