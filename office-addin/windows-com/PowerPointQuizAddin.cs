@@ -8,7 +8,7 @@ namespace LasecSlideFlow.PowerPointAddin
     [Guid("AA0F9F94-22F9-4C11-9800-AF7AB45EE261")]
     [ProgId("LasecSlideFlow.PowerPointQuizAddin")]
     [ClassInterface(ClassInterfaceType.None)]
-    [ComDefaultInterface(typeof(IDTExtensibility2))]
+    [ComDefaultInterface(typeof(IRibbonCallbacks))]
     public sealed class PowerPointQuizAddin : IDTExtensibility2, IRibbonExtensibility, IRibbonCallbacks
     {
         private object _application;

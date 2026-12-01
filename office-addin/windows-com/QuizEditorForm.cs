@@ -31,6 +31,7 @@ namespace LasecSlideFlow.PowerPointAddin
         private readonly ComboBox _correct = new ComboBox();
         private readonly NumericUpDown _points = new NumericUpDown();
         private readonly NumericUpDown _duration = new NumericUpDown();
+        private readonly TextBox _studentPassword = new TextBox();
         private readonly CheckBox _feedback = new CheckBox();
         private readonly CheckBox _developerMode = new CheckBox();
         private readonly CheckBox _startOnFirst = new CheckBox();
@@ -106,6 +107,11 @@ namespace LasecSlideFlow.PowerPointAddin
             _duration.Value = 30;
             AddControl(quiz, _duration);
 
+            AddLabel(quiz, "Senha dos alunos");
+            _studentPassword.Text = "123456";
+            _studentPassword.UseSystemPasswordChar = true;
+            AddControl(quiz, _studentPassword);
+
             AddLabel(quiz, "Opções");
             var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown };
             _feedback.Text = "Exibir feedback ao responder";
@@ -124,6 +130,8 @@ namespace LasecSlideFlow.PowerPointAddin
             AddControl(quiz, _selectedShape);
 
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+            var insertSlide = new Button { Text = "Inserir slide de Quiz", AutoSize = true };
+            insertSlide.Click += (_, __) => InsertQuizSlide();
             var refresh = new Button { Text = "Atualizar objetos", AutoSize = true };
             refresh.Click += (_, __) => RefreshShapes();
             var remove = new Button { Text = "Remover Quiz", AutoSize = true };
@@ -132,6 +140,7 @@ namespace LasecSlideFlow.PowerPointAddin
             save.Click += (_, __) => SaveQuiz();
             var close = new Button { Text = "Fechar", AutoSize = true };
             close.Click += (_, __) => Close();
+            actions.Controls.Add(insertSlide);
             actions.Controls.Add(refresh);
             actions.Controls.Add(remove);
             actions.Controls.Add(save);
@@ -227,6 +236,30 @@ namespace LasecSlideFlow.PowerPointAddin
             }
         }
 
+        private void InsertQuizSlide()
+        {
+            try
+            {
+                dynamic window = _powerPoint.ActiveWindow;
+                dynamic activeSlide = window.View.Slide;
+                dynamic presentation = _powerPoint.ActivePresentation;
+                var index = (int)activeSlide.SlideIndex + 1;
+                dynamic slide = presentation.Slides.Add(index, 12); // ppLayoutBlank
+                dynamic shape = slide.Shapes.AddTextbox(1, 50, 60, 850, 560);
+                shape.Name = "LasecSlideFlow Quiz";
+                shape.TextFrame.TextRange.Text = "Novo Quiz\r\n\r\nConfigure a pergunta pela aba Quiz.";
+                shape.TextFrame.TextRange.Font.Size = 28;
+                window.View.GotoSlide(index);
+                RefreshShapes();
+                _selectedShape.Text = "Slide de Quiz inserido nesta posi\u00e7\u00e3o. Configure a pergunta e salve no PPTX.";
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show("N\u00e3o foi poss\u00edvel inserir o slide de Quiz: " + error.Message,
+                    "LasecSlideFlow", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void LoadSelectedShape()
         {
             var entry = _shapePicker.SelectedItem as ShapeEntry;
@@ -242,6 +275,7 @@ namespace LasecSlideFlow.PowerPointAddin
                 _correct.SelectedIndex = ClampInt(GetInt(payload, "correctIndex", 0), 0, 3);
                 _points.Value = ClampDecimal(GetInt(payload, "points", 1), 0, 100000);
                 _duration.Value = ClampDecimal(GetInt(payload, "durationSeconds", 30), 0, 86400);
+                _studentPassword.Text = GetString(payload, "studentPassword", "123456");
                 _feedback.Checked = GetBool(payload, "showFeedback", true);
                 _developerMode.Checked = GetBool(payload, "developerMode", false);
                 _startOnFirst.Checked = GetBool(payload, "startOnFirstResponse", false);
@@ -287,6 +321,9 @@ namespace LasecSlideFlow.PowerPointAddin
                 ["points"] = Decimal.ToInt32(_points.Value),
                 ["showFeedback"] = _feedback.Checked,
                 ["durationSeconds"] = Decimal.ToInt32(_duration.Value),
+                ["studentPassword"] = string.IsNullOrWhiteSpace(_studentPassword.Text)
+                    ? "123456"
+                    : _studentPassword.Text.Trim(),
                 ["developerMode"] = _developerMode.Checked,
                 ["startOnFirstResponse"] = _startOnFirst.Checked,
             };
@@ -295,6 +332,13 @@ namespace LasecSlideFlow.PowerPointAddin
             {
                 var description = (string)entry.Shape.AlternativeText ?? "";
                 entry.Shape.AlternativeText = Encode(quiz, description);
+                var visible = new StringBuilder(_question.Text.Trim());
+                for (var i = 0; i < _choices.Length; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(_choices[i].Text)) continue;
+                    visible.Append("\r\n\r\n").Append((char)('A' + i)).Append(". ").Append(_choices[i].Text.Trim());
+                }
+                entry.Shape.TextFrame.TextRange.Text = visible.ToString();
                 _selectedShape.Text = $"Quiz salvo no PPTX: {entry.Name}";
             }
             catch (Exception error)
@@ -323,6 +367,7 @@ namespace LasecSlideFlow.PowerPointAddin
                 _correct.SelectedIndex = 0;
                 _points.Value = 1;
                 _duration.Value = 30;
+                _studentPassword.Text = "123456";
                 _feedback.Checked = true;
                 _developerMode.Checked = false;
                 _startOnFirst.Checked = false;
