@@ -1293,6 +1293,9 @@ class PptxDocumentWriter {
 <p:txBody>${_bodyPrXml(shape.bodyProps)}<a:lstStyle/>$paragraphs</p:txBody></p:sp>''';
     final fragment = XmlDocument.parse(xml);
     final element = fragment.rootElement;
+    if (shape.altText != null) {
+      _descendants(element, 'cNvPr').first.setAttribute('descr', shape.altText!);
+    }
     element.remove();
     return element;
   }
