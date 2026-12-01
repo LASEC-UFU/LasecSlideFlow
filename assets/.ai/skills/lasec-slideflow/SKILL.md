@@ -45,10 +45,18 @@ Use apenas os nomes de ferramentas anunciados nesta sessão. Cada mutação pass
 - Histórico: `history.undo` e `history.redo`. Após erro de ferramenta, leia `code` e `message`, corrija os argumentos e não repita cegamente.
 - `presentation.preview` pode estar disponível para conferir a aparência atual; use quando anunciado.
 
-## Limites que exigem honestidade
-
 ## Compatibilidade entre Desktop e complemento
 
 O PPTX é a fonte compartilhada. Uma alteração de Quiz feita em qualquer editor deve reabrir no outro com o mesmo `quiz_data`, XML Moodle, anexos embutidos, alternativas, respostas, tempo, senha local e referência remota. Nunca converta um Quiz remoto em local, remova campos desconhecidos ou reconstrua uma questão importada descartando feedback e arquivos. Ao atualizar configurações, preserve o texto alternativo acessível fora de `{QUIZ}`. Formas novas também precisam gravar `descr` no OOXML; manter o dado só no projeto interno não satisfaz a compatibilidade. Antes de afirmar compatibilidade, exporte o PPTX, reabra e confira os dados, usando o teste com PowerPoint real quando disponível.
 
-A interface ainda executa diretamente seleção de arquivo pelo sistema, salvar PPTX, iniciar apresentação e abrir a segunda janela. Não há ferramenta para o agente acionar essas operações. Também não há ferramentas para temas ou masters. Não simule essas ações nem prometa equivalência completa. Quando um pedido depender delas, execute as partes disponíveis e diga exatamente o que faltou. Ao acrescentar uma capacidade à interface, acrescentar o comando, schema, execução e instruções aqui faz parte da implementação.
+## Fluxos nativos do editor
+
+Quando anunciados pelo host, use `presentation.openFile` e `presentation.saveFile` para abrir os mesmos seletores de arquivo da interface. O usuário escolhe o arquivo ou destino no diálogo. `saveFile` só confirma gravação se retornar `ok: true`; no Web, `downloadRequested` confirma o pedido de download, não a existência de um arquivo no disco. `cancelled: true` significa cancelamento, não sucesso.
+
+`presentation.startShow` recebe `fromStart` e `presenter` booleanos e usa a mesma apresentação e segunda janela da interface. A chamada retorna ao encerrar a apresentação; `presentationEnded: true` confirma esse encerramento. `presentation.chooseAudienceDisplay` abre o seletor de monitor e retorna o ID selecionado. Não execute essas ações sem um pedido correspondente do usuário.
+
+`quiz.importXmlFile` abre o seletor de XML Moodle e insere os slides na posição atual. `quiz.editQuestion` recebe `slideId` e abre o formulário compartilhado de autoria. `quiz.connectMoodle` recebe `slideId` e abre a autenticação e seleção de curso/questionário; o usuário informa suas credenciais nesse diálogo. Não peça nem registre senhas Moodle no chat. `changed: false` não comprova alteração; confira cancelamento ou erro na interface e inspecione novamente o slide.
+
+## Limites que exigem honestidade
+
+Ferramentas de host só são anunciadas quando existe uma implementação conectada. Não há ferramentas para temas ou masters. Não simule ações indisponíveis nem prometa equivalência completa. Ao acrescentar uma capacidade à interface, acrescentar o comando, schema, execução e instruções aqui faz parte da implementação.
