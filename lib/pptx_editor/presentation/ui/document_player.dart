@@ -4,6 +4,7 @@ import '../../../core/utils/pptx_quiz_definition.dart';
 import '../../../presentation/controllers/professor_controller.dart';
 import 'quiz_slide_runtime.dart';
 import 'quiz_audience_slide.dart';
+import 'quiz_question_bank.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -115,6 +116,8 @@ class DocumentPlayer extends StatefulWidget {
   final bool audienceMode;
   final bool pairedWindow;
   final String quizServerUrl;
+  final void Function(String slideId, PptxQuizDefinition definition)?
+      onQuizChanged;
   const DocumentPlayer({
     super.key,
     required this.document,
@@ -125,6 +128,7 @@ class DocumentPlayer extends StatefulWidget {
     this.audienceMode = false,
     this.pairedWindow = false,
     this.quizServerUrl = '',
+    this.onQuizChanged,
   });
   @override
   State<DocumentPlayer> createState() => _DocumentPlayerState();
@@ -142,6 +146,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
   Timer? _hideControls;
   bool _black = false;
   bool _controlsVisible = false;
+  final _quizOverrides = <String, PptxQuizDefinition>{};
   bool get _paired => widget.pairedWindow || widget.audienceMode;
   bool get _showPresenter => _paired
       ? (widget.audienceMode
@@ -285,9 +290,26 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     if (quiz != null &&
         context.read<ProfessorController?>() != null &&
         !_black) {
+      final current = _quizOverrides[_slide.id] ?? quiz;
+      void save(PptxQuizDefinition definition) {
+        final id = _slide.id;
+        widget.onQuizChanged?.call(id, definition);
+        setState(() => _quizOverrides[id] = definition);
+      }
+
       return QuizSlideRuntime(
         key: ValueKey(_slide.id),
-        definition: quiz,
+        definition: current,
+        onChanged: save,
+        onConfigure: current.mode == 'local'
+            ? () async {
+                final id = _slide.id;
+                final updated = await editQuizQuestionBank(context, current);
+                if (updated == null || !mounted) return;
+                widget.onQuizChanged?.call(id, updated);
+                setState(() => _quizOverrides[id] = updated);
+              }
+            : null,
         onPrevious: _previous,
         onNext: _next,
         onExit: _exit,

@@ -1161,6 +1161,25 @@ class _PresentationEditorState extends State<PresentationEditor> {
         MaterialPageRoute<void>(
           builder: (_) => DocumentPlayer(
             document: bus.document,
+            onQuizChanged: (slideId, definition) {
+              final slide =
+                  bus.document.slides.where((s) => s.id == slideId).firstOrNull;
+              final layer = _quizLayer(slide);
+              if (layer == null) return;
+              final existing = switch (layer.content) {
+                ShapeElement(:final altText) => altText,
+                ImageElement(:final altText) => altText,
+                _ => null,
+              };
+              tools.call(
+                  'quiz.configure',
+                  {
+                    'slideId': slideId,
+                    'marker':
+                        definition.toMarker(existingDescription: existing),
+                  },
+                  origin: CommandOrigin.ui);
+            },
             initialSlide: fromStart ? 0 : math.max(0, _currentIndex),
             presenterMode: publicOpened || presenter,
             pairedWindow: publicOpened,

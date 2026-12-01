@@ -298,6 +298,7 @@ class LocalQuestionGrader {
           }
         }
       }
+      if (rules.isNotEmpty) return false;
       return q.choices.any((c) =>
           c.isCorrect && c.text.trim().toLowerCase() == typed.toLowerCase());
     }
