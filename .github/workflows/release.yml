@@ -119,6 +119,5 @@ jobs:
           files: |
             ${{ needs.prepare.outputs.msi_name }}
             ${{ needs.prepare.outputs.msi_name }}.sha256
-            office-addin/manifest.production.xml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
