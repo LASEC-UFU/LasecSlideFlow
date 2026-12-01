@@ -22,6 +22,7 @@ import '../domain/animation_cue.dart';
 import 'document_player.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
+import 'package:provider/provider.dart';
 import 'dart:ui' as ui;
 import '../../../core/utils/pptx_quiz_marker.dart';
 import '../../../core/utils/pptx_quiz_definition.dart';
@@ -34,6 +35,7 @@ import '../infrastructure/presentation_package.dart';
 import '../infrastructure/presentation_window_bridge.dart';
 import '../infrastructure/public_display_placement.dart';
 import '../domain/presentation_session.dart';
+import '../../../presentation/controllers/auth_controller.dart';
 
 /// First editor increment: in-memory editing over the rich imported model.
 class PresentationEditor extends StatefulWidget {
@@ -282,6 +284,73 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ).showSnackBar(SnackBar(content: Text('$e')));
       }
     }
+  }
+
+  Future<void> _studentPasswordDialog() async {
+    final auth = context.read<AuthController>();
+    final password = TextEditingController(text: auth.settings.studentPassword);
+    var error = '';
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Senha dos alunos'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'A senha inicial é 123456. Para manter a senha atual, feche este diálogo sem salvar.',
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: password,
+                  autofocus: true,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Senha compartilhada',
+                    prefixIcon: Icon(Icons.lock_outline),
+                  ),
+                ),
+                if (error.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(error,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final value = password.text.trim();
+                if (value.length < 6) {
+                  setDialogState(() => error = 'Use ao menos 6 caracteres.');
+                  return;
+                }
+                await auth.saveSettings(
+                    auth.settings.copyWith(studentPassword: value));
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Senha dos alunos salva.')),
+                  );
+                }
+              },
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    password.dispose();
   }
 
   Future<void> _insertImage() async {
@@ -1446,7 +1515,13 @@ class _PresentationEditorState extends State<PresentationEditor> {
                 style: const TextStyle(color: Colors.white, fontSize: 13),
               ),
             ),
-            const SizedBox(width: 160),
+            IconButton(
+              tooltip: 'Senha dos alunos',
+              color: Colors.white,
+              icon: const Icon(Icons.password_rounded, size: 20),
+              onPressed: _studentPasswordDialog,
+            ),
+            const SizedBox(width: 8),
           ],
         ),
       );

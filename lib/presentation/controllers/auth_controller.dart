@@ -44,6 +44,7 @@ class AuthController extends ChangeNotifier {
   bool get needsQuizTitle => _settings.quizTitle.trim().isEmpty;
   bool get needsStudents => _students.isEmpty;
   bool get requiresSetup =>
+      !isDesktopHost &&
       _repo.supportsLocalSetup &&
       (needsStudentPassword || needsQuizTitle);
   bool get isOnlineMode => !_repo.supportsLocalSetup;
