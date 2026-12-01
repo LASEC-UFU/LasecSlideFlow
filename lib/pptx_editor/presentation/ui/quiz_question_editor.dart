@@ -32,6 +32,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
   late TextEditingController _prompt;
   late TextEditingController _feedback;
   late TextEditingController _tolerance;
+  late TextEditingController _points;
   final _answers = <TextEditingController>[];
   final _premises = <TextEditingController>[];
   final _correct = <bool>[];
@@ -46,6 +47,9 @@ class _QuestionEditorState extends State<_QuestionEditor> {
         .findElements('question')
         .first;
     _type = _question.getAttribute('type') ?? 'multichoice';
+    _points = TextEditingController(
+        text: _question.getElement('defaultgrade')?.innerText ??
+            '${widget.definition.points}');
     _prompt = TextEditingController(
         text: _question
                 .getElement('questiontext')
@@ -111,11 +115,17 @@ class _QuestionEditorState extends State<_QuestionEditor> {
 
   void _save() {
     try {
+      final points = int.tryParse(_points.text);
+      if (points == null || points < 0 || points > 1000000) {
+        throw const FormatException(
+            'Use uma pontuação inteira entre 0 e 1000000.');
+      }
       if (_prompt.text.trim().isEmpty) {
         throw const FormatException('Escreva o enunciado.');
       }
       final q = _question.copy();
       q.setAttribute('type', _type);
+      _replaceText(q, 'defaultgrade', '$points');
       _replaceText(q, 'questiontext', _prompt.text, formatted: true);
       _replaceText(q, 'generalfeedback', _feedback.text, formatted: true);
       if (types.containsKey(_type)) {
@@ -188,6 +198,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
             correctIndex: result.correctIndex,
             type: result.type,
             moodleXml: xml,
+            points: points,
           ));
     } catch (error) {
       setState(() => _error = '$error');
@@ -199,6 +210,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
     _prompt.dispose();
     _feedback.dispose();
     _tolerance.dispose();
+    _points.dispose();
     for (final c in [..._answers, ..._premises]) {
       c.dispose();
     }
@@ -297,6 +309,11 @@ class _QuestionEditorState extends State<_QuestionEditor> {
               if (!types.containsKey(_type))
                 const Text(
                     'As opções específicas deste tipo importado são preservadas. Edite essas opções no Moodle e importe novamente.'),
+              TextField(
+                  controller: _points,
+                  keyboardType: TextInputType.number,
+                  decoration:
+                      const InputDecoration(labelText: 'Pontos da questão')),
               TextField(
                   controller: _feedback,
                   maxLines: 3,
