@@ -63,6 +63,15 @@ jobs:
         run: flutter test
       - name: Compilar Windows
         run: flutter build windows --release --build-name "$env:BUILD_VERSION"
+      - name: Compilar o add-in nativo offline do PowerPoint
+        shell: powershell
+        run: |
+          dotnet build 'office-addin\windows-com\LasecSlideFlow.PowerPointAddin.csproj' --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw 'A compilação do add-in nativo do PowerPoint falhou.' }
+          $buildDir = (Resolve-Path 'build\windows\x64\runner\Release').Path
+          $addinDir = Join-Path $buildDir 'office-addin\com'
+          New-Item -ItemType Directory -Force -Path $addinDir | Out-Null
+          Copy-Item 'office-addin\windows-com\bin\Release\net48\LasecSlideFlow.PowerPointAddin.dll' $addinDir -Force
       - name: Instalar WiX Toolset 3
         shell: powershell
         run: choco install wixtoolset -y --no-progress

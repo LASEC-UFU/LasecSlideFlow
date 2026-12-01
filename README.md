@@ -16,7 +16,7 @@ atualização e abre novamente o LasecSlideFlow.
 
 ## Add-in para PowerPoint
 
-O add-in para configurar Quiz por slide esta em [`office-addin/`](office-addin/README.md). Ele grava os metadados no texto alternativo dos objetos PPTX e se conecta ao servico local. A release inclui o manifesto para instalar no PowerPoint; o painel web atualiza pelo GitHub Pages.
+O MSI do Windows instala um add-in COM nativo do PowerPoint com a aba **Quiz**. Ele edita o mesmo marcador invisível no texto alternativo dos objetos PPTX e funciona sem internet, Office.js ou GitHub Pages. Para acompanhar participantes, conecta-se ao servidor local do LasecSlideFlow Desktop quando ele está aberto. O add-in web conectado continua disponível em [`office-addin/`](office-addin/README.md).
 
 ---
 

@@ -29,31 +29,24 @@ The serialized contract is `quiz_data=<base64url-json>` under the existing invis
 
 The Quiz stays in the PPTX. There is no separate `.slideflow` quiz archive. The marker is stored in alt text and never drawn on the slide. Both editors preserve the object's existing descriptive alt text outside the marker.
 
-## Installacao de producao no PowerPoint
+## Add-in nativo offline para Windows
 
-O painel e servido em HTTPS pelo GitHub Pages do projeto MoodleQuiz. O workflow de deploy do LasecSlideFlow publica os arquivos `taskpane.html`, `taskpane.css`, `taskpane.js`, icones e manifesto de producao nesse site. O painel recebe atualizacoes quando esse deploy termina; depois de instalar o add-in uma vez, nao e necessario reinstalar para cada mudanca no JavaScript/HTML/CSS.
+O MSI instala `LasecSlideFlow.PowerPointAddin.dll` como add-in COM e registra-o para carregar automaticamente com o PowerPoint. Reinicie o PowerPoint após instalar; a aba **Quiz** aparecerá na faixa de opções. Não é necessário baixar ou carregar um manifesto XML.
 
-1. Baixe `manifest.production.xml` nos arquivos da release do LasecSlideFlow.
-2. No PowerPoint, abra **Inserir > Suplementos > Mais Suplementos > Meus Suplementos > Carregar Meu Suplemento** e selecione o arquivo baixado. Os nomes podem variar conforme a versao do Office.
-3. Abra o LasecSlideFlow Desktop para iniciar o servico local e a tela **Quiz** do PowerPoint para abrir o painel.
+O add-in nativo usa a automação local do PowerPoint para ler e gravar `quiz_data=<base64url-json>` no texto alternativo do objeto PPTX. A edição não depende da internet. A aba **Sessão local** consulta `http://localhost:8080`; para acompanhar alunos ou reiniciar uma sessão, abra o LasecSlideFlow Desktop na mesma máquina.
 
-O manifesto de producao aponta para `https://lasec-ufu.github.io/MoodleQuiz/office-addin/`. Na primeira conexao, o navegador pode solicitar permissao para acessar o servico local; confirme para habilitar a integracao com o Desktop. Alteracoes somente no painel web sao atualizadas pelo Pages. Mudancas no manifesto (permissoes, comandos ou URLs) exigem carregar a nova versao do manifesto novamente ou redistribui-la pelo Microsoft 365.
+## Add-in conectado baseado em Office.js
 
-## Desenvolvimento local no Windows
+O `manifest.production.xml` e o painel web hospedado no GitHub Pages são uma alternativa conectada. A interface usa Office.js servido pelo CDN da Microsoft, portanto precisa de internet para iniciar. Essa versão não é a instalação offline incluída no MSI.
 
-Requirements: PowerPoint Desktop, Node.js LTS/npm and LasecSlideFlow Desktop.
+## Desenvolvimento do add-in COM offline
 
-1. In this directory, run `npm install`.
-2. Run `npx office-addin-dev-certs install` to trust the local development certificate.
-3. Run `npm start` to host the task pane at `https://localhost:3000`.
-4. In PowerPoint, select **Insert > My Add-ins > Upload My Add-in** and choose `manifest.xml`.
-5. Open LasecSlideFlow Desktop in presentation mode to start its local service at `http://localhost:8080`.
-6. Open the **Quiz** tab in the PowerPoint ribbon and choose the LasecSlideFlow button.
+O projeto .NET Framework 4.8 em `windows-com/` implementa `IDTExtensibility2`, `IRibbonExtensibility` e os callbacks RibbonX. O MSI registra o add-in no Office para as visualizações de registro de 32 e 64 bits.
 
-To remove the sideloaded add-in, use **Insert > My Add-ins** in PowerPoint. Validate the manifest with Office Add-in Validator before distribution.
+## Desenvolvimento do add-in Office.js
 
-`manifest.xml` is the development manifest and points to `localhost`. Use `manifest.production.xml` for the hosted version above. A custom ribbon tab cannot replace or rename PowerPoint's built-in Developer tab; the Desktop editor uses the same Quiz label in that position.
+Para executar o painel web de desenvolvimento, use `npm install`, `npx office-addin-dev-certs install` e `npm start`; carregue `manifest.xml` em **Insert > My Add-ins > Upload My Add-in**. Esse modo requer Office.js e não funciona totalmente offline.
 
 ## Local service API
 
-The Desktop process hosts the local service; the add-in does not start a second application server. It reads `/api/health`, `/api/capabilities`, `/api/state`, `/api/students`, `/api/scores` and `/api/reset`. Desktop must be open and its presentation service running before the add-in can connect.
+The Desktop process hosts the local service; the PowerPoint add-in does not start a second application server. Its session tab reads `/api/health`, `/api/capabilities`, `/api/state`, `/api/students`, `/api/scores` and `/api/reset`. Desktop must be open and its presentation service running for those session controls; authoring Quiz metadata in the PPTX works independently.
