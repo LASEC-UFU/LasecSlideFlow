@@ -71,7 +71,8 @@ class ProfessorController extends ChangeNotifier {
       navigationMode == QuestionNavigationMode.list || _showQuestionThumbnails;
   bool get isListNavigation => !isSingleQuestionNavigation;
   bool get isSingleQuestionNavigation =>
-      _activeSlideDocument != null || navigationMode == QuestionNavigationMode.single;
+      _activeSlideDocument != null ||
+      navigationMode == QuestionNavigationMode.single;
   bool get supportsImport => _quizRepo.supportsImport;
   bool get supportsDelete => _quizRepo.supportsDelete;
   int? get revealQuestionSlot => _revealQuestionSlot;
@@ -79,11 +80,14 @@ class ProfessorController extends ChangeNotifier {
   bool get serverRunning => _server.isRunning;
   bool get supportsManualReview => _quizRepo is IManualQuizReviewRepository;
   Future<List<Map<String, dynamic>>> pendingReviews() => supportsManualReview
-      ? (_quizRepo as IManualQuizReviewRepository).pendingReviews() : Future.value([]);
+      ? (_quizRepo as IManualQuizReviewRepository).pendingReviews()
+      : Future.value([]);
   Future<void> gradeReview(int answerId, int score) async {
-    await (_quizRepo as IManualQuizReviewRepository).gradeReview(answerId, score);
+    await (_quizRepo as IManualQuizReviewRepository)
+        .gradeReview(answerId, score);
     await _refreshScores();
   }
+
   QuizSyncServer get syncServer => _server;
   void restoreServerCallbacks() => _bindServerCallbacks();
 
@@ -385,7 +389,9 @@ class ProfessorController extends ChangeNotifier {
   }
 
   bool Function(ScoreEntity) _answeredCurrentRound(QuizStateEntity state) {
-    return (s) => s.answeredPageRounds[state.currentPage] == state.roundId;
+    return (s) =>
+        s.answeredPageRounds[state.currentPage] == state.roundId ||
+        s.answeredPageRounds[state.currentSlot] == state.roundId;
   }
 
   Future<void> _startTimer(QuizStateEntity state) async {

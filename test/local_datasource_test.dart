@@ -10,6 +10,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('essay answers remain pending until the professor assigns points',
+      () async {
+    final store = LocalDatasource();
+    final quiz = await store.saveQuiz('Dissertativa', const []);
+    final session = await store.createSession(quiz.id, quiz.name);
+    await store.saveAnswer(AnswerRecordEntity(
+        id: 0,
+        sessionId: session,
+        studentId: 7,
+        studentName: 'Ana',
+        questionSlot: 1,
+        roundId: 'r1',
+        answerData: const {'q0:1_answer': 'Minha resposta'},
+        isCorrect: false,
+        score: 0,
+        answeredAt: DateTime.now(),
+        pendingReview: true));
+    final pending = await store.pendingReviews(session);
+    expect(pending, hasLength(1));
+    expect((await store.loadScores(session)).single.score, 0);
+    await store.gradeReview(session, (pending.single['id'] as num).toInt(), 3);
+    expect(await store.pendingReviews(session), isEmpty);
+    expect((await store.loadScores(session)).single.score, 3);
+  });
+
   test('uses the documented default passwords when settings are absent',
       () async {
     final settings = await LocalDatasource().loadSettings();
