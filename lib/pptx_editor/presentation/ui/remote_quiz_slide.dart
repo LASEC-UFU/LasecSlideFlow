@@ -79,6 +79,7 @@ class _RemoteQuizSlideState extends State<RemoteQuizSlide> {
           server: parent.syncServer,
           navigationMode: QuestionNavigationMode.single,
           onStudentLogin: repository.authenticate);
+      _remote?.removeListener(_saveSettings);
       _remote?.dispose();
       _state?.dispose();
       _remote = remote;
@@ -90,8 +91,10 @@ class _RemoteQuizSlideState extends State<RemoteQuizSlide> {
       if (remote.error != null) throw StateError(remote.error!);
       remote.setDuration(definition.durationSeconds);
       remote.setStartTimerOnFirstResponse(definition.startOnFirstResponse);
+      remote.addListener(_saveSettings);
     } catch (error) {
       _error = '$error';
+      _remote?.removeListener(_saveSettings);
       _remote?.dispose();
       _remote = null;
       _parent?.restoreServerCallbacks();
@@ -102,10 +105,29 @@ class _RemoteQuizSlideState extends State<RemoteQuizSlide> {
 
   @override
   void dispose() {
+    _remote?.removeListener(_saveSettings);
     _remote?.dispose();
     _state?.dispose();
     _parent?.restoreServerCallbacks();
     super.dispose();
+  }
+
+  void _saveSettings() {
+    final remote = _remote;
+    if (!mounted || remote == null || widget.onChanged == null) return;
+    if (remote.selectedDuration == widget.definition.durationSeconds &&
+        remote.startTimerOnFirstResponse ==
+            widget.definition.startOnFirstResponse) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.onChanged?.call(widget.definition.copyWith(
+          durationSeconds: remote.selectedDuration,
+          startOnFirstResponse: remote.startTimerOnFirstResponse,
+        ));
+      }
+    });
   }
 
   @override
