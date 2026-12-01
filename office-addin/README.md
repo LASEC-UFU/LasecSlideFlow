@@ -37,6 +37,10 @@ dotnet build tool/quiz_host_probe/QuizHostProbe.csproj --configuration Release
 
 Copie a DLL compilada para `build/windows/x64/runner/Release/office-addin/com/` e passe esse caminho ao `QuizHostProbe.exe`. O probe verifica janela filha, limites na edição, servidor local, ativação durante a apresentação, retorno de alterações e ocultação em slides comuns. Ele não substitui a validação do carregamento COM pelo Office.
 
+`tool/quiz_host_probe/Test-PowerPointHost.ps1` usa o PowerPoint instalado para verificar os limites durante a edição, a transição para apresentação e a persistência após salvar e reabrir. Ele exige uma instância exclusiva de teste e não usa apresentações existentes.
+
+`test/quiz_pptx_interop_test.dart` verifica o contrato inteiro no PPTX exportado, incluindo XML, anexos, campos adicionais e modo Moodle. Para conferir a troca real entre programas, defina `QUIZ_PPTX_OUTPUT`, execute esse teste e passe o arquivo resultante e seu `.markers.json` para `Test-QuizPptxInterop.ps1`. Depois execute novamente o teste Dart com `QUIZ_PPTX_INPUT` apontando para o arquivo salvo pelo PowerPoint e `QUIZ_EXPECTED_JSON` para os metadados esperados. Todos esses artefatos ficam em `build/fidelity`; não fazem parte da distribuição.
+
 ## Tipos de questão
 
 O editor local oferece múltipla escolha, verdadeiro/falso, resposta curta, numérica com tolerância, dissertativa com revisão manual, associação, ordenação e seleção de palavras. Importações preservam os demais tipos Moodle. Preservar o XML não implica que todos os plugins de terceiros ou scripts Moodle sejam executáveis offline; recursos que dependem do Moodle continuam exigindo conexão e suporte do tipo no motor.
