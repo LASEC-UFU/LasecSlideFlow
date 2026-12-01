@@ -16,7 +16,7 @@ atualização e abre novamente o LasecSlideFlow.
 
 ## Add-in para PowerPoint
 
-O MSI do Windows instala um add-in COM nativo do PowerPoint com a aba **Quiz**. Ele edita o mesmo marcador invisível no texto alternativo dos objetos PPTX e funciona sem internet, Office.js ou GitHub Pages. Para acompanhar participantes, conecta-se ao servidor local do LasecSlideFlow Desktop quando ele está aberto. O add-in web conectado continua disponível em [`office-addin/`](office-addin/README.md).
+O MSI do Windows instala um add-in COM nativo do PowerPoint com a aba **Quiz** e prepara o Firewall para o servidor presencial na rede local (TCP 8080). Ele edita o mesmo marcador invisível no texto alternativo dos objetos PPTX e funciona sem internet, Office.js ou GitHub Pages. Para apresentar e acompanhar participantes, abra o LasecSlideFlow Desktop; ele inicia o servidor local. O add-in web conectado continua disponível em [`office-addin/`](office-addin/README.md).
 
 ---
 

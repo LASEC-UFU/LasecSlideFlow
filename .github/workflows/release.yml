@@ -88,9 +88,9 @@ jobs:
           & "$wixBin\heat.exe" dir $buildDir -nologo -srd -scom -sreg -cg HarvestedFiles -dr INSTALLFOLDER -var var.BuildDir -ag -out 'windows\installer\harvested.wxs'
           if ($LASTEXITCODE -ne 0) { throw 'heat.exe falhou' }
           New-Item -ItemType Directory -Force -Path 'windows\installer\obj' | Out-Null
-          & "$wixBin\candle.exe" -nologo -arch x64 "-dProductVersion=$env:WIX_VERSION" "-dBuildDir=$buildDir" "-dAppExe=$appExe" 'windows\installer\product.wxs' 'windows\installer\harvested.wxs' -out 'windows\installer\obj\'
+          & "$wixBin\candle.exe" -nologo -ext WixFirewallExtension -arch x64 "-dProductVersion=$env:WIX_VERSION" "-dBuildDir=$buildDir" "-dAppExe=$appExe" 'windows\installer\product.wxs' 'windows\installer\harvested.wxs' -out 'windows\installer\obj\'
           if ($LASTEXITCODE -ne 0) { throw 'candle.exe falhou' }
-          & "$wixBin\light.exe" -nologo -ext WixUIExtension 'windows\installer\obj\product.wixobj' 'windows\installer\obj\harvested.wixobj' -out $env:MSI_NAME
+          & "$wixBin\light.exe" -nologo -ext WixUIExtension -ext WixFirewallExtension 'windows\installer\obj\product.wixobj' 'windows\installer\obj\harvested.wixobj' -out $env:MSI_NAME
           if ($LASTEXITCODE -ne 0) { throw 'light.exe falhou' }
           (Get-FileHash $env:MSI_NAME -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline "$env:MSI_NAME.sha256"
       - uses: actions/upload-artifact@v4
