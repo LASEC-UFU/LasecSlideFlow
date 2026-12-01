@@ -6,6 +6,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/utils/moodle_xml_quiz_parser.dart';
 
 void main() {
+  test(
+      'matching distractors become choices without creating empty question rows',
+      () {
+    final questions =
+        MoodleXmlQuizParser.parseQuestions(Uint8List.fromList(utf8.encode('''
+      <quiz><question type="matching"><name><text>Associação</text></name>
+        <questiontext><text>Associe as grandezas.</text></questiontext>
+        <subquestion><text></text><answer><text>Distrator</text></answer></subquestion>
+        <subquestion><text>Pressão</text><answer><text>Pascal</text></answer></subquestion>
+        <subquestion><text>Temperatura</text><answer><text>Kelvin</text></answer></subquestion>
+      </question></quiz>''')));
+    final match = questions.single.matchData!;
+    expect(match.subQuestions, hasLength(2));
+    expect(match.options.map((o) => o.text), contains('Distrator'));
+    expect(match.subQuestions.map((s) => s.correctValue), ['2', '3']);
+  });
   test('embedded Moodle image files resolve offline in prompt and choices', () {
     const image = 'iVBORw0KGgo=';
     final questions =

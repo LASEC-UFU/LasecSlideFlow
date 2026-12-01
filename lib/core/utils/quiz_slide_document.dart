@@ -27,6 +27,10 @@ class QuizSlideDocument {
         correctIndex:
             parsed.choices.indexWhere((c) => c.isCorrect).clamp(0, 100000),
         type: parsed.type,
+        points:
+            (double.tryParse(q.getElement('defaultgrade')?.innerText ?? '') ??
+                    1)
+                .round(),
         moodleXml: xml,
       );
     }).toList();

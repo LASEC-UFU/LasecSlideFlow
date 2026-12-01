@@ -78,7 +78,7 @@ class MoodleXmlQuizParser {
         rightAnswerHtml: rightAnswerHtml,
         answerControls: parsed.answerControls,
         answerInputName: parsed.answerInputName,
-        matchData: _matchDataWithCorrectValues(parsed.matchData),
+        matchData: _matchDataWithCorrectValues(parsed.matchData, node),
         gapInputData: parsed.gapInputData,
         ddMarkerData: parsed.ddMarkerData,
       );
@@ -178,6 +178,7 @@ class MoodleXmlQuizParser {
         .toList(growable: false);
     final buffer = StringBuffer('<table class="answer"><tbody>');
     for (var i = 0; i < subs.length; i++) {
+      if (_textElement(subs[i]).trim().isEmpty) continue;
       buffer.write('<tr><td class="text">${_textElement(subs[i])}</td>');
       buffer.write('<td class="control"><select name="${qName}_sub$i">');
       buffer.write('<option value="0"></option>');
@@ -270,15 +271,25 @@ class MoodleXmlQuizParser {
     }).toList(growable: false);
   }
 
-  static MatchData? _matchDataWithCorrectValues(MatchData? data) {
+  static MatchData? _matchDataWithCorrectValues(
+      MatchData? data, xml.XmlElement question) {
     if (data == null) return null;
+    final subquestions = question.findElements('subquestion').toList();
+    final options = subquestions
+        .map((s) => _childText(s, 'answer'))
+        .where((s) => s.trim().isNotEmpty)
+        .toList();
+    final visible =
+        subquestions.where((s) => _textElement(s).trim().isNotEmpty).toList();
     final updated = <MatchSubQuestion>[];
     for (var i = 0; i < data.subQuestions.length; i++) {
       updated.add(MatchSubQuestion(
         text: data.subQuestions[i].text,
         htmlText: data.subQuestions[i].htmlText,
         inputName: data.subQuestions[i].inputName,
-        correctValue: '${i + 1}',
+        correctValue: i < visible.length
+            ? '${options.indexOf(_childText(visible[i], 'answer')) + 1}'
+            : null,
       ));
     }
     return MatchData(subQuestions: updated, options: data.options);

@@ -250,7 +250,7 @@ class PresentationCommandBus extends ChangeNotifier {
                     TextParagraph(props: const ParagraphProperties(), runs: [
                       TextRun(
                         text: definition.question.isEmpty
-                            ? 'Quiz — configure as questões na aba Quiz'
+                            ? 'Quiz — configure as questões na aba LasecFlow'
                             : definition.question,
                         props: const RunProperties(fontSizePt: 28),
                       )

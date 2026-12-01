@@ -259,7 +259,7 @@ namespace LasecSlideFlow.PowerPointAddin
                     ["studentPassword"] = "123456", ["durationSeconds"] = 30,
                     ["startOnFirstResponse"] = true,
                 }, "");
-                shape.TextFrame.TextRange.Text = "Novo Quiz\r\n\r\nConfigure a pergunta pela aba Quiz.";
+                shape.TextFrame.TextRange.Text = "Novo Quiz\r\n\r\nConfigure a pergunta pela aba LasecFlow.";
                 shape.TextFrame.TextRange.Font.Size = 28;
                 window.View.GotoSlide(index);
                 RefreshShapes();
