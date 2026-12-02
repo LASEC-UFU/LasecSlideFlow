@@ -63,7 +63,7 @@ jobs:
         run: flutter test
       - name: Compilar Windows
         id: build_windows
-        shell: powershell
+        shell: pwsh
         run: |
           $buildLog = Join-Path $env:RUNNER_TEMP 'flutter-build-windows.log'
           flutter build windows --release --build-name "$env:BUILD_VERSION" *>&1 | Tee-Object -FilePath $buildLog
