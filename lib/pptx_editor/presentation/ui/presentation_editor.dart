@@ -2401,12 +2401,13 @@ class _PresentationEditorState extends State<PresentationEditor> {
         buildDefaultDragHandles: false,
         padding: const EdgeInsets.fromLTRB(4, 10, 10, 10),
         itemCount: slides.length,
-        onReorderItem: (from, to) {
-          if (from == to) return;
+        onReorder: (from, to) {
+          final target = from < to ? to - 1 : to;
+          if (from == target) return;
           bus.selectSlide(slides[from].id);
           _call('presentation.reorderSlide', {
             'slideId': slides[from].id,
-            'index': to,
+            'index': target,
           });
         },
         itemBuilder: (context, i) {
@@ -2964,7 +2965,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
     return ReorderableListView(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       buildDefaultDragHandles: false,
-      onReorderItem: (oldIndex, target) {
+      onReorder: (oldIndex, newIndex) {
+        final target = oldIndex < newIndex ? newIndex - 1 : newIndex;
         _call('animation.reorder', {
           'slideId': bus.currentSlideId,
           'animationId': slide.animations[oldIndex].id,

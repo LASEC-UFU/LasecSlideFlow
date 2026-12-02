@@ -708,7 +708,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         'wipe' => SizeTransition(
             sizeFactor: animation,
             axis: Axis.horizontal,
-            alignment: Alignment.centerLeft,
+            axisAlignment: -1,
             child: child,
           ),
         _ => FadeTransition(opacity: animation, child: child),
