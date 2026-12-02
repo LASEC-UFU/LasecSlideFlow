@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/foundation.dart'
@@ -19,6 +20,8 @@ import '../../widgets/slide_renderer.dart';
 import '../application/presentation_command_bus.dart';
 import '../application/presentation_tools.dart';
 import '../domain/presentation_document.dart';
+import '../domain/dashboard_runtime_bridge.dart';
+import '../domain/interactive_activity.dart';
 import '../infrastructure/legacy_adapter.dart';
 import '../infrastructure/project_store.dart';
 import '../domain/animation_cue.dart';
@@ -35,6 +38,10 @@ import '../infrastructure/write_package.dart';
 import '../infrastructure/pptx_document_writer.dart';
 import '../infrastructure/pptx_output_validator.dart';
 import '../infrastructure/presentation_package.dart';
+import '../infrastructure/dashboard_package.dart';
+import '../infrastructure/dashboard_core_provider_stub.dart'
+    if (dart.library.io) '../infrastructure/dashboard_core_provider.dart';
+import 'dashboard_runtime_view.dart';
 import '../infrastructure/presentation_window_bridge.dart';
 import '../infrastructure/public_display_placement.dart';
 import '../domain/presentation_session.dart';
@@ -404,6 +411,200 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ).showSnackBar(SnackBar(content: Text('$e')));
       }
     }
+  }
+
+  Future<void> _importDashboardPackage() async {
+    final slideId = bus.currentSlideId;
+    if (slideId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Selecione um slide antes de importar.')),
+      );
+      return;
+    }
+    final selected = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['lazecdashboard'],
+      withData: true,
+    );
+    if (!mounted || selected == null) return;
+    final bytes = selected.files.single.bytes;
+    if (bytes == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não foi possível ler o pacote.')),
+      );
+      return;
+    }
+    final currentActivity = bus.document.metadata.activities
+        .where((activity) =>
+            activity.type == 'dashboard' && activity.slideId == slideId)
+        .firstOrNull;
+    final result = tools.call(
+      'dashboard.import',
+      {
+        'slideId': slideId,
+        'base64': base64Encode(bytes),
+        if (currentActivity != null) 'replaceActivityId': currentActivity.id,
+      },
+      origin: CommandOrigin.ui,
+    );
+    if (result['ok'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(result['message'] as String? ??
+                'Falha ao importar dashboard.')),
+      );
+      return;
+    }
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+          content: Text(currentActivity == null
+              ? 'Dashboard “${selected.files.single.name}” importado.'
+              : 'Dashboard atualizado. A atividade e o vínculo com o slide foram preservados.')),
+    );
+  }
+
+  InteractiveActivity? _currentDashboardActivity() {
+    final slideId = bus.currentSlideId;
+    if (slideId == null) return null;
+    return bus.document.metadata.activities
+        .where((activity) =>
+            activity.type == 'dashboard' && activity.slideId == slideId)
+        .firstOrNull;
+  }
+
+  bool _hasOrphanDashboardPreview() {
+    final slideId = bus.currentSlideId;
+    return slideId != null &&
+        bus.document.orphanDashboardPreviewSlideIds.contains(slideId);
+  }
+
+  DashboardPackage? _currentDashboardPackage() {
+    final activity = _currentDashboardActivity();
+    if (activity == null) return null;
+    final hash = activity.data['sha256'];
+    final bytes = hash is String ? bus.document.dashboardPackages[hash] : null;
+    if (bytes == null) return null;
+    try {
+      final package = DashboardPackage.decode(bytes);
+      if (sha256.convert(bytes).toString() != hash ||
+          package.packageId != activity.data['packageId']) {
+        return null;
+      }
+      return package;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _showDashboardDetails() async {
+    final activity = _currentDashboardActivity();
+    if (activity == null) {
+      if (!_hasOrphanDashboardPreview()) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Preview copiado sem o pacote Dashboard'),
+          content: const Text(
+            'O PowerPoint copiou a imagem estática, mas não transferiu o Custom XML nem o pacote .lazecdashboard da apresentação original. O preview continua visível, porém este slide não pode executar a simulação. Reimporte o pacote original para restaurar a interatividade.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Fechar'),
+            ),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                unawaited(_importDashboardPackage());
+              },
+              icon: const Icon(Icons.file_open_outlined),
+              label: const Text('Reimportar pacote'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final package = _currentDashboardPackage();
+    final hash = activity.data['sha256'];
+    final webViewAvailable = await DashboardRuntimeView.isRuntimeAvailable();
+    final coreAvailable = package?.mode != 'lasecsimul-core' ||
+        await DashboardCoreProvider.isRuntimeAvailable();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Diagnóstico do Dashboard'),
+        content: SizedBox(
+          width: 480,
+          child: SelectableText([
+            'Integridade: ${package == null ? 'inválido ou ausente' : 'válida'}',
+            'Pacote: ${package?.name ?? activity.data['packageId'] ?? 'desconhecido'}',
+            'Modo: ${package?.mode ?? 'indisponível'}',
+            'Versão: ${package?.manifest['version'] ?? 'indisponível'}',
+            'SHA-256: ${hash is String ? hash : 'inválido'}',
+            'WebView2: ${webViewAvailable ? 'disponível' : 'não encontrado'}',
+            'Core LasecSimul: ${package?.mode != 'lasecsimul-core' ? 'não requerido' : coreAvailable ? 'executável encontrado' : 'não encontrado'}',
+            'Bridge: ${package == null ? 'indisponível' : 'será criado com token de sessão ao executar'}',
+            'Atividade: ${activity.id}',
+          ].join('\n')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: package == null
+                ? null
+                : () => showDialog<void>(
+                      context: context,
+                      builder: (context) => Dialog(
+                        child: InteractiveViewer(
+                          child: Image.memory(package.preview!,
+                              fit: BoxFit.contain),
+                        ),
+                      ),
+                    ),
+            child: const Text('Abrir preview'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Fechar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _removeCurrentDashboard() async {
+    final activity = _currentDashboardActivity();
+    if (activity == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remover Dashboard?'),
+        content: const Text(
+            'O Dashboard e seu preview serão removidos deste slide. Pacotes ainda usados por outros slides serão preservados.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Remover')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final result = tools.call('activity.remove', {'activityId': activity.id},
+        origin: CommandOrigin.ui);
+    if (result['ok'] != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(result['message'] as String? ??
+                'Não foi possível remover o Dashboard.')),
+      );
+      return;
+    }
+    setState(() {});
   }
 
   Future<void> _studentPasswordDialog() async {
@@ -1086,9 +1287,11 @@ class _PresentationEditorState extends State<PresentationEditor> {
       bus.document,
       initialSlide: fromStart ? 0 : math.max(0, _currentIndex),
     );
-    final bridge = PresentationWindowBridge(session, onClose: () async {
+    final dashboardCommands = DashboardPresentationCommandBus();
+    late final PresentationWindowBridge bridge;
+    bridge = PresentationWindowBridge(session, onClose: () async {
       if (mounted) await Navigator.of(context).maybePop();
-    });
+    }, onDashboardCommand: dashboardCommands.dispatch);
     await bridge.attach();
     var publicOpened = false;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
@@ -1180,10 +1383,31 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   },
                   origin: CommandOrigin.ui);
             },
+            onPythonActivityChanged: (activityId, slideId, code) {
+              final activity = bus.document.metadata.activities
+                  .where((item) => item.id == activityId)
+                  .firstOrNull;
+              if (activity == null || activity.slideId != slideId) return;
+              tools.call(
+                'activity.upsert',
+                {
+                  'activityId': activity.id,
+                  'slideId': activity.slideId,
+                  'type': activity.type,
+                  'schemaVersion': activity.schemaVersion,
+                  'data': {...activity.data, 'code': code},
+                },
+                origin: CommandOrigin.ui,
+              );
+            },
             initialSlide: fromStart ? 0 : math.max(0, _currentIndex),
             presenterMode: publicOpened || presenter,
             pairedWindow: publicOpened,
             session: session,
+            dashboardCommandBus: dashboardCommands,
+            onDashboardCommand: publicOpened
+                ? (command) => bridge.sendDashboardCommand(command)
+                : null,
           ),
         ),
       );
@@ -1649,6 +1873,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     'Revis\u00e3o',
     'Exibir',
     'LasecFlow',
+    'Dashboard',
     'Ajuda',
   ];
 
@@ -1940,6 +2165,53 @@ class _PresentationEditorState extends State<PresentationEditor> {
           ]),
         ];
       case 12:
+        final hasDashboard = _currentDashboardActivity() != null;
+        final hasOrphanPreview = !hasDashboard && _hasOrphanDashboardPreview();
+        return [
+          _RibbonGroup('Visualização e execução', [
+            _RibbonButton(
+              Icons.play_arrow,
+              'Executar no player',
+              hasDashboard && hasSlide ? () => _play(fromStart: false) : null,
+              tooltip:
+                  'Abre o player no slide selecionado. A execução do Core ainda exige confirmação explícita.',
+            ),
+            _RibbonButton(
+              Icons.file_open_outlined,
+              hasDashboard
+                  ? 'Atualizar pacote'
+                  : hasOrphanPreview
+                      ? 'Reimportar pacote'
+                      : 'Importar do LasecSimul',
+              hasSlide ? _importDashboardPackage : null,
+              tooltip:
+                  'Importe uma exportação .lazecdashboard. Edite no VS Code/LasecSimul e reimporte para atualizar; o SlideFlow apenas visualiza e executa.',
+            ),
+            _RibbonButton(
+              Icons.info_outline,
+              'Integridade e preview',
+              hasDashboard || hasOrphanPreview ? _showDashboardDetails : null,
+              tooltip: hasOrphanPreview
+                  ? 'A cópia do PowerPoint preservou o preview, mas não o pacote. Reimporte o .lazecdashboard para executar.'
+                  : 'Verifica hash e estrutura e abre a imagem de preview.',
+            ),
+            _RibbonButton(
+              Icons.delete_outline,
+              'Remover Dashboard',
+              hasDashboard ? _removeCurrentDashboard : null,
+            ),
+          ]),
+          _RibbonGroup('Autoria', [
+            _RibbonButton(
+              Icons.code,
+              'Editar no VS Code',
+              null,
+              tooltip:
+                  'A autoria e a edição acontecem no VS Code com LasecSimul. Reimporte a nova exportação para atualizar.',
+            ),
+          ]),
+        ];
+      case 13:
         return [
           _RibbonGroup('Ajuda', [
             _RibbonButton(Icons.help_outline, 'Sobre o Editor', () {
@@ -2129,8 +2401,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         buildDefaultDragHandles: false,
         padding: const EdgeInsets.fromLTRB(4, 10, 10, 10),
         itemCount: slides.length,
-        onReorder: (from, to) {
-          if (to > from) to--;
+        onReorderItem: (from, to) {
           if (from == to) return;
           bus.selectSlide(slides[from].id);
           _call('presentation.reorderSlide', {
@@ -2193,6 +2464,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                                   child: DocumentCanvas(
                                     document: bus.document,
                                     slide: slide,
+                                    renderPythonActivities: false,
                                     time: 1e6,
                                     clickTimes: List<double>.filled(
                                       slide.animations.length,
@@ -2478,69 +2750,72 @@ class _PresentationEditorState extends State<PresentationEditor> {
         color: Colors.white,
         border: Border(left: BorderSide(color: Color(0xFFD6D6D6))),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 4, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    titles[_sideTab],
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
+      child: Material(
+        color: Colors.white,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 4, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      titles[_sideTab],
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Fechar painel',
-                  icon: const Icon(Icons.close, size: 18),
-                  onPressed: () => setState(() => _showSidePane = false),
-                ),
-              ],
+                  IconButton(
+                    tooltip: 'Fechar painel',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => setState(() => _showSidePane = false),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (var i = 0; i < titles.length; i++)
-                  ChoiceChip(
-                    showCheckmark: false,
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      titles[i],
-                      style: const TextStyle(fontSize: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (var i = 0; i < titles.length; i++)
+                    ChoiceChip(
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        titles[i],
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      selected: _sideTab == i,
+                      onSelected: (_) => setState(() => _sideTab = i),
                     ),
-                    selected: _sideTab == i,
-                    onSelected: (_) => setState(() => _sideTab = i),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const Divider(),
-          Expanded(
-            child: IndexedStack(
-              index: _sideTab,
-              children: [
-                _formatTab(),
-                _selectionTab(),
-                _animationsTab(),
-                SingleChildScrollView(
-                  padding: const EdgeInsets.all(12),
-                  child: PresentationAgentPanel(
-                    tools: tools,
-                    preview: _capturePreview,
+            const Divider(),
+            Expanded(
+              child: IndexedStack(
+                index: _sideTab,
+                children: [
+                  _formatTab(),
+                  _selectionTab(),
+                  _animationsTab(),
+                  SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: PresentationAgentPanel(
+                      tools: tools,
+                      preview: _capturePreview,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -2637,44 +2912,47 @@ class _PresentationEditorState extends State<PresentationEditor> {
           ),
           for (final layer
               in bus.currentSlide?.layers.reversed ?? <PresentationLayer>[])
-            ListTile(
-              dense: true,
-              selected: bus.selection.contains(layer.id),
-              selectedTileColor: const Color(0xFFFBE3DC),
-              title: Text(
-                layer.text.isEmpty ? layer.label : layer.text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => _selectLayer(layer.id),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: layer.visible ? 'Ocultar' : 'Mostrar',
-                    icon: Icon(
-                      layer.visible ? Icons.visibility : Icons.visibility_off,
-                      size: 18,
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                dense: true,
+                selected: bus.selection.contains(layer.id),
+                selectedTileColor: const Color(0xFFFBE3DC),
+                title: Text(
+                  layer.text.isEmpty ? layer.label : layer.text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => _selectLayer(layer.id),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: layer.visible ? 'Ocultar' : 'Mostrar',
+                      icon: Icon(
+                        layer.visible ? Icons.visibility : Icons.visibility_off,
+                        size: 18,
+                      ),
+                      onPressed: layer.locked
+                          ? null
+                          : () => _call('element.setVisible', {
+                                ..._target(layer),
+                                'visible': !layer.visible,
+                              }),
                     ),
-                    onPressed: layer.locked
-                        ? null
-                        : () => _call('element.setVisible', {
-                              ..._target(layer),
-                              'visible': !layer.visible,
-                            }),
-                  ),
-                  IconButton(
-                    tooltip: layer.locked ? 'Desbloquear' : 'Bloquear',
-                    icon: Icon(
-                      layer.locked ? Icons.lock : Icons.lock_open,
-                      size: 18,
+                    IconButton(
+                      tooltip: layer.locked ? 'Desbloquear' : 'Bloquear',
+                      icon: Icon(
+                        layer.locked ? Icons.lock : Icons.lock_open,
+                        size: 18,
+                      ),
+                      onPressed: () => _call('element.setLocked', {
+                        ..._target(layer),
+                        'locked': !layer.locked,
+                      }),
                     ),
-                    onPressed: () => _call('element.setLocked', {
-                      ..._target(layer),
-                      'locked': !layer.locked,
-                    }),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
         ],
@@ -2686,8 +2964,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     return ReorderableListView(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       buildDefaultDragHandles: false,
-      onReorder: (oldIndex, newIndex) {
-        final target = oldIndex < newIndex ? newIndex - 1 : newIndex;
+      onReorderItem: (oldIndex, target) {
         _call('animation.reorder', {
           'slideId': bus.currentSlideId,
           'animationId': slide.animations[oldIndex].id,
@@ -4173,14 +4450,15 @@ class _RibbonButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
-  const _RibbonButton(this.icon, this.label, this.onTap);
+  final String? tooltip;
+  const _RibbonButton(this.icon, this.label, this.onTap, {this.tooltip});
 
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
     final color = enabled ? const Color(0xFF333333) : const Color(0xFFB0B0B0);
     return Tooltip(
-      message: label,
+      message: tooltip ?? label,
       waitDuration: const Duration(milliseconds: 600),
       child: InkWell(
         onTap: onTap,

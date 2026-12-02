@@ -2,10 +2,12 @@ import 'dart:convert';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../domain/presentation_session.dart';
+import '../domain/dashboard_runtime_bridge.dart';
 import '../infrastructure/presentation_package.dart';
 import '../infrastructure/presentation_window_bridge.dart';
 import '../infrastructure/public_display_placement.dart';
@@ -21,12 +23,15 @@ class PublicPresentationApp extends StatefulWidget {
     required this.displayId,
     required this.displayBounds,
     this.quizServerUrl = '',
+    this.onDashboardControllerAvailable,
   });
 
   final String presentationId;
   final String displayId;
   final Rect displayBounds;
   final String quizServerUrl;
+  @visibleForTesting
+  final ValueChanged<InAppWebViewController>? onDashboardControllerAvailable;
 
   @override
   State<PublicPresentationApp> createState() => _PublicPresentationAppState();
@@ -42,6 +47,10 @@ class _PublicPresentationAppState extends State<PublicPresentationApp>
   String? _activeDisplayId;
   Rect? _activeBounds;
   bool _fullScreen = false;
+  bool _closing = false;
+  bool _nativeWindowClosing = false;
+  final DashboardPresentationCommandBus _dashboardCommands =
+      DashboardPresentationCommandBus();
 
   @override
   void initState() {
@@ -96,7 +105,12 @@ class _PublicPresentationAppState extends State<PublicPresentationApp>
       }
       final document = PresentationPackage().decode(base64Decode(encoded));
       final session = PresentationSession(document);
-      final bridge = PresentationWindowBridge(session, onClose: _hideWindow);
+      final bridge = PresentationWindowBridge(
+        session,
+        onClose: _prepareWindowClose,
+        onCloseAfterReply: _closeNativeWindow,
+        onDashboardCommand: _dashboardCommands.dispatch,
+      );
       await bridge.attach();
       await windowManager.ensureInitialized();
       await windowManager.setBounds(widget.displayBounds);
@@ -121,13 +135,51 @@ class _PublicPresentationAppState extends State<PublicPresentationApp>
     }
   }
 
-  Future<void> _hideWindow() async {
+  Future<void> _prepareWindowClose() async {
+    if (_closing) return;
+    _closing = true;
+    final activeSession = _session;
+    if (activeSession != null) {
+      final slideId = activeSession.slide.id;
+      final activity = activeSession.document.metadata.activities
+          .where((item) => item.type == 'dashboard' && item.slideId == slideId)
+          .firstOrNull;
+      if (activity != null) {
+        try {
+          await _dashboardCommands.dispatch(DashboardPresentationCommand(
+            action: 'stop',
+            activityId: activity.id,
+            slideId: slideId,
+          ));
+        } catch (_) {
+          // Window cleanup must continue even if the runtime stopped earlier.
+        }
+      }
+    }
+    // Unmount the player first so WebView2's platform view and texture are
+    // released while the Flutter engine and its messenger are still alive.
+    if (mounted) {
+      setState(() {
+        _session = null;
+      });
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    activeSession?.dispose();
+  }
+
+  Future<void> _closeNativeWindow() async {
+    if (_nativeWindowClosing) return;
+    _nativeWindowClosing = true;
+    await _bridge?.detach();
+    _bridge = null;
     await windowManager.close();
   }
 
   Future<void> _endPresentation() async {
     await _bridge?.closePeer();
-    await _hideWindow();
+    await _prepareWindowClose();
+    await _closeNativeWindow();
   }
 
   @override
@@ -149,6 +201,10 @@ class _PublicPresentationAppState extends State<PublicPresentationApp>
           quizServerUrl: widget.quizServerUrl,
           session: session,
           audienceMode: true,
+          dashboardCommandBus: _dashboardCommands,
+          dashboardControllerAvailable: widget.onDashboardControllerAvailable,
+          onDashboardCommand: (command) =>
+              _bridge!.sendDashboardCommand(command),
           onExit: () => _endPresentation(),
         ),
       );

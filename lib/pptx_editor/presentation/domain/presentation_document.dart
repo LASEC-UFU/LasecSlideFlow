@@ -1,7 +1,17 @@
-import 'package:flutter/material.dart' show Color;
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
+import 'package:flutter/material.dart' show Color;
+import 'package:crypto/crypto.dart';
+
+import '../../../core/utils/pptx_quiz_definition.dart';
+import '../../../core/utils/pptx_quiz_marker.dart';
+import '../../../core/utils/quiz_preview_renderer.dart';
 import '../../models/pptx_models.dart';
 import 'animation_cue.dart';
+import 'interactive_activity.dart';
+import 'presentation_metadata_store.dart';
 
 /// Editable layer. Rich imported content stays intact; geometry uses canvas px.
 class PresentationLayer {
@@ -417,10 +427,59 @@ class PresentationSlide {
 class PresentationDocument {
   final PresentationData source;
   final List<PresentationSlide> slides;
+  final PresentationMetadataStore metadata;
+  final Map<String, Uint8List> dashboardPackages;
   PresentationDocument({
     required this.source,
     required Iterable<PresentationSlide> slides,
-  }) : slides = List.unmodifiable(slides);
+    PresentationMetadataStore? metadata,
+    Map<String, Uint8List> dashboardPackages = const {},
+  })  : slides = List.unmodifiable(slides),
+        metadata = metadata ??
+            PresentationMetadataStore(presentationId: _newPresentationId()),
+        dashboardPackages = Map.unmodifiable({
+          for (final entry in dashboardPackages.entries)
+            entry.key: Uint8List.fromList(entry.value),
+        });
+
+  /// Slides copied between PowerPoint files keep the ordinary PNG fallback, but
+  /// presentation-level Lazec custom XML and package bytes do not travel with a
+  /// pure PowerPoint paste. Keep those slides discoverable so the UI can explain
+  /// that execution requires reimporting the original .lazecdashboard package.
+  Set<String> get orphanDashboardPreviewSlideIds {
+    const markerPrefix = 'LazecDashboardPreview:';
+    final dashboardSlides = metadata.activities
+        .where((activity) => activity.type == 'dashboard')
+        .map((activity) => activity.slideId)
+        .toSet();
+    return {
+      for (final slide in slides)
+        if (!dashboardSlides.contains(slide.id) &&
+            slide.layers.any((layer) =>
+                layer.content is ImageElement &&
+                (layer.content as ImageElement)
+                        .altText
+                        ?.startsWith(markerPrefix) ==
+                    true))
+          slide.id,
+    };
+  }
+
+  /// Presentation model for renderers and host adapters, synchronized with the
+  /// document's current activity metadata and resource package set.
+  PresentationData get presentationData => PresentationData(
+        slides: source.slides,
+        slideWidthEmu: source.slideWidthEmu,
+        slideHeightEmu: source.slideHeightEmu,
+        theme: source.theme,
+        embeddedFonts: source.embeddedFonts,
+        lazecMetadata: {
+          ...?source.lazecMetadata,
+          'metadataStore': metadata.toJson(),
+        },
+        lazecMetadataError: source.lazecMetadataError,
+        lazecResources: dashboardPackages,
+      );
 
   factory PresentationDocument.fromPresentation(PresentationData source) {
     if (!source.slideWidthEmu.isFinite ||
@@ -429,20 +488,290 @@ class PresentationDocument {
         source.slideHeightEmu <= 0) {
       throw ArgumentError('Dimensões da apresentação inválidas.');
     }
+    final envelope = source.lazecMetadata;
+    final rawStore = envelope?['metadataStore'];
+    final metadata = rawStore is Map
+        ? PresentationMetadataStore.decode(jsonEncode(rawStore))
+        : null;
+    final slides = [
+      for (var s = 0; s < source.slides.length; s++)
+        PresentationSlide(
+          id: source.slides[s].persistentId ?? 'slide-$s',
+          source: source.slides[s],
+          animations: _importAnimations(source.slides[s], s),
+          layers: [
+            for (var e = 0; e < source.slides[s].elements.length; e++)
+              _importLayer(source, source.slides[s].elements[e], s, e),
+          ]..sort((a, b) => a.content.zOrder.compareTo(b.content.zOrder)),
+        ),
+    ];
+    final slidesWithQuizPreviews = _ensureQuizPreviews(
+      slides,
+      canvasWidth: source.canvasWidth,
+      canvasHeight: source.canvasHeight,
+    );
+    final migratedMetadata = _migrateLegacyQuizMetadata(
+      metadata ??
+          PresentationMetadataStore(presentationId: _newPresentationId()),
+      slidesWithQuizPreviews,
+    );
+    final reconciled = _reconcileDashboardMetadata(
+      migratedMetadata,
+      slidesWithQuizPreviews,
+      source.lazecResources,
+    );
     return PresentationDocument(
       source: source,
-      slides: [
-        for (var s = 0; s < source.slides.length; s++)
-          PresentationSlide(
-            id: 'slide-$s',
-            source: source.slides[s],
-            animations: _importAnimations(source.slides[s], s),
-            layers: [
-              for (var e = 0; e < source.slides[s].elements.length; e++)
-                _importLayer(source, source.slides[s].elements[e], s, e),
-            ]..sort((a, b) => a.content.zOrder.compareTo(b.content.zOrder)),
-          ),
-      ],
+      metadata: reconciled.metadata,
+      dashboardPackages: source.lazecResources,
+      slides: reconciled.slides,
+    );
+  }
+
+  static List<PresentationSlide> _ensureQuizPreviews(
+    List<PresentationSlide> slides, {
+    required double canvasWidth,
+    required double canvasHeight,
+  }) {
+    return [
+      for (final slide in slides)
+        _quizPreviewForSlide(slide, canvasWidth, canvasHeight),
+    ];
+  }
+
+  static PresentationSlide _quizPreviewForSlide(
+    PresentationSlide slide,
+    double canvasWidth,
+    double canvasHeight,
+  ) {
+    final markerLayer = slide.layers.where((layer) {
+      final altText = switch (layer.content) {
+        ShapeElement(:final altText) => altText,
+        ImageElement(:final altText) => altText,
+        _ => null,
+      };
+      return PptxQuizMarker.parse(altText ?? '') != null;
+    }).firstOrNull;
+    if (markerLayer == null) return slide;
+    final altText = switch (markerLayer.content) {
+      ShapeElement(:final altText) => altText,
+      ImageElement(:final altText) => altText,
+      _ => null,
+    };
+    final definition = PptxQuizDefinition.fromMarker(altText ?? '');
+    final nextZ = slide.layers
+            .map((layer) => layer.content.zOrder)
+            .fold<int>(0, (a, b) => a > b ? a : b) +
+        1;
+    final existingIndex = slide.layers.indexWhere((layer) =>
+        layer.content is ImageElement &&
+        (layer.content as ImageElement).altText == 'LazecQuizPreview');
+    if (existingIndex >= 0) {
+      final current = slide.layers[existingIndex];
+      final image = current.content as ImageElement;
+      final refreshed = current.copyWith(
+        x: 0,
+        y: 0,
+        width: canvasWidth,
+        height: canvasHeight,
+        content: image.copyWith(
+          imageBytes: QuizPreviewRenderer.render(definition),
+        ),
+      );
+      final layers = [...slide.layers]..[existingIndex] = refreshed;
+      return slide.copyWith(layers: layers);
+    }
+    final preview = PresentationLayer(
+      id: '${slide.id}-quiz-preview',
+      x: 0,
+      y: 0,
+      width: canvasWidth,
+      height: canvasHeight,
+      locked: true,
+      content: ImageElement(
+        xEmu: 0,
+        yEmu: 0,
+        cxEmu: 1,
+        cyEmu: 1,
+        zOrder: nextZ,
+        imageBytes: QuizPreviewRenderer.render(definition),
+        mimeType: 'image/png',
+        altText: 'LazecQuizPreview',
+      ),
+    );
+    return slide.copyWith(layers: [...slide.layers, preview]);
+  }
+
+  /// PowerPoint copies a slide's ordinary preview picture but does not update
+  /// presentation-level Lazec metadata. Reconcile those edits on reopen: keep
+  /// the original activity on its slide, create a new activity for copied
+  /// previews, and reattach the original activity if only a moved/copied slide
+  /// remains after the source slide was deleted.
+  static ({
+    PresentationMetadataStore metadata,
+    List<PresentationSlide> slides,
+  }) _reconcileDashboardMetadata(
+    PresentationMetadataStore metadata,
+    List<PresentationSlide> slides,
+    Map<String, Uint8List> packages,
+  ) {
+    const markerPrefix = 'LazecDashboardPreview:';
+
+    String? markerActivityId(String? marker) {
+      if (marker == null || !marker.startsWith(markerPrefix)) return null;
+      final separator = marker.indexOf(':', markerPrefix.length);
+      if (separator <= markerPrefix.length) return null;
+      return marker.substring(markerPrefix.length, separator);
+    }
+
+    var activities = metadata.activities.toList();
+    final slideIds = slides.map((slide) => slide.id).toSet();
+    for (var index = 0; index < activities.length; index++) {
+      final activity = activities[index];
+      if (activity.type != 'dashboard' || slideIds.contains(activity.slideId)) {
+        continue;
+      }
+      final fallbackSlides = slides
+          .where((slide) => slide.layers.any((layer) =>
+              layer.content is ImageElement &&
+              markerActivityId((layer.content as ImageElement).altText) ==
+                  activity.id))
+          .toList();
+      if (fallbackSlides.isEmpty) {
+        activities.removeAt(index--);
+      } else {
+        activities[index] = activity.copyWith(slideId: fallbackSlides.first.id);
+      }
+    }
+
+    final occupiedSlides = activities
+        .where((activity) => activity.type == 'dashboard')
+        .map((activity) => activity.slideId)
+        .toSet();
+    final activitiesById = {
+      for (final activity in activities)
+        if (activity.type == 'dashboard') activity.id: activity,
+    };
+    final usedIds = activities.map((activity) => activity.id).toSet();
+    final reconciledSlides = <PresentationSlide>[];
+
+    for (final slide in slides) {
+      final layers = <PresentationLayer>[];
+      for (final layer in slide.layers) {
+        final image = layer.content;
+        if (image is! ImageElement) {
+          layers.add(layer);
+          continue;
+        }
+        final markerId = markerActivityId(image.altText);
+        final activity = markerId == null ? null : activitiesById[markerId];
+        if (activity == null ||
+            activity.slideId == slide.id ||
+            occupiedSlides.contains(slide.id)) {
+          layers.add(layer);
+          continue;
+        }
+        final hash = activity.data['sha256'];
+        final packageId = activity.data['packageId'];
+        final packageBytes = hash is String ? packages[hash] : null;
+        if (hash is! String ||
+            packageId is! String ||
+            packageBytes == null ||
+            sha256.convert(packageBytes).toString() != hash) {
+          layers.add(layer);
+          continue;
+        }
+        var newId =
+            'dashboard-${sha256.convert(utf8.encode('${activity.id}/${slide.id}'))}';
+        if (usedIds.contains(newId)) {
+          layers.add(layer);
+          continue;
+        }
+        usedIds.add(newId);
+        final duplicate = activity.copyWith(id: newId, slideId: slide.id);
+        activities.add(duplicate);
+        activitiesById[newId] = duplicate;
+        occupiedSlides.add(slide.id);
+        final prefix = '$markerPrefix$markerId:';
+        final markerName = image.altText!.substring(prefix.length);
+        layers.add(layer.copyWith(
+          content: image.copyWith(altText: '$markerPrefix$newId:$markerName'),
+        ));
+      }
+      reconciledSlides.add(slide.copyWith(layers: layers));
+    }
+
+    return (
+      metadata: PresentationMetadataStore(
+        presentationId: metadata.presentationId,
+        activities: activities,
+        settings: metadata.settings,
+      ),
+      slides: reconciledSlides,
+    );
+  }
+
+  static PresentationMetadataStore _migrateLegacyQuizMetadata(
+    PresentationMetadataStore metadata,
+    List<PresentationSlide> slides,
+  ) {
+    final found = <String, InteractiveActivity>{};
+    for (final slide in slides) {
+      for (var index = 0; index < slide.source.elements.length; index++) {
+        final element = slide.source.elements[index];
+        final description = switch (element) {
+          ShapeElement(:final altText) => altText,
+          ImageElement(:final altText) => altText,
+          _ => null,
+        };
+        if (PptxQuizMarker.parse(description ?? '') == null) continue;
+        final key =
+            '${slide.id}:${element.shapeId > 0 ? element.shapeId : 'index-$index'}';
+        final id = 'quiz-${sha256.convert(utf8.encode('${slide.id}/$key'))}';
+        final definition = PptxQuizDefinition.fromMarker(description);
+        final activity = InteractiveActivity(
+          id: id,
+          slideId: slide.id,
+          type: 'quiz',
+          schemaVersion: PptxQuizDefinition.schemaVersion,
+          data: {
+            'legacyElementKey': key,
+            'sourceShapeId': element.shapeId,
+            'question': definition.question,
+            'choices': definition.choices,
+            'correctIndex': definition.correctIndex,
+            'points': definition.points,
+            'showFeedback': definition.showFeedback,
+            'durationSeconds': definition.durationSeconds,
+            'type': definition.type,
+            'developerMode': definition.developerMode,
+            'startOnFirstResponse': definition.startOnFirstResponse,
+            'mode': definition.mode,
+            'moodleBaseUrl': definition.moodleBaseUrl,
+            if (definition.moodleCourseId != null)
+              'moodleCourseId': definition.moodleCourseId,
+            if (definition.moodleQuizId != null)
+              'moodleQuizId': definition.moodleQuizId,
+            'moodleXml': definition.moodleXml,
+          },
+        );
+        found[key] = activity;
+      }
+    }
+    final activities = <InteractiveActivity>[
+      for (final activity in metadata.activities)
+        if (activity.type != 'quiz' ||
+            activity.data['legacyElementKey'] is! String ||
+            found.containsKey(activity.data['legacyElementKey']))
+          activity.data['legacyElementKey'] is String
+              ? found.remove(activity.data['legacyElementKey']) ?? activity
+              : activity,
+      ...found.values,
+    ];
+    return PresentationMetadataStore(
+      presentationId: metadata.presentationId,
+      activities: activities,
+      settings: metadata.settings,
     );
   }
 
@@ -540,11 +869,51 @@ class PresentationDocument {
   }
 
   PresentationDocument withSlides(Iterable<PresentationSlide> value) =>
-      PresentationDocument(source: source, slides: value);
+      PresentationDocument(
+        source: source,
+        slides: value,
+        metadata: metadata,
+        dashboardPackages: dashboardPackages,
+      );
+
+  PresentationDocument withMetadata(PresentationMetadataStore value) =>
+      PresentationDocument(
+        source: source,
+        slides: slides,
+        metadata: value,
+        dashboardPackages: dashboardPackages,
+      );
+
+  PresentationDocument withDashboardPackage(String sha256, Uint8List bytes) =>
+      PresentationDocument(
+        source: source,
+        slides: slides,
+        metadata: metadata,
+        dashboardPackages: {...dashboardPackages, sha256: bytes},
+      );
+
+  PresentationDocument withDashboardPackages(Map<String, Uint8List> packages) =>
+      PresentationDocument(
+        source: source,
+        slides: slides,
+        metadata: metadata,
+        dashboardPackages: packages,
+      );
 
   Map<String, Object?> describe() => {
         'width': source.canvasWidth,
         'height': source.canvasHeight,
         'slides': slides.map((s) => s.describe()).toList(),
       };
+}
+
+String _newPresentationId() {
+  final random = math.Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex =
+      bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }

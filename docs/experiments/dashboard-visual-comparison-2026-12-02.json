@@ -1,0 +1,153 @@
+{
+  "packagePath": "C:\\SourceCode\\LasecSlideFlow\\integration_test\\fixtures\\lasecsimul-core-dashboard.lazecdashboard",
+  "screenshotPath": "C:\\SourceCode\\LasecSlideFlow\\build\\lasecsimul-hmi-reference.png",
+  "dashboardScreenshotPath": "C:\\SourceCode\\LasecSlideFlow\\build\\lasecsimul-dashboard-reference.png",
+  "viewport": {
+    "width": 1582,
+    "height": 783
+  },
+  "sceneBounds": {
+    "x": 130.55555725097656,
+    "y": 40,
+    "width": 2176.7149505615234,
+    "height": 1022.31298828125
+  },
+  "hmiClip": {
+    "x": 169,
+    "y": 79,
+    "width": 1106,
+    "height": 390
+  },
+  "dashboardBounds": {
+    "x": 183.890625,
+    "y": 63.609375,
+    "width": 1214.21875,
+    "height": 683
+  },
+  "dashboardClip": {
+    "x": 218,
+    "y": 98,
+    "width": 1095,
+    "height": 412
+  },
+  "summary": {
+    "title": "",
+    "mode": "hmi",
+    "operating": true,
+    "displayText": "Tensão8.00 V",
+    "trendLabels": [
+      "Tendência de tensão",
+      "-30",
+      "-25",
+      "-20",
+      "-15",
+      "-10",
+      "-5",
+      "0",
+      "5",
+      "6",
+      "7",
+      "8",
+      "t (s)",
+      "8 V"
+    ],
+    "canvas": {
+      "x": 0,
+      "y": 40,
+      "width": 1582,
+      "height": 743
+    },
+    "elements": [
+      {
+        "id": null,
+        "typeId": null,
+        "bounds": {
+          "x": 130.55555725097656,
+          "y": 40,
+          "width": 1320.888916015625,
+          "height": 743
+        }
+      },
+      {
+        "id": null,
+        "typeId": null,
+        "bounds": {
+          "x": 130.55555725097656,
+          "y": 40,
+          "width": 2176.71484375,
+          "height": 1022.31298828125
+        }
+      },
+      {
+        "id": "display-voltage",
+        "typeId": "graphics.value_display",
+        "bounds": {
+          "x": 185.59259033203125,
+          "y": 95.03703308105469,
+          "width": 302.70367431640625,
+          "height": 123.83332824707031
+        }
+      },
+      {
+        "id": "trend-voltage",
+        "typeId": "graphics.math.trend",
+        "bounds": {
+          "x": 543.3333129882812,
+          "y": 95.03703308105469,
+          "width": 715.4815063476562,
+          "height": 357.74072265625
+        }
+      },
+      {
+        "id": "voltage-setpoint",
+        "typeId": "graphics.slider",
+        "bounds": {
+          "x": 185.59259033203125,
+          "y": 287.6666564941406,
+          "width": 302.70367431640625,
+          "height": 60.540740966796875
+        }
+      }
+    ]
+  },
+  "dashboardSummary": {
+    "readout": "8.00 V",
+    "trendPoints": "441.74,186.11 443.44,180.63 445.12,175.16 446.80,169.68 448.48,164.21 450.15,158.74 451.95,153.26 453.51,147.79 455.34,142.32 456.88,136.84 458.74,131.37 460.24,125.89 461.92,120.42 463.78,114.95 465.29,109.47 466.97,104.00 468.64,98.53 470.32,93.05 472.00,87.58 473.69,82.11 475.54,76.63 477.03,71.16 478.72,65.68 480.54,60.21 482.07,54.74 483.76,49.26 485.44,43.79 487.12,38.32 488.80,32.84 490.49,27.37 492.36,21.89 493.84,21.89 495.53,21.89 497.18,21.89 499.00,21.89 500.56,21.89 502.23,21.89 504.00,21.89",
+    "trendLabels": [
+      "Tendência de tensão",
+      "8 V",
+      "-30",
+      "-25",
+      "-20",
+      "-15",
+      "-10",
+      "-5",
+      "0",
+      "5",
+      "6",
+      "7",
+      "8",
+      "t (s)"
+    ],
+    "visualBounds": [
+      {
+        "x": 234.4830780029297,
+        "y": 114.20279693603516,
+        "width": 278.2584635416667,
+        "height": 113.8330078125
+      },
+      {
+        "x": 563.333984375,
+        "y": 114.20279693603516,
+        "width": 733.5904947916667,
+        "height": 379.443359375
+      },
+      {
+        "x": 234.4830780029297,
+        "y": 291.2763671875,
+        "width": 278.2584635416667,
+        "height": 55.651692708333336
+      }
+    ]
+  }
+}

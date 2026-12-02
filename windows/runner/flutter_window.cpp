@@ -2,7 +2,47 @@
 
 #include <optional>
 
+#include <memory>
+
+#include <flutter/plugin_registrar.h>
+#include <flutter/plugin_registrar_windows.h>
+
+#include "dashboard_core_ipc.h"
+#include "desktop_multi_window/desktop_multi_window_plugin.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "flutter_inappwebview_windows/flutter_inappwebview_windows_plugin_c_api.h"
+#include "screen_retriever_windows/screen_retriever_windows_plugin_c_api.h"
+#include "window_manager/window_manager_plugin.h"
+
+namespace {
+
+void RegisterDashboardCoreIpc(flutter::FlutterEngine* engine) {
+  auto* registrar_ref = engine->GetRegistrarForPlugin("DashboardCoreIpc");
+  auto* registrar =
+      flutter::PluginRegistrarManager::GetInstance()
+          ->GetRegistrar<flutter::PluginRegistrarWindows>(registrar_ref);
+  registrar->AddPlugin(
+      std::make_unique<DashboardCoreIpc>(engine->messenger()));
+}
+
+void RegisterPublicWindowPlugins(flutter::FlutterEngine* engine) {
+  auto* registry = static_cast<flutter::PluginRegistry*>(engine);
+  // The audience engine uses only these host integrations. Avoid registering
+  // editor-only plugins (secure storage and URL launcher) in this secondary
+  // engine; they do not participate in presentation playback.
+  DesktopMultiWindowPluginRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("DesktopMultiWindowPlugin"));
+  FlutterInappwebviewWindowsPluginCApiRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin(
+          "FlutterInappwebviewWindowsPluginCApi"));
+  ScreenRetrieverWindowsPluginCApiRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("ScreenRetrieverWindowsPluginCApi"));
+  WindowManagerPluginRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("WindowManagerPlugin"));
+  RegisterDashboardCoreIpc(engine);
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, HWND parent)
     : project_(project), embedded_parent_(parent) {}
@@ -39,6 +79,16 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  RegisterDashboardCoreIpc(flutter_controller_->engine());
+  DesktopMultiWindowSetWindowCreatedCallback([](void* controller) {
+    auto* view_controller =
+        reinterpret_cast<flutter::FlutterViewController*>(controller);
+    if (view_controller == nullptr || view_controller->engine() == nullptr) {
+      return;
+    }
+    auto* engine = view_controller->engine();
+    RegisterPublicWindowPlugins(engine);
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

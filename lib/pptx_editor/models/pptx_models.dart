@@ -12,12 +12,25 @@ class PresentationData {
   final OOXMLTheme theme;
   final List<EmbeddedFontFace> embeddedFonts;
 
+  /// Raw Lazec OPC metadata envelope. The presentation domain decodes it into
+  /// [PresentationMetadataStore]; the parser model keeps the OPC layer neutral.
+  final Map<String, Object?>? lazecMetadata;
+
+  /// Prevents a save from replacing a corrupt Lazec part with an empty store.
+  final String? lazecMetadataError;
+
+  /// Verified dashboard package bytes, keyed by their SHA-256 hex digest.
+  final Map<String, Uint8List> lazecResources;
+
   const PresentationData({
     required this.slides,
     required this.slideWidthEmu,
     required this.slideHeightEmu,
     required this.theme,
     this.embeddedFonts = const [],
+    this.lazecMetadata,
+    this.lazecMetadataError,
+    this.lazecResources = const {},
   });
 
   // Largura de canvas normalizada para 1280 px
@@ -96,6 +109,9 @@ class OOXMLTheme {
 
 class SlideData {
   final int index;
+
+  /// Stable SlideFlow identity loaded from the Lazec OPC metadata part.
+  final String? persistentId;
   final List<SlideElement> elements;
   final SlideBackground? background;
 
@@ -121,6 +137,7 @@ class SlideData {
   const SlideData({
     required this.index,
     required this.elements,
+    this.persistentId,
     this.background,
     this.animSteps = const [],
     this.nativeAnimations = const [],
@@ -133,6 +150,7 @@ class SlideData {
   });
 
   SlideData copyWith({
+    String? persistentId,
     SlideBackground? background,
     int? transitionMs,
     String? transitionType,
@@ -142,6 +160,7 @@ class SlideData {
   }) =>
       SlideData(
         index: index,
+        persistentId: persistentId ?? this.persistentId,
         elements: elements,
         background: background ?? this.background,
         animSteps: animSteps,

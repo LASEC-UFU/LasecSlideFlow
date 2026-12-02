@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import '../../models/pptx_models.dart';
 import '../domain/presentation_document.dart';
+import '../domain/presentation_metadata_store.dart';
 import '../domain/animation_cue.dart';
 import 'native_codec.dart';
 
@@ -10,6 +12,8 @@ class PresentationProjectCodec {
   String encode(PresentationDocument document) => jsonEncode({
         'schemaVersion': schemaVersion,
         'source': encodeNative(document.source),
+        'metadata': document.metadata.toJson(),
+        'dashboardPackages': encodeNative(document.dashboardPackages),
         'slides': [
           for (final slide in document.slides)
             {
@@ -34,6 +38,18 @@ class PresentationProjectCodec {
         throw const FormatException('Versão de projeto não suportada.');
       }
       final source = decodeNative(data['source']) as PresentationData;
+      final rawMetadata = data['metadata'];
+      final metadata = rawMetadata is Map
+          ? PresentationMetadataStore.decode(jsonEncode(rawMetadata))
+          : null;
+      final rawDashboardPackages = data['dashboardPackages'];
+      final dashboardPackages = rawDashboardPackages is Map
+          ? Map<String, Uint8List>.unmodifiable({
+              for (final entry in rawDashboardPackages.entries)
+                entry.key as String:
+                    base64Decode(entry.value as String).asUnmodifiableView(),
+            })
+          : source.lazecResources;
       if (!source.slideWidthEmu.isFinite ||
           source.slideWidthEmu <= 0 ||
           !source.slideHeightEmu.isFinite ||
@@ -88,6 +104,8 @@ class PresentationProjectCodec {
 
       final document = PresentationDocument(
         source: source,
+        metadata: metadata,
+        dashboardPackages: dashboardPackages,
         slides: [
           for (final raw in data['slides'] as List)
             PresentationSlide(

@@ -24,7 +24,11 @@ void main() {
         .call('quiz.importXml', {'xml': source, 'index': 1});
     expect(result['ok'], true);
     expect(bus.document.slides, hasLength(2));
-    final shape = bus.document.slides[1].layers.single.content as ShapeElement;
+    final shape = bus.document.slides[1].layers
+        .map((layer) => layer.content)
+        .whereType<ShapeElement>()
+        .firstWhere((shape) =>
+            PptxQuizDefinition.fromMarker(shape.altText).question.isNotEmpty);
     final definition = PptxQuizDefinition.fromMarker(shape.altText);
     expect(QuizSlideDocument.questions(definition), hasLength(expected.length));
     bus.undo();
@@ -82,7 +86,12 @@ void main() {
     final decoded = PresentationProjectCodec()
         .decode(PresentationProjectCodec().encode(bus.document));
     for (var i = 0; i < definitions.length; i++) {
-      final shape = decoded.slides[i + 1].layers.single.content as ShapeElement;
+      final shape = decoded.slides[i + 1].layers
+          .map((layer) => layer.content)
+          .whereType<ShapeElement>()
+          .firstWhere((shape) =>
+              PptxQuizDefinition.fromMarker(shape.altText).question ==
+              definitions[i].question);
       expect(PptxQuizDefinition.fromMarker(shape.altText).moodleXml,
           definitions[i].moodleXml);
     }

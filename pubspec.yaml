@@ -42,9 +42,11 @@ dependencies:
   shelf_router: ^1.1.4
   # QR code dinâmico com IP da máquina
   qr_flutter: ^4.1.0
-
+  flutter_inappwebview: 6.1.5
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
   flutter_lints: ^5.0.0
 
@@ -55,3 +57,7 @@ flutter:
     - assets/blank_presentation.pptx
     - .ai/skills/lasec-slideflow/SKILL.md
     - .ai/skills/layered-image-generation/SKILL.md
+
+dependency_overrides:
+  flutter_inappwebview_windows:
+    path: third_party/flutter_inappwebview_windows

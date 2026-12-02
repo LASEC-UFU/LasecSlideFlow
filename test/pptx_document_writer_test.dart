@@ -1,11 +1,16 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart' show Color, TextAlign;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/utils/pptx_quiz_marker.dart';
+import 'package:lasec_slide_flow/core/utils/pptx_quiz_definition.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_document_writer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_package.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_metadata_part.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_output_validator.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_tools.dart';
@@ -13,9 +18,417 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/project
 import 'package:lasec_slide_flow/pptx_editor/parsers/pptx_parser.dart';
 import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/domain/interactive_activity.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_metadata_store.dart';
 import 'package:xml/xml.dart';
+import 'dashboard_package_test.dart' show makePackage;
 
 void main() {
+  test(
+      'imports a LasecSimul-exported dashboard and preserves it through PPTX round trip',
+      () async {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    addTearDown(bus.dispose);
+    final slideId = bus.document.slides.single.id;
+    final packageBytes = await File(
+            'integration_test/fixtures/lasecsimul-core-dashboard.lazecdashboard')
+        .readAsBytes();
+    final result = PresentationTools(bus).call('dashboard.import', {
+      'slideId': slideId,
+      'base64': base64Encode(packageBytes),
+    });
+    expect(result['ok'], isTrue, reason: '$result');
+    final repeated = PresentationTools(bus).call('dashboard.import', {
+      'slideId': slideId,
+      'base64': base64Encode(packageBytes),
+    });
+    expect(repeated['ok'], isTrue, reason: '$repeated');
+    expect(bus.document.metadata.activities.single.type, 'dashboard');
+    expect(
+      bus.document.slides.single.layers
+          .where((layer) =>
+              layer.content is ImageElement &&
+              (layer.content as ImageElement)
+                      .altText
+                      ?.startsWith('LazecDashboardPreview:') ==
+                  true)
+          .length,
+      1,
+    );
+
+    final output = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PresentationDocument.fromPresentation(
+      PptxParser().parse(output),
+    );
+    final activity = reopened.metadata.activities.single;
+    final hash = activity.data['sha256'] as String;
+    final fallback = reopened.slides.single.layers
+        .where((layer) =>
+            layer.content is ImageElement &&
+            (layer.content as ImageElement)
+                    .altText
+                    ?.startsWith('LazecDashboardPreview:${activity.id}:') ==
+                true)
+        .single;
+
+    expect(activity.slideId, slideId);
+    expect(
+        activity.data['packageId'], 'lasecsimul-core-cross-repository-fixture');
+    expect(reopened.source.lazecResources[hash], packageBytes);
+    final storedPackage =
+        DashboardPackage.decode(reopened.source.lazecResources[hash]!);
+    expect(storedPackage.name, 'LasecSimul Core e2e');
+    expect(storedPackage.readFile('runtime/dashboard-runtime.js'), isNotNull);
+    expect(storedPackage.readFile('simulation/core-model.json'), isNotNull);
+    expect(fallback.content, isA<ImageElement>());
+    expect((fallback.content as ImageElement).mimeType, 'image/png');
+    expect((fallback.content as ImageElement).imageBytes, isNotNull);
+  });
+
+  test('updating a dashboard preserves its activity and prunes old package',
+      () async {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    addTearDown(bus.dispose);
+    final slideId = bus.document.slides.single.id;
+    final tools = PresentationTools(bus);
+    final first = makePackage(packageId: 'dashboard-old');
+    final second = makePackage(packageId: 'dashboard-new');
+    final imported = tools.call('dashboard.import', {
+      'slideId': slideId,
+      'base64': base64Encode(first),
+    });
+    expect(imported['ok'], isTrue, reason: '$imported');
+    final activityId = imported['activityId'];
+    final oldHash = sha256.convert(first).toString();
+    final updated = tools.call('dashboard.import', {
+      'slideId': slideId,
+      'base64': base64Encode(second),
+      'replaceActivityId': activityId,
+    });
+    expect(updated['ok'], isTrue, reason: '$updated');
+    expect(updated['activityId'], activityId);
+    expect(bus.document.metadata.activities, hasLength(1));
+    expect(bus.document.metadata.activities.single.id, activityId);
+    expect(bus.document.metadata.activities.single.data['packageId'],
+        'dashboard-new');
+    expect(bus.document.dashboardPackages.containsKey(oldHash), isFalse);
+    expect(bus.document.dashboardPackages, hasLength(1));
+    expect(
+        bus.document.slides.single.layers.where((layer) =>
+            layer.content is ImageElement &&
+            (layer.content as ImageElement)
+                    .altText
+                    ?.startsWith('LazecDashboardPreview:$activityId:') ==
+                true),
+        hasLength(1));
+    bus.execute(
+        PresentationCommand('activity.remove', {'activityId': activityId}));
+    expect(bus.document.metadata.activities, isEmpty);
+    expect(bus.document.dashboardPackages, isEmpty);
+    expect(
+        bus.document.slides.single.layers.where((layer) =>
+            layer.content is ImageElement &&
+            (layer.content as ImageElement)
+                    .altText
+                    ?.startsWith('LazecDashboardPreview:') ==
+                true),
+        isEmpty);
+  });
+
+  test(
+      'duplicating a dashboard creates independent activity and cleans last use',
+      () async {
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(_pptx())),
+    );
+    addTearDown(bus.dispose);
+    final originalSlideId = bus.document.slides.single.id;
+    final bytes = makePackage(packageId: 'shared-dashboard');
+    final imported = PresentationTools(bus).call('dashboard.import', {
+      'slideId': originalSlideId,
+      'base64': base64Encode(bytes),
+    });
+    expect(imported['ok'], isTrue, reason: '$imported');
+    bus.execute(PresentationCommand(
+        'presentation.duplicateSlide', {'slideId': originalSlideId}));
+
+    expect(bus.document.slides, hasLength(2));
+    expect(bus.document.metadata.activities, hasLength(2));
+    expect(bus.document.metadata.activities[0].id,
+        isNot(bus.document.metadata.activities[1].id));
+    expect(bus.document.dashboardPackages, hasLength(1));
+    for (final activity in bus.document.metadata.activities) {
+      expect(
+          bus.document.slides
+              .singleWhere((slide) => slide.id == activity.slideId)
+              .layers
+              .where((layer) =>
+                  layer.content is ImageElement &&
+                  (layer.content as ImageElement).altText?.startsWith(
+                          'LazecDashboardPreview:${activity.id}:') ==
+                      true),
+          hasLength(1));
+    }
+
+    final duplicatedSlideId = bus.document.slides.last.id;
+    bus.execute(PresentationCommand(
+        'presentation.deleteSlide', {'slideId': duplicatedSlideId}));
+    expect(bus.document.metadata.activities, hasLength(1));
+    expect(bus.document.dashboardPackages, hasLength(1));
+    bus.execute(PresentationCommand('activity.remove', {
+      'activityId': bus.document.metadata.activities.single.id,
+    }));
+    expect(bus.document.dashboardPackages, isEmpty);
+  });
+
+  test('persists Python source inside PPTX metadata without executing it', () {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    addTearDown(bus.dispose);
+    final slideId = bus.document.slides.single.id;
+    final result = PresentationTools(bus).call('activity.upsert', {
+      'slideId': slideId,
+      'type': 'python',
+      'schemaVersion': 1,
+      'data': {'code': 'print("run only after explicit approval")'},
+    });
+    expect(result['ok'], isTrue, reason: '$result');
+
+    final output = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PresentationDocument.fromPresentation(
+      PptxParser().parse(output),
+    );
+
+    expect(reopened.metadata.activities, hasLength(1));
+    expect(reopened.metadata.activities.single.type, 'python');
+    expect(reopened.metadata.activities.single.data['code'],
+        'print("run only after explicit approval")');
+  });
+
+  test('migrates legacy slide quizzes into persistent activity metadata', () {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    addTearDown(bus.dispose);
+    bus.execute(PresentationCommand('quiz.insert', {
+      'marker': const PptxQuizDefinition(
+        question: 'Qual é a resposta?',
+        choices: ['A', 'B', 'C', 'D'],
+        correctIndex: 2,
+      ).toMarker(),
+      'index': 1,
+    }));
+
+    final insertedQuizSlide = bus.document.slides[1];
+    final previewLayer = insertedQuizSlide.layers
+        .where((layer) => layer.content is ImageElement)
+        .map((layer) => layer.content as ImageElement)
+        .where((image) => image.altText == 'LazecQuizPreview')
+        .single;
+    expect(previewLayer.mimeType, 'image/png');
+    expect(previewLayer.imageBytes, isNotNull);
+
+    final legacyPptx = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final migrated = PresentationDocument.fromPresentation(
+      PptxParser().parse(legacyPptx),
+    );
+    final quiz = migrated.metadata.activities.single;
+    final persistedPreview = migrated.slides.last.layers
+        .where((layer) => layer.content is ImageElement)
+        .map((layer) => layer.content as ImageElement)
+        .where((image) => image.altText == 'LazecQuizPreview')
+        .single;
+    expect(persistedPreview.imageBytes, isNotNull);
+    expect(persistedPreview.mimeType, 'image/png');
+
+    expect(quiz.type, 'quiz');
+    expect(quiz.slideId, migrated.slides.last.id);
+    expect(quiz.data['question'], 'Qual é a resposta?');
+    expect(quiz.data['choices'], ['A', 'B', 'C', 'D']);
+    expect(quiz.data['correctIndex'], 2);
+    expect(quiz.data.containsKey('studentPassword'), isFalse);
+
+    final migratedPptx = PptxDocumentWriter().write(
+      original: legacyPptx,
+      document: migrated,
+    );
+    final reopened = PresentationDocument.fromPresentation(
+      PptxParser().parse(migratedPptx),
+    );
+    expect(reopened.metadata.activities, hasLength(1));
+    expect(reopened.metadata.activities.single.id, quiz.id);
+    expect(reopened.metadata.activities.single.data['correctIndex'], 2);
+  });
+
+  test('persists activity metadata and slide identities through a PPTX reorder',
+      () {
+    final original = _pptxTwoSlides();
+    final parser = PptxParser();
+    final source = parser.parse(original);
+    final document = PresentationDocument.fromPresentation(source);
+    final firstSlideId = document.slides.first.id;
+    final secondSlideId = document.slides.last.id;
+    final packageBytes = makePackage();
+    final packageHash = sha256.convert(packageBytes).toString();
+    final withActivity = document
+        .withDashboardPackage(packageHash, packageBytes)
+        .withMetadata(PresentationMetadataStore(
+          presentationId: 'presentation-roundtrip',
+          activities: [
+            InteractiveActivity(
+              id: 'dashboard-activity-1',
+              slideId: firstSlideId,
+              type: 'dashboard',
+              schemaVersion: 1,
+              data: {'packageId': 'dashboard-1', 'sha256': packageHash},
+            ),
+          ],
+        ));
+    final reordered = withActivity.withSlides(withActivity.slides.reversed);
+    final reopenedProject = PresentationProjectCodec()
+        .decode(PresentationProjectCodec().encode(reordered));
+    expect(reopenedProject.dashboardPackages[packageHash], packageBytes);
+    expect(reopenedProject.source.lazecResources, isEmpty,
+        reason:
+            'runtime lookup must use the restored project package store, not the original PPTX source');
+
+    final output = PptxDocumentWriter().write(
+      original: original,
+      document: reordered,
+    );
+    final reparsed = PresentationDocument.fromPresentation(
+      PptxParser().parse(output),
+    );
+    final archive = ZipDecoder().decodeBytes(output, verify: true);
+    final relationships = utf8.decode(archive.files
+        .singleWhere((file) => file.name == 'ppt/_rels/presentation.xml.rels')
+        .content as List<int>);
+    final contentTypes = utf8.decode(archive.files
+        .singleWhere((file) => file.name == '[Content_Types].xml')
+        .content as List<int>);
+
+    expect(reparsed.slides.map((slide) => slide.id),
+        [secondSlideId, firstSlideId]);
+    expect(reparsed.metadata.presentationId, 'presentation-roundtrip');
+    expect(reparsed.metadata.activities.single.slideId, firstSlideId);
+    expect(relationships, contains(PptxMetadataPart.customXmlRelationshipType));
+    expect(relationships, isNot(contains('urn:lazec:relationships/')));
+    expect(contentTypes, contains(PptxMetadataPart.itemPropsContentType));
+    expect(contentTypes, contains('ContentType="application/xml"'));
+    expect(
+        contentTypes, isNot(contains('application/vnd.lazec.dashboard+zip')));
+    expect(
+      archive.files.any((file) =>
+          file.name.startsWith('customXml/item') &&
+          file.name.endsWith('.xml') &&
+          utf8
+              .decode(file.content as List<int>, allowMalformed: true)
+              .contains(PptxMetadataPart.metadataNamespace)),
+      isTrue,
+    );
+    expect(reparsed.source.lazecResources[packageHash], packageBytes);
+    expect(
+        archive.files.any((file) =>
+            file.name.startsWith('customXml/item') &&
+            file.name.endsWith('.xml') &&
+            utf8
+                .decode(file.content as List<int>, allowMalformed: true)
+                .contains(PptxMetadataPart.dashboardNamespace) &&
+            utf8
+                .decode(file.content as List<int>, allowMalformed: true)
+                .contains(packageHash)),
+        isTrue);
+  });
+
+  test('does not overwrite a referenced corrupt Lazec metadata part', () {
+    final original = _pptx();
+    final initialDocument =
+        PresentationDocument.fromPresentation(PptxParser().parse(original));
+    final withMetadata = PptxDocumentWriter().write(
+      original: original,
+      document: initialDocument,
+    );
+    final corrupt = _replacePart(
+      withMetadata,
+      'customXml/item1.xml',
+      '<lz:presentationMetadata xmlns:lz="${PptxMetadataPart.metadataNamespace}" encoding="base64">not-base64%%%</lz:presentationMetadata>',
+    );
+    final parsed = PresentationDocument.fromPresentation(
+      PptxParser().parse(corrupt),
+    );
+
+    expect(parsed.source.lazecMetadataError, isNotNull);
+    expect(
+      () => PptxDocumentWriter().write(original: corrupt, document: parsed),
+      throwsFormatException,
+    );
+  });
+
+  test('duplicates an activity with a new slide and activity identity', () {
+    final original = _pptx();
+    final source = PptxParser().parse(original);
+    final document = PresentationDocument.fromPresentation(source);
+    final originalSlideId = document.slides.single.id;
+    final packageBytes = makePackage();
+    final packageHash = sha256.convert(packageBytes).toString();
+    final bus = PresentationCommandBus(
+        document.withDashboardPackage(packageHash, packageBytes).withMetadata(
+              PresentationMetadataStore(
+                presentationId: 'presentation-duplicate',
+                activities: [
+                  InteractiveActivity(
+                    id: 'dashboard-activity',
+                    slideId: originalSlideId,
+                    type: 'dashboard',
+                    schemaVersion: 1,
+                    data: {'packageId': 'dashboard-1', 'sha256': packageHash},
+                  ),
+                ],
+              ),
+            ));
+    addTearDown(bus.dispose);
+    bus.execute(PresentationCommand('presentation.duplicateSlide', {
+      'slideId': originalSlideId,
+    }));
+
+    final output = PptxDocumentWriter().write(
+      original: original,
+      document: bus.document,
+    );
+    final reopened = PresentationDocument.fromPresentation(
+      PptxParser().parse(output),
+    );
+
+    expect(reopened.slides, hasLength(2));
+    expect(reopened.metadata.activities, hasLength(2));
+    expect(reopened.metadata.activities.map((item) => item.id).toSet(),
+        hasLength(2));
+    expect(reopened.metadata.activities.map((item) => item.slideId).toSet(),
+        hasLength(2));
+    expect(reopened.metadata.activities.map((item) => item.data['packageId']),
+        ['dashboard-1', 'dashboard-1']);
+    expect(reopened.metadata.activities.map((item) => item.data['sha256']),
+        [packageHash, packageHash]);
+  });
+
   test('merges and separates native table cells across three PPTX saves', () {
     final original = _pptx();
     final creator = PresentationCommandBus(
@@ -2106,10 +2519,18 @@ void main() {
       theme: OOXMLTheme.defaultTheme,
     );
     final imported = PresentationDocument.fromPresentation(source);
+    expect(
+      imported.slides.single.layers.where((layer) =>
+          layer.content is ImageElement &&
+          (layer.content as ImageElement).altText == 'LazecQuizPreview'),
+      hasLength(1),
+    );
+    final originalLayer = imported.slides.single.layers
+        .firstWhere((layer) => layer.content is ShapeElement);
     final document = imported.withSlides([
-      imported.slides.single.copyWith(layers: [
-        imported.slides.single.layers.single.copyWith(content: shape),
-      ]),
+      imported.slides.single.copyWith(
+        layers: [originalLayer.copyWith(content: shape)],
+      ),
     ]);
     final bytes =
         PptxDocumentWriter().write(original: original, document: document);

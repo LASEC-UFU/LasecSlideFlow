@@ -122,10 +122,9 @@ class _QuestionBankState extends State<_QuestionBank> {
                       : ReorderableListView.builder(
                           itemCount: _questions.length,
                           buildDefaultDragHandles: false,
-                          onReorder: _editing
+                          onReorderItem: _editing
                               ? (_, __) {}
                               : (oldIndex, newIndex) => setState(() {
-                                    if (newIndex > oldIndex) newIndex--;
                                     _questions.insert(newIndex,
                                         _questions.removeAt(oldIndex));
                                   }),

@@ -1,19 +1,26 @@
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/services.dart';
+import 'dart:async' show unawaited;
 import 'dart:convert';
 
 import '../domain/presentation_session.dart';
+import '../domain/dashboard_runtime_bridge.dart';
 
 /// Mirrors [PresentationSession] between the presenter and public windows.
 /// Both engines use the same named bidirectional native channel.
 class PresentationWindowBridge {
   PresentationWindowBridge(this.session,
-      {this.channelName = 'lasec.slideflow.presentation', this.onClose})
+      {this.channelName = 'lasec.slideflow.presentation',
+      this.onClose,
+      this.onCloseAfterReply,
+      this.onDashboardCommand})
       : _channel = WindowMethodChannel(channelName);
 
   final PresentationSession session;
   final String channelName;
   final Future<void> Function()? onClose;
+  final Future<void> Function()? onCloseAfterReply;
+  final DashboardPresentationCommandHandler? onDashboardCommand;
   final WindowMethodChannel _channel;
 
   Future<void> attach() async {
@@ -43,8 +50,49 @@ class PresentationWindowBridge {
     } else if (call.method == 'presentation.requestState') {
       return session.toWireState();
     } else if (call.method == 'presentation.close') {
-      await onClose?.call();
+      final close = onClose;
+      if (close != null) {
+        // Tear down the audience content before acknowledging. The presenter
+        // waits for this result before disposing its paired session.
+        await close();
+      }
+      final closeAfterReply = onCloseAfterReply;
+      if (closeAfterReply != null) {
+        // Destroying this Flutter engine inside its own method handler can
+        // tear down the messenger before the response is delivered.
+        unawaited(Future<void>.delayed(const Duration(milliseconds: 120))
+            .then((_) => closeAfterReply())
+            .catchError((Object _) {}));
+      }
+      return true;
+    } else if (call.method == 'dashboard.command' &&
+        call.arguments is Map &&
+        onDashboardCommand != null) {
+      final arguments = Map<Object?, Object?>.from(call.arguments as Map);
+      final action = arguments['action'];
+      final activityId = arguments['activityId'];
+      final slideId = arguments['slideId'];
+      if (action is! String ||
+          !{'start', 'resume', 'pause', 'reset', 'stop'}.contains(action) ||
+          activityId is! String ||
+          slideId is! String) {
+        throw const FormatException('Invalid Dashboard presentation command.');
+      }
+      return onDashboardCommand!(DashboardPresentationCommand(
+        action: action,
+        activityId: activityId,
+        slideId: slideId,
+      ));
     }
+  }
+
+  Future<Object?> sendDashboardCommand(
+      DashboardPresentationCommand command) async {
+    return _channel.invokeMethod<Object?>('dashboard.command', {
+      'action': command.action,
+      'activityId': command.activityId,
+      'slideId': command.slideId,
+    });
   }
 
   Future<void> closePeer() async {

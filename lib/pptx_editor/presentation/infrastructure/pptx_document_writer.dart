@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart' show Color, TextAlign;
 import 'package:path/path.dart' as path_util;
@@ -12,7 +13,10 @@ import '../../models/pptx_models.dart';
 import '../../render/ooxml_geometry.dart';
 import '../domain/presentation_document.dart';
 import '../domain/animation_cue.dart';
+import '../domain/presentation_metadata_store.dart';
 import 'native_codec.dart';
+import 'dashboard_package.dart';
+import 'pptx_metadata_part.dart';
 
 /// Atualiza partes específicas de um PPTX existente sem achatar os slides.
 ///
@@ -376,8 +380,12 @@ class PptxDocumentWriter {
       }
     }
 
+    final removedLazecParts =
+        _writeLazecMetadata(source, document, replacements);
+
     final output = Archive();
-    for (final file in source.files.where((file) => file.isFile)) {
+    for (final file in source.files.where(
+        (file) => file.isFile && !removedLazecParts.contains(file.name))) {
       final bytes = replacements[file.name] ??
           Uint8List.fromList(file.content as List<int>);
       output.addFile(ArchiveFile(file.name, bytes.length, bytes));
@@ -392,6 +400,297 @@ class PptxDocumentWriter {
       output.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
     }
     return Uint8List.fromList(ZipEncoder().encodeBytes(output));
+  }
+
+  Set<String> _writeLazecMetadata(
+    Archive source,
+    PresentationDocument document,
+    Map<String, Uint8List> replacements,
+  ) {
+    if (document.source.lazecMetadataError != null) {
+      throw const FormatException(
+          'Metadata Lazec invÃ¡lida no PPTX; resolva o aviso antes de sobrescrever.');
+    }
+    final packages = <String, Uint8List>{};
+    for (final activity in document.metadata.activities
+        .where((item) => item.type == 'dashboard')) {
+      final hash = activity.data['sha256'];
+      final packageId = activity.data['packageId'];
+      final bytes = hash is String ? document.dashboardPackages[hash] : null;
+      if (hash is! String ||
+          !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) ||
+          bytes == null ||
+          sha256.convert(bytes).toString() != hash ||
+          packageId is! String) {
+        throw const FormatException(
+            'Atividade dashboard sem pacote válido vinculado.');
+      }
+      final decoded = DashboardPackage.decode(bytes);
+      if (decoded.packageId != packageId) {
+        throw const FormatException(
+            'packageId da atividade diverge do pacote dashboard.');
+      }
+      packages[hash] = bytes;
+    }
+    const presentationPath = 'ppt/presentation.xml';
+    const relsPath = 'ppt/_rels/presentation.xml.rels';
+    final presentationFile = source.files
+        .where((file) => file.isFile && file.name == presentationPath)
+        .firstOrNull;
+    final presentationBytes = replacements[presentationPath] ??
+        (presentationFile?.content as List<int>?);
+    final relationshipsFile = source.files
+        .where((file) => file.isFile && file.name == relsPath)
+        .firstOrNull;
+    final relationshipsBytes =
+        replacements[relsPath] ?? (relationshipsFile?.content as List<int>?);
+    if (presentationBytes == null || relationshipsBytes == null) {
+      throw const FormatException(
+          'PPTX presentation relationships are missing.');
+    }
+    final presentation = XmlDocument.parse(utf8.decode(presentationBytes));
+    final sldIdList = _descendants(presentation, 'sldIdLst').firstOrNull;
+    final nativeIds = sldIdList?.children
+            .whereType<XmlElement>()
+            .where((element) => element.name.local == 'sldId')
+            .toList() ??
+        const <XmlElement>[];
+    if (nativeIds.length != document.slides.length) {
+      throw const FormatException('PPTX slide identity list is inconsistent.');
+    }
+    final slideIds = <int, String>{};
+    for (var i = 0; i < nativeIds.length; i++) {
+      final nativeId = int.tryParse(nativeIds[i].getAttribute('id') ?? '');
+      if (nativeId == null || nativeId < 256) {
+        throw const FormatException('Invalid native PPTX slide identity.');
+      }
+      slideIds[nativeId] = document.slides[i].id;
+    }
+    final metadata = document.metadata.validateForSlides(
+      document.slides.map((slide) => slide.id),
+      registry: createInteractiveActivityRegistry(),
+    );
+    final metadataPart = PptxMetadataPart(store: metadata, slideIds: slideIds);
+    final relationships = XmlDocument.parse(utf8.decode(relationshipsBytes));
+    final removedParts = <String>{};
+
+    String resolvePresentationTarget(String target) => target.startsWith('/')
+        ? target.substring(1)
+        : path_util.posix.normalize(path_util.posix.join('ppt', target));
+
+    void removePart(String partPath) {
+      removedParts.add(partPath);
+      final relsPath = _metadataRelationshipsPath(partPath);
+      final relsFile = source.files
+          .where((file) => file.isFile && file.name == relsPath)
+          .firstOrNull;
+      if (relsFile == null) return;
+      final rels = XmlDocument.parse(utf8.decode(relsFile.content as List<int>));
+      for (final childRelation in _descendants(rels, 'Relationship')) {
+        final target = childRelation.getAttribute('Target');
+        if (target == null) continue;
+        final childPath = target.startsWith('/')
+            ? target.substring(1)
+            : path_util.posix.normalize(
+                path_util.posix.join(path_util.posix.dirname(partPath), target));
+        if (childRelation.getAttribute('Type') ==
+            PptxMetadataPart.customXmlPropsRelationshipType) {
+          removedParts.add(childPath);
+        } else if (childRelation.getAttribute('Type') ==
+            PptxMetadataPart.dashboardRelationshipType) {
+          removedParts.add(childPath);
+        }
+      }
+      removedParts.add(relsPath);
+    }
+
+    // Remove only older Lazec metadata and our own recognized custom XML parts.
+    // Other custom XML payloads remain untouched.
+    for (final relation in _descendants(relationships, 'Relationship').toList()) {
+      final type = relation.getAttribute('Type');
+      final target = relation.getAttribute('Target');
+      if (target == null || type == null) continue;
+      final targetPath = resolvePresentationTarget(target);
+      if (type == PptxMetadataPart.relationshipType) {
+        final oldMetadataRels = source.files
+            .where((file) =>
+                file.isFile &&
+                file.name == _metadataRelationshipsPath(targetPath))
+            .firstOrNull;
+        if (oldMetadataRels != null) {
+          final oldRels = XmlDocument.parse(
+              utf8.decode(oldMetadataRels.content as List<int>));
+          for (final childRelation
+              in _descendants(oldRels, 'Relationship').toList()) {
+            if (childRelation.getAttribute('Type') ==
+                PptxMetadataPart.dashboardRelationshipType) {
+              final childTarget = childRelation.getAttribute('Target');
+              if (childTarget != null) {
+                removedParts.add(childTarget.startsWith('/')
+                    ? childTarget.substring(1)
+                    : path_util.posix.normalize(path_util.posix.join(
+                        path_util.posix.dirname(targetPath), childTarget)));
+              }
+            }
+          }
+        }
+        removePart(targetPath);
+        relation.remove();
+      } else if (type == PptxMetadataPart.customXmlRelationshipType) {
+        final partFile = source.files
+            .where((file) => file.isFile && file.name == targetPath)
+            .firstOrNull;
+        if (partFile == null) continue;
+        try {
+          final root = XmlDocument.parse(
+                  utf8.decode(partFile.content as List<int>))
+              .rootElement;
+          if ((root.name.namespaceUri == PptxMetadataPart.metadataNamespace &&
+                  root.name.local ==
+                      PptxMetadataPart.customXmlMetadataRoot) ||
+              (root.name.namespaceUri ==
+                      PptxMetadataPart.dashboardNamespace &&
+                  root.name.local ==
+                      PptxMetadataPart.customXmlDashboardRoot)) {
+            removePart(targetPath);
+            relation.remove();
+          }
+        } catch (_) {
+          // Leave malformed or unrelated custom XML to its original owner.
+        }
+      }
+    }
+
+    var partIndex = 1;
+    final numberedParts = <String>{
+      for (final file in source.files)
+        if (file.isFile) file.name,
+      ...replacements.keys,
+    };
+    while (numberedParts.contains('customXml/item$partIndex.xml') ||
+        numberedParts.contains('customXml/itemProps$partIndex.xml')) {
+      partIndex++;
+    }
+    final metadataPath = 'customXml/item$partIndex.xml';
+    final metadataPropsPath = 'customXml/itemProps$partIndex.xml';
+    _appendCustomXmlRelationship(relationships, metadataPath);
+    replacements[metadataPath] = metadataPart.encodeCustomXml();
+    replacements[_metadataRelationshipsPath(metadataPath)] =
+        _customXmlPropertiesRelationships(metadataPropsPath);
+    replacements[metadataPropsPath] =
+        _customXmlProperties(PptxMetadataPart.metadataNamespace);
+    final customXmlPropsPaths = <String>{metadataPropsPath};
+
+    for (final entry in packages.entries) {
+      partIndex++;
+      while (numberedParts.contains('customXml/item$partIndex.xml') ||
+          numberedParts.contains('customXml/itemProps$partIndex.xml')) {
+        partIndex++;
+      }
+      final packageId = DashboardPackage.decode(entry.value).packageId;
+      final packagePath = 'customXml/item$partIndex.xml';
+      final propsPath = 'customXml/itemProps$partIndex.xml';
+      _appendCustomXmlRelationship(relationships, packagePath);
+      replacements[packagePath] = PptxMetadataPart.encodeDashboardCustomXml(
+        packageId: packageId,
+        sha256: entry.key,
+        packageBytes: entry.value,
+      );
+      replacements[_metadataRelationshipsPath(packagePath)] =
+          _customXmlPropertiesRelationships(propsPath);
+      replacements[propsPath] =
+          _customXmlProperties(PptxMetadataPart.dashboardNamespace);
+      customXmlPropsPaths.add(propsPath);
+    }
+    replacements[relsPath] = Uint8List.fromList(
+        utf8.encode(relationships.toXmlString(pretty: false)));
+
+    final contentTypesFile = source.files
+        .where((file) => file.isFile && file.name == '[Content_Types].xml')
+        .firstOrNull;
+    if (contentTypesFile == null) {
+      throw const FormatException('PPTX content types part is missing.');
+    }
+    final contentTypes = XmlDocument.parse(utf8.decode(
+      replacements['[Content_Types].xml'] ??
+          contentTypesFile.content as List<int>,
+    ));
+    for (final stalePart in removedParts) {
+      for (final staleOverride in _descendants(contentTypes, 'Override')
+          .where((element) => element.getAttribute('PartName') == '/$stalePart')
+          .toList()) {
+        staleOverride.remove();
+      }
+    }
+    final xmlDefault = _descendants(contentTypes, 'Default')
+        .where((element) => element.getAttribute('Extension') == 'xml')
+        .firstOrNull;
+    if (xmlDefault == null) {
+      final fragment = XmlDocument.parse(
+        '<Default xmlns="http://schemas.openxmlformats.org/package/2006/content-types" Extension="xml" ContentType="application/xml"/>',
+      );
+      final element = fragment.rootElement;
+      element.remove();
+      contentTypes.rootElement.children.add(element);
+    } else {
+      xmlDefault.setAttribute('ContentType', 'application/xml');
+    }
+    for (final path in customXmlPropsPaths) {
+      final partName = '/$path';
+      final override = _descendants(contentTypes, 'Override')
+          .where((element) => element.getAttribute('PartName') == partName)
+          .firstOrNull;
+      if (override == null) {
+        final fragment = XmlDocument.parse(
+          '<Override xmlns="http://schemas.openxmlformats.org/package/2006/content-types" '
+          'PartName="$partName" ContentType="${PptxMetadataPart.itemPropsContentType}"/>',
+        );
+        final element = fragment.rootElement;
+        element.remove();
+        contentTypes.rootElement.children.add(element);
+      } else {
+        override.setAttribute(
+            'ContentType', PptxMetadataPart.itemPropsContentType);
+      }
+    }
+    replacements['[Content_Types].xml'] = Uint8List.fromList(
+        utf8.encode(contentTypes.toXmlString(pretty: false)));
+    return removedParts;
+  }
+
+  String _metadataRelationshipsPath(String metadataPath) =>
+      '${path_util.posix.dirname(metadataPath)}/_rels/${path_util.posix.basename(metadataPath)}.rels';
+
+  void _appendCustomXmlRelationship(XmlDocument relationships, String partPath) {
+    final target = path_util.posix.relative(partPath, from: 'ppt');
+    final fragment = XmlDocument.parse(
+      '<Relationship xmlns="http://schemas.openxmlformats.org/package/2006/relationships" '
+      'Id="rId${_nextRelationId(relationships)}" '
+      'Type="${PptxMetadataPart.customXmlRelationshipType}" Target="$target"/>',
+    );
+    final element = fragment.rootElement;
+    element.remove();
+    relationships.rootElement.children.add(element);
+  }
+
+  Uint8List _customXmlPropertiesRelationships(String propsPath) =>
+      Uint8List.fromList(utf8.encode(
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="${PptxMetadataPart.customXmlPropsRelationshipType}" '
+        'Target="${path_util.posix.basename(propsPath)}"/></Relationships>',
+      ));
+
+  Uint8List _customXmlProperties(String schemaUri) {
+    final random = math.Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final guid = '{${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}}';
+    return Uint8List.fromList(utf8.encode(
+      '<ds:datastoreItem ds:itemID="$guid" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml">'
+      '<ds:schemaRefs><ds:schemaRef ds:uri="$schemaUri"/></ds:schemaRefs></ds:datastoreItem>',
+    ));
   }
 
   (List<String>, List<String>) _writeSlideOrder(Archive source,
@@ -1294,7 +1593,9 @@ class PptxDocumentWriter {
     final fragment = XmlDocument.parse(xml);
     final element = fragment.rootElement;
     if (shape.altText != null) {
-      _descendants(element, 'cNvPr').first.setAttribute('descr', shape.altText!);
+      _descendants(element, 'cNvPr')
+          .first
+          .setAttribute('descr', shape.altText!);
     }
     element.remove();
     return element;

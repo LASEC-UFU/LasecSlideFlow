@@ -1,4 +1,5 @@
 import 'package:provider/provider.dart';
+import 'package:crypto/crypto.dart';
 import '../../../core/utils/pptx_quiz_marker.dart';
 import '../../../core/utils/pptx_quiz_definition.dart';
 import '../../../presentation/controllers/professor_controller.dart';
@@ -6,33 +7,55 @@ import 'quiz_slide_runtime.dart';
 import 'quiz_audience_slide.dart';
 import 'quiz_question_bank.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../models/pptx_models.dart';
 import '../../widgets/slide_renderer.dart';
 import '../domain/presentation_document.dart';
 import '../domain/presentation_session.dart';
 import '../domain/animation_cue.dart';
+import '../domain/dashboard_runtime_bridge.dart';
 import '../infrastructure/legacy_adapter.dart';
 import 'presenter_panel.dart';
+import 'dashboard_runtime_view.dart';
+import '../infrastructure/dashboard_package.dart';
+import '../infrastructure/dashboard_core_provider_stub.dart'
+    if (dart.library.io) '../infrastructure/dashboard_core_provider.dart';
+import '../domain/dashboard_activity.dart';
 
 class DocumentCanvas extends StatelessWidget {
   final PresentationDocument document;
   final PresentationSlide slide;
   final double time;
   final List<double> clickTimes;
+  final PythonActivityCodeChanged? onPythonActivityChanged;
+  final bool renderPythonActivities;
+  final bool renderDashboardActivities;
+  final Map<String, String> pythonCodeOverrides;
+  final DashboardExecutionRequested? onDashboardExecutionRequested;
+  final bool dashboardCoreAvailable;
+  final bool dashboardRuntimeAvailable;
   const DocumentCanvas({
     super.key,
     required this.document,
     required this.slide,
     this.time = 0,
     this.clickTimes = const [],
+    this.onPythonActivityChanged,
+    this.renderPythonActivities = true,
+    this.renderDashboardActivities = true,
+    this.pythonCodeOverrides = const {},
+    this.onDashboardExecutionRequested,
+    this.dashboardCoreAvailable = false,
+    this.dashboardRuntimeAvailable = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final p = document.source;
+    final p = document.presentationData;
     final starts = scheduleAnimations(slide.animations, clickTimes);
     return SizedBox(
       width: p.canvasWidth,
@@ -45,19 +68,38 @@ class DocumentCanvas extends StatelessWidget {
             slide: SlideData(
               index: 0,
               elements: const [],
+              persistentId: slide.id,
               background: slide.source.background,
             ),
+            renderPythonActivities: false,
+            renderDashboardActivities: false,
           ),
           for (var i = 0; i < slide.layers.length; i++)
             if (slide.layers[i].visible)
               _renderLayer(slide.layers[i], i, starts),
+          SlideRenderer(
+            presentation: p,
+            slide: SlideData(
+              index: 0,
+              elements: const [],
+              persistentId: slide.id,
+            ),
+            drawBackground: false,
+            renderPythonActivities: renderPythonActivities,
+            renderDashboardActivities: renderDashboardActivities,
+            onPythonActivityChanged: onPythonActivityChanged,
+            pythonCodeOverrides: pythonCodeOverrides,
+            onDashboardExecutionRequested: onDashboardExecutionRequested,
+            dashboardCoreAvailable: dashboardCoreAvailable,
+            dashboardRuntimeAvailable: dashboardRuntimeAvailable,
+          ),
         ],
       ),
     );
   }
 
   Widget _renderLayer(PresentationLayer layer, int index, List<double> starts) {
-    final p = document.source;
+    final p = document.presentationData;
     final state = evaluateAnimations(layer.id, slide.animations, starts, time,
         groupIds: layer.content.groupIds);
     final visual = layer.copyWith(
@@ -118,6 +160,15 @@ class DocumentPlayer extends StatefulWidget {
   final String quizServerUrl;
   final void Function(String slideId, PptxQuizDefinition definition)?
       onQuizChanged;
+  final PythonActivityCodeChanged? onPythonActivityChanged;
+
+  /// Must create a dedicated session over the installed LasecSimul Core; never
+  /// falls back to the schematic editor's live Core.
+  final DashboardRuntimeBridgeFactory? dashboardBridgeFactory;
+  final DashboardPresentationCommandBus? dashboardCommandBus;
+  final DashboardPresentationCommandHandler? onDashboardCommand;
+  @visibleForTesting
+  final ValueChanged<InAppWebViewController>? dashboardControllerAvailable;
   const DocumentPlayer({
     super.key,
     required this.document,
@@ -129,6 +180,11 @@ class DocumentPlayer extends StatefulWidget {
     this.pairedWindow = false,
     this.quizServerUrl = '',
     this.onQuizChanged,
+    this.onPythonActivityChanged,
+    this.dashboardBridgeFactory,
+    this.dashboardCommandBus,
+    this.onDashboardCommand,
+    this.dashboardControllerAvailable,
   });
   @override
   State<DocumentPlayer> createState() => _DocumentPlayerState();
@@ -146,7 +202,17 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
   Timer? _hideControls;
   bool _black = false;
   bool _controlsVisible = false;
+  bool _dashboardCoreAvailable = false;
+  bool _dashboardRuntimeAvailable = false;
+  DashboardRuntimeBridgeSession? _audienceDashboardSession;
+  DashboardPackage? _audienceDashboardPackage;
+  String? _audienceDashboardSlideId;
+  bool _remoteDashboardRunning = false;
+  late bool _wasAudience;
+  late final DashboardPresentationCommandHandler _audienceCommandHandler =
+      _handleAudienceDashboardCommand;
   final _quizOverrides = <String, PptxQuizDefinition>{};
+  final _pythonCodeOverrides = <String, String>{};
   bool get _paired => widget.pairedWindow || widget.audienceMode;
   bool get _showPresenter => _paired
       ? (widget.audienceMode
@@ -166,8 +232,13 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     _session = widget.session ??
         PresentationSession(widget.document, initialSlide: widget.initialSlide);
     _index = _session.slideIndex;
+    _wasAudience = _paired && !_showPresenter;
     _black = _session.blackout;
     _session.addListener(_onSessionChanged);
+    if (_paired) {
+      widget.dashboardCommandBus?.register(_audienceCommandHandler);
+    }
+    unawaited(_checkDashboardEnvironment());
     _timer = Timer.periodic(const Duration(milliseconds: 33), (_) {
       if (!mounted) return;
       if (!widget.audienceMode &&
@@ -180,9 +251,34 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     });
   }
 
+  Future<void> _checkDashboardEnvironment() async {
+    try {
+      final results = await Future.wait<bool>([
+        DashboardRuntimeView.isRuntimeAvailable(),
+        widget.dashboardBridgeFactory != null
+            ? Future<bool>.value(true)
+            : DashboardCoreProvider.isRuntimeAvailable(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _dashboardRuntimeAvailable = results[0];
+        _dashboardCoreAvailable = results[1];
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _dashboardRuntimeAvailable = false;
+        _dashboardCoreAvailable = false;
+      });
+    }
+  }
+
   @override
   void dispose() {
     _session.removeListener(_onSessionChanged);
+    widget.dashboardCommandBus?.unregister(_audienceCommandHandler);
+    final activeDashboard = _audienceDashboardSession;
+    if (activeDashboard != null) unawaited(activeDashboard.close());
     if (widget.session == null) _session.dispose();
     _timer?.cancel();
     _hideControls?.cancel();
@@ -192,12 +288,143 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
 
   void _onSessionChanged() {
     if (!mounted) return;
+    final isAudience = _paired && !_showPresenter;
+    final lostAudienceRole = _wasAudience && !isAudience;
+    _wasAudience = isAudience;
     setState(() {
       final changedSlide = _index != _session.slideIndex;
       _index = _session.slideIndex;
       _black = _session.blackout;
       if (changedSlide) _controlsVisible = false;
     });
+    if (lostAudienceRole ||
+        (isAudience &&
+            _audienceDashboardSlideId != null &&
+            _audienceDashboardSlideId != _slide.id)) {
+      unawaited(_stopAudienceDashboard());
+    }
+  }
+
+  ({String activityId, DashboardActivity activity, DashboardPackage package})?
+      _dashboardReference(String slideId) {
+    final activity = widget.document.metadata.activities
+        .where((item) => item.type == 'dashboard' && item.slideId == slideId)
+        .firstOrNull;
+    if (activity == null) return null;
+    try {
+      final details = DashboardActivity.fromActivity(activity);
+      final bytes = widget.document.dashboardPackages[details.sha256];
+      if (bytes == null || sha256.convert(bytes).toString() != details.sha256) {
+        return null;
+      }
+      final package = DashboardPackage.decode(bytes);
+      if (package.packageId != details.packageId) return null;
+      return (
+        activityId: activity.id,
+        activity: details,
+        package: package,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Object?> _handleAudienceDashboardCommand(
+      DashboardPresentationCommand command) async {
+    if (!_paired || _showPresenter || command.slideId != _slide.id) {
+      throw StateError(
+          'O Dashboard solicitado não está no slide público atual.');
+    }
+    final reference = _dashboardReference(command.slideId);
+    if (reference == null) {
+      throw StateError(
+          'O slide público não possui um pacote Dashboard íntegro associado.');
+    }
+    if (reference.activityId != command.activityId) {
+      throw StateError(
+          'O ID da atividade Dashboard não corresponde ao pacote associado ao slide público.');
+    }
+    switch (command.action) {
+      case 'start':
+        if (_audienceDashboardSlideId == command.slideId &&
+            _audienceDashboardPackage?.packageId ==
+                reference.package.packageId) {
+          return true;
+        }
+        await _stopAudienceDashboard();
+        DashboardRuntimeBridgeSession? runtimeSession;
+        if (reference.package.mode == 'lasecsimul-core') {
+          final factory =
+              widget.dashboardBridgeFactory ?? DashboardCoreProvider.create;
+          runtimeSession = await factory(
+            activityId: command.activityId,
+            slideId: command.slideId,
+            activity: reference.activity,
+            package: reference.package,
+          );
+          if (runtimeSession == null) {
+            throw StateError(
+                'O provider Core do LasecSimul não está disponível.');
+          }
+        }
+        if (!mounted) {
+          await runtimeSession?.close();
+          return false;
+        }
+        setState(() {
+          _audienceDashboardSlideId = command.slideId;
+          _audienceDashboardPackage = reference.package;
+          _audienceDashboardSession = runtimeSession;
+        });
+        return true;
+      case 'stop':
+        await _stopAudienceDashboard();
+        return true;
+      case 'pause':
+      case 'resume':
+      case 'reset':
+      case 'step':
+        final handler = _audienceDashboardSession?.handle;
+        if (handler == null || _audienceDashboardSlideId != command.slideId) {
+          throw StateError(
+              'O Dashboard ainda não está executando na tela pública.');
+        }
+        final requestType = switch (command.action) {
+          'pause' => 'simulation.pause',
+          'resume' => 'simulation.start',
+          'step' => 'simulation.step',
+          _ => 'simulation.reset',
+        };
+        await handler(DashboardBridgeRequest(
+          sessionId: _audienceDashboardSession!.sessionId,
+          requestId: 'presenter-${DateTime.now().microsecondsSinceEpoch}',
+          type: requestType,
+          payload: const {},
+        ));
+        return true;
+      default:
+        throw const FormatException('Comando Dashboard não permitido.');
+    }
+  }
+
+  Future<void> _stopAudienceDashboard() async {
+    final active = _audienceDashboardSession;
+    if (_audienceDashboardPackage == null && active == null) return;
+    // Shut down the authenticated Core/provider session while the WebView is
+    // still mounted. This avoids racing WebView2 teardown against provider
+    // socket and runtime cleanup when Stop is requested from the presenter.
+    await active?.close();
+    if (mounted) {
+      setState(() {
+        _audienceDashboardSlideId = null;
+        _audienceDashboardPackage = null;
+        _audienceDashboardSession = null;
+      });
+    } else {
+      _audienceDashboardSlideId = null;
+      _audienceDashboardPackage = null;
+      _audienceDashboardSession = null;
+    }
   }
 
   /// Próximo/anterior slide visível (o PowerPoint pula slides ocultos).
@@ -224,6 +451,208 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     }
   }
 
+  Future<bool> _confirmDashboardExecution(DashboardPackage package) async {
+    if (package.mode != 'lasecsimul-core') return true;
+    final coreModelBytes = package.resolvedCoreModel;
+    var containsPython = false;
+    if (coreModelBytes != null) {
+      final coreModel = jsonDecode(utf8.decode(coreModelBytes));
+      if (coreModel is Map && coreModel['components'] is List) {
+        containsPython = (coreModel['components'] as List).any(
+          (component) =>
+              component is Map && component['typeId'] == 'python.programmable',
+        );
+      }
+    }
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Executar simula\u00e7\u00e3o LasecSimul?'),
+        content: Text(containsPython
+            ? '\u201c${package.name}\u201d iniciar\u00e1 uma inst\u00e2ncia isolada do Core instalado e executar\u00e1 o modelo deste pacote, que cont\u00e9m um componente Python. Continue somente se confiar na origem do dashboard e no c\u00f3digo associado.'
+            : '\u201c${package.name}\u201d iniciar\u00e1 uma inst\u00e2ncia isolada do Core instalado e executar\u00e1 o modelo deste pacote. Continue somente se confiar na origem do dashboard.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Executar'),
+          ),
+        ],
+      ),
+    );
+    return approved == true && mounted;
+  }
+
+  Future<void> _openDashboard(
+    String activityId,
+    String slideId,
+    DashboardActivity activity,
+    DashboardPackage package,
+  ) async {
+    DashboardRuntimeBridgeSession? session;
+    try {
+      if (package.mode == 'lasecsimul-core') {
+        if (!await _confirmDashboardExecution(package)) return;
+        final factory =
+            widget.dashboardBridgeFactory ?? DashboardCoreProvider.create;
+        session = await factory(
+          activityId: activityId,
+          slideId: slideId,
+          activity: activity,
+          package: package,
+        );
+        if (session == null) {
+          throw StateError(
+              'O Core instalado do LasecSimul não está disponível.');
+        }
+      }
+      if (!mounted) {
+        await session?.close();
+        return;
+      }
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => Dialog.fullscreen(
+          child: DashboardRuntimeView(
+            package: package,
+            sessionId: session?.sessionId,
+            fullScreen: activity.displayMode == 'fullscreen',
+            onRequest: session?.handle,
+            onExit: () => Navigator.of(dialogContext).pop(),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Não foi possível iniciar o dashboard: $error')),
+        );
+      }
+    } finally {
+      try {
+        await session?.close();
+      } catch (_) {
+        // Closing the viewer must not keep the presentation route open.
+      }
+    }
+  }
+
+  Future<void> _requestPublicDashboardCommand(
+      DashboardPresentationCommand command) async {
+    final send = widget.onDashboardCommand;
+    if (send == null) return;
+    final reference = _dashboardReference(command.slideId);
+    if (reference == null || reference.activityId != command.activityId) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'O Dashboard associado a este slide est\u00e1 inv\u00e1lido.'),
+        ));
+      }
+      return;
+    }
+    if (command.action == 'start' &&
+        !await _confirmDashboardExecution(reference.package)) {
+      return;
+    }
+    try {
+      await send(command);
+      if (!mounted) return;
+      setState(() {
+        if (command.action == 'start') _remoteDashboardRunning = true;
+        if (command.action == 'stop') _remoteDashboardRunning = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'N\u00e3o foi poss\u00edvel controlar o Dashboard na tela p\u00fablica: $error'),
+      ));
+    }
+  }
+
+  void _onDashboardExecutionRequested(
+    String activityId,
+    String slideId,
+    DashboardActivity activity,
+    DashboardPackage package,
+  ) {
+    if (_paired && _showPresenter && widget.onDashboardCommand != null) {
+      unawaited(_requestPublicDashboardCommand(DashboardPresentationCommand(
+        action: 'start',
+        activityId: activityId,
+        slideId: slideId,
+      )));
+    } else {
+      unawaited(_openDashboard(activityId, slideId, activity, package));
+    }
+  }
+
+  bool _dashboardControlAllowed(DashboardPackage package, String control) {
+    final bindings = package.manifest['bindings'];
+    if (bindings is! Map) return false;
+    final capabilities = bindings['capabilities'];
+    return capabilities is List && capabilities.contains(control);
+  }
+
+  Widget? _presenterDashboardControls() {
+    if (!_paired || !_showPresenter || widget.onDashboardCommand == null) {
+      return null;
+    }
+    final reference = _dashboardReference(_slide.id);
+    if (reference == null) return null;
+    final package = reference.package;
+    Widget commandButton(String action, String tooltip, IconData icon) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: () => unawaited(_requestPublicDashboardCommand(
+            DashboardPresentationCommand(
+              action: action,
+              activityId: reference.activityId,
+              slideId: _slide.id,
+            ),
+          )),
+          icon: Icon(icon),
+          visualDensity: VisualDensity.compact,
+        );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _remoteDashboardRunning
+              ? 'Dashboard na tela p\u00fablica'
+              : 'Dashboard parado',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        if (!_remoteDashboardRunning)
+          commandButton('start', 'Executar Dashboard na tela p\u00fablica',
+              Icons.play_arrow),
+        if (_remoteDashboardRunning &&
+            _dashboardControlAllowed(package, 'resume'))
+          commandButton(
+              'resume', 'Retomar Dashboard', Icons.play_circle_outline),
+        if (_remoteDashboardRunning &&
+            _dashboardControlAllowed(package, 'pause'))
+          commandButton('pause', 'Pausar Dashboard', Icons.pause),
+        if (_remoteDashboardRunning &&
+            _dashboardControlAllowed(package, 'reset'))
+          commandButton('reset', 'Resetar Dashboard', Icons.restart_alt),
+        if (_remoteDashboardRunning &&
+            _dashboardControlAllowed(package, 'step'))
+          commandButton(
+              'step', 'AvanÃ§ar um passo no Dashboard', Icons.skip_next),
+        if (_remoteDashboardRunning)
+          commandButton('stop', 'Parar Dashboard', Icons.stop),
+      ],
+    );
+  }
+
   Widget _canvas(PresentationSlide slide, {bool complete = false}) => FittedBox(
         fit: BoxFit.contain,
         child: DocumentCanvas(
@@ -233,10 +662,35 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
           clickTimes: complete
               ? List<double>.filled(_clickCount(slide), 0)
               : List<double>.of(_clicks),
+          pythonCodeOverrides: _pythonCodeOverrides,
+          onPythonActivityChanged: (activityId, slideId, code) {
+            setState(() => _pythonCodeOverrides[activityId] = code);
+            widget.onPythonActivityChanged?.call(activityId, slideId, code);
+          },
+          onDashboardExecutionRequested: _paired && !_showPresenter
+              ? null
+              : _onDashboardExecutionRequested,
+          dashboardCoreAvailable: _dashboardCoreAvailable,
+          dashboardRuntimeAvailable: _dashboardRuntimeAvailable,
         ),
       );
 
   Widget _transitionCanvas() {
+    final audiencePackage =
+        _paired && !_showPresenter && _audienceDashboardSlideId == _slide.id
+            ? _audienceDashboardPackage
+            : null;
+    if (audiencePackage != null) {
+      return DashboardRuntimeView(
+        key: ValueKey(
+            'audience-dashboard-${_slide.id}-${audiencePackage.packageId}'),
+        package: audiencePackage,
+        sessionId: _audienceDashboardSession?.sessionId,
+        onRequest: _audienceDashboardSession?.handle,
+        presentationMode: true,
+        onControllerAvailable: widget.dashboardControllerAvailable,
+      );
+    }
     final type = _slide.source.transitionType;
     final duration = type == 'none'
         ? Duration.zero
@@ -254,7 +708,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         'wipe' => SizeTransition(
             sizeFactor: animation,
             axis: Axis.horizontal,
-            axisAlignment: -1,
+            alignment: Alignment.centerLeft,
             child: child,
           ),
         _ => FadeTransition(opacity: animation, child: child),
@@ -338,6 +792,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
             ? _session.togglePresenterDisplay
             : () => setState(() => _presenter = false),
         onExit: _exit,
+        dashboardControls: _presenterDashboardControls(),
       );
     }
     return KeyboardListener(

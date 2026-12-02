@@ -4,12 +4,14 @@ import '../infrastructure/project_codec.dart';
 import '../infrastructure/presentation_package.dart';
 import '../infrastructure/pptx_document_writer.dart';
 import '../infrastructure/pptx_output_validator.dart';
+import '../infrastructure/dashboard_package.dart';
 import '../domain/presentation_document.dart';
 import '../../parsers/pptx_parser.dart';
 import '../../render/ooxml_geometry.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:math' as math;
+import 'package:crypto/crypto.dart';
 
 /// Provider-neutral catalog. Both schemas and execution use stable tool names.
 class PresentationTools {
@@ -31,6 +33,14 @@ class PresentationTools {
       : _originalPptx = originalPptx;
 
   static const _inputs = <String, Map<String, String>>{
+    'activity.upsert': {
+      'slideId': 'string',
+      'type': 'string',
+      'schemaVersion': 'integer',
+      'data': 'object',
+    },
+    'activity.remove': {'activityId': 'string'},
+    'dashboard.import': {'slideId': 'string', 'base64': 'string'},
     'quiz.insert': {'marker': 'string', 'index': 'integer'},
     'quiz.configure': {'slideId': 'string', 'marker': 'string'},
     'quiz.importXml': {'xml': 'string', 'index': 'integer'},
@@ -408,6 +418,11 @@ class PresentationTools {
   };
 
   static const _optionalInputs = <String, Map<String, String>>{
+    'activity.upsert': {'activityId': 'string'},
+    'dashboard.import': {
+      'displayMode': 'string',
+      'replaceActivityId': 'string',
+    },
     'quiz.importXml': {'layout': 'string'},
     'text.create': {'description': 'string'},
     'connector.create': {
@@ -480,7 +495,9 @@ class PresentationTools {
                             'type': 'array',
                             'items': {'type': 'string'}
                           }
-                        : {'type': p.value},
+                        : p.value == 'object'
+                            ? {'type': 'object'}
+                            : {'type': p.value},
                   for (final p in (_optionalInputs[entry.key] ?? {}).entries)
                     p.key: {'type': p.value},
                 },
@@ -532,6 +549,27 @@ class PresentationTools {
     try {
       _validate(name, input);
       switch (name) {
+        case 'dashboard.import':
+          final packageBytes = base64Decode(input['base64'] as String);
+          final package = DashboardPackage.decode(packageBytes);
+          final slideId = input['slideId'] as String;
+          final displayMode = input['displayMode'] ?? 'inline';
+          bus.execute(
+              PresentationCommand('dashboard.import', {
+                'slideId': slideId,
+                'packageBytes': packageBytes,
+                'displayMode': displayMode,
+                if (input['replaceActivityId'] is String)
+                  'replaceActivityId': input['replaceActivityId'],
+              }),
+              origin: origin);
+          return {
+            'ok': true,
+            'activityId': input['replaceActivityId'] ??
+                bus.document.metadata.activities.last.id,
+            'packageId': package.packageId,
+            'sha256': sha256.convert(packageBytes).toString(),
+          };
         case 'quiz.importXml':
           final layout = input['layout'] ?? 'singleQuiz';
           if (layout != 'singleQuiz' && layout != 'questionSlides') {
@@ -913,6 +951,7 @@ class PresentationTools {
         'integer' => v is int,
         'boolean' => v is bool,
         'string[]' => v is List && v.every((item) => item is String),
+        'object' => v is Map,
         _ => false,
       };
       if (!valid) {

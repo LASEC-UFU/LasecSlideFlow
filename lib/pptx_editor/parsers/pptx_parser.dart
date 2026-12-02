@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:xml/xml.dart';
 
 import '../models/pptx_models.dart';
 import 'chart_parser.dart';
 import 'ooxml_helpers.dart';
+import '../presentation/infrastructure/pptx_metadata_part.dart';
+import '../presentation/infrastructure/dashboard_package.dart';
 
 /// Transformação de um elemento (EMU).
 typedef _Xfrm = ({
@@ -253,6 +256,170 @@ class PptxParser {
     _defaultTextStyle = presRoot.child('defaultTextStyle');
 
     final presRels = _rels(presentationPath);
+    PptxMetadataPart? metadataPart;
+    String? metadataError;
+    final lazecResources = <String, Uint8List>{};
+    final presentationDirectory = presentationPath.contains('/')
+        ? presentationPath.substring(0, presentationPath.lastIndexOf('/'))
+        : '';
+    final presentationName = presentationPath.contains('/')
+        ? presentationPath.substring(presentationPath.lastIndexOf('/') + 1)
+        : presentationPath;
+    final presentationRelsPath = presentationDirectory.isEmpty
+        ? '_rels/$presentationName.rels'
+        : '$presentationDirectory/_rels/$presentationName.rels';
+    final presentationRelsXml = _parseXml(presentationRelsPath);
+    if (presentationRelsXml != null) {
+      final customXmlRelations = presentationRelsXml.rootElement.children
+          .whereType<XmlElement>()
+          .where((element) =>
+              element.name.local == 'Relationship' &&
+              element.getAttribute('Type') ==
+                  PptxMetadataPart.customXmlRelationshipType);
+      for (final relation in customXmlRelations) {
+        final target = relation.getAttribute('Target');
+        if (target == null || target.isEmpty) continue;
+        final customXmlPath = target.startsWith('/')
+            ? target.substring(1)
+            : _resolveRelative(presentationDirectory, target);
+        final bytes = _files[customXmlPath];
+        if (bytes == null) continue;
+        XmlElement root;
+        try {
+          root = XmlDocument.parse(utf8.decode(bytes)).rootElement;
+        } catch (_) {
+          // A malformed unrelated customer-data part belongs to its producer.
+          continue;
+        }
+        if (root.name.namespaceUri == PptxMetadataPart.metadataNamespace &&
+            root.name.local == PptxMetadataPart.customXmlMetadataRoot) {
+          try {
+            if (metadataPart != null) {
+              throw const FormatException(
+                  'Duplicate Lazec metadata custom XML parts.');
+            }
+            metadataPart = PptxMetadataPart.decodeCustomXml(
+                Uint8List.fromList(bytes));
+          } catch (e) {
+            metadataError = 'Parte custom XML Lazec invÃ¡lida.';
+            _warnings.add('Falha ao validar $customXmlPath ($e).');
+          }
+        } else if (root.name.namespaceUri ==
+                PptxMetadataPart.dashboardNamespace &&
+            root.name.local == PptxMetadataPart.customXmlDashboardRoot) {
+          try {
+            final (packageId, hash, packageBytes) =
+                PptxMetadataPart.decodeDashboardCustomXml(
+                    Uint8List.fromList(bytes));
+            if (sha256.convert(packageBytes).toString() != hash ||
+                DashboardPackage.decode(packageBytes).packageId != packageId) {
+              throw const FormatException(
+                  'Dashboard custom XML identity or hash is invalid.');
+            }
+            if (lazecResources.containsKey(hash)) {
+              throw const FormatException(
+                  'Duplicate dashboard package custom XML parts.');
+            }
+            lazecResources[hash] = packageBytes;
+          } catch (e) {
+            metadataError = 'Parte custom XML Lazec invÃ¡lida.';
+            _warnings.add('Falha ao validar $customXmlPath ($e).');
+          }
+        }
+      }
+    }
+    final metadataTarget = presentationRelsXml == null
+        ? null
+        : PptxMetadataPart.relationshipTarget(presentationRelsXml);
+    if (metadataTarget != null && metadataPart == null) {
+      final metadataPath = metadataTarget.startsWith('/')
+          ? metadataTarget.substring(1)
+          : _resolveRelative(presentationDirectory, metadataTarget);
+      final metadataBytes = _files[metadataPath];
+      if (metadataBytes != null) {
+        try {
+          metadataPart = PptxMetadataPart.decode(metadataBytes);
+        } catch (e) {
+          metadataError = 'Parte de metadata Lazec inválida.';
+          _warnings
+              .add('Metadata Lazec invÃ¡lida; IDs nativos serÃ£o usados ($e).');
+        }
+        final metadataRelsPath = _relationshipPartPath(metadataPath);
+        final metadataRels = _parseXml(metadataRelsPath);
+        if (metadataRels != null) {
+          for (final relation in metadataRels.rootElement.children
+              .whereType<XmlElement>()
+              .where((element) =>
+                  element.name.local == 'Relationship' &&
+                  element.getAttribute('Type') ==
+                      PptxMetadataPart.dashboardRelationshipType)) {
+            final target = relation.getAttribute('Target');
+            if (target == null || target.isEmpty) {
+              metadataError = 'Relationship de dashboard sem destino.';
+              continue;
+            }
+            final resourceDirectory = metadataPath.contains('/')
+                ? metadataPath.substring(0, metadataPath.lastIndexOf('/'))
+                : '';
+            final resourcePath = target.startsWith('/')
+                ? target.substring(1)
+                : _resolveRelative(resourceDirectory, target);
+            final fileName =
+                resourcePath.substring(resourcePath.lastIndexOf('/') + 1);
+            final hash = fileName.endsWith(PptxMetadataPart.dashboardPartSuffix)
+                ? fileName.substring(
+                    0,
+                    fileName.length -
+                        PptxMetadataPart.dashboardPartSuffix.length,
+                  )
+                : '';
+            final bytes = _files[resourcePath];
+            if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) || bytes == null) {
+              metadataError = 'Parte de dashboard invÃ¡lida ou ausente.';
+              _warnings.add('Parte de dashboard invÃ¡lida: $resourcePath.');
+              continue;
+            }
+            if (sha256.convert(bytes).toString() != hash) {
+              metadataError = 'Hash da parte de dashboard invÃ¡lido.';
+              _warnings.add('Hash incorreto para o dashboard $hash.');
+              continue;
+            }
+            try {
+              DashboardPackage.decode(bytes);
+              lazecResources[hash] = bytes;
+            } catch (e) {
+              metadataError = 'Pacote de dashboard invÃ¡lido.';
+              _warnings.add('Pacote de dashboard invÃ¡lido ($hash): $e.');
+            }
+          }
+        }
+      } else {
+        metadataError = 'Parte de metadata Lazec ausente.';
+        _warnings.add('Parte de metadata Lazec ausente: $metadataPath.');
+      }
+    }
+    if (metadataPart != null) {
+      for (final activity in metadataPart.store.activities
+          .where((item) => item.type == 'dashboard')) {
+        final hash = activity.data['sha256'];
+        final packageId = activity.data['packageId'];
+        final bytes = hash is String ? lazecResources[hash] : null;
+        if (bytes == null || packageId is! String) {
+          metadataError = 'Atividade de dashboard sem pacote relacionado.';
+          _warnings
+              .add('Atividade ${activity.id}: pacote de dashboard ausente.');
+          continue;
+        }
+        try {
+          if (DashboardPackage.decode(bytes).packageId != packageId) {
+            metadataError = 'ID do pacote diverge da atividade.';
+            _warnings.add('Atividade ${activity.id}: packageId divergente.');
+          }
+        } catch (_) {
+          metadataError = 'Atividade de dashboard invÃ¡lida.';
+        }
+      }
+    }
     // O tema "da apresentação" é o do primeiro master.
     final firstMaster = presRels.values.firstWhere(
       (v) => v.contains('slideMaster'),
@@ -309,7 +476,13 @@ class PptxParser {
       }
       try {
         final slide = _parseSlide(i, slidePath);
-        if (slide != null) slides.add(slide);
+        if (slide != null) {
+          final nativeId = int.tryParse(slideIds[i].attr('id') ?? '');
+          final persistentId = nativeId == null
+              ? null
+              : metadataPart?.slideIds[nativeId] ?? 'pptx-$nativeId';
+          slides.add(slide.copyWith(persistentId: persistentId));
+        }
       } catch (e) {
         _warnings.add('Slide ${i + 1}: falha ao interpretar ($e).');
       }
@@ -321,7 +494,22 @@ class PptxParser {
       slideHeightEmu: slideHeightEmu,
       theme: _theme,
       embeddedFonts: embeddedFonts,
+      lazecMetadata: metadataPart?.toJson(),
+      lazecMetadataError: metadataError,
+      lazecResources: Map.unmodifiable(lazecResources),
     );
+  }
+
+  String _relationshipPartPath(String partPath) {
+    final directory = partPath.contains('/')
+        ? partPath.substring(0, partPath.lastIndexOf('/'))
+        : '';
+    final name = partPath.contains('/')
+        ? partPath.substring(partPath.lastIndexOf('/') + 1)
+        : partPath;
+    return directory.isEmpty
+        ? '_rels/$name.rels'
+        : '$directory/_rels/$name.rels';
   }
 
   // ── Tema ──────────────────────────────────────────────────────────────────

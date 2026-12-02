@@ -1,11 +1,27 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:crypto/crypto.dart';
 
 import '../models/pptx_models.dart';
-import '../platform/browser_runtime.dart' as browser;
+import '../platform/python_runtime.dart' as python_runtime;
+import '../presentation/domain/interactive_activity.dart';
+import '../presentation/domain/dashboard_activity.dart';
+import '../presentation/domain/python_activity.dart';
+import '../presentation/domain/python_runtime.dart';
+import '../presentation/infrastructure/dashboard_package.dart';
 import '../render/element_views.dart';
+
+typedef PythonActivityCodeChanged = void Function(
+    String activityId, String slideId, String code);
+typedef DashboardExecutionRequested = void Function(
+  String activityId,
+  String slideId,
+  DashboardActivity activity,
+  DashboardPackage package,
+);
 
 /// Renderiza um único slide como widget Flutter.
 class SlideRenderer extends StatelessWidget {
@@ -19,6 +35,13 @@ class SlideRenderer extends StatelessWidget {
   final int animStep;
   final bool drawBackground;
   final bool interpretCommands;
+  final bool renderPythonActivities;
+  final bool renderDashboardActivities;
+  final PythonActivityCodeChanged? onPythonActivityChanged;
+  final Map<String, String> pythonCodeOverrides;
+  final DashboardExecutionRequested? onDashboardExecutionRequested;
+  final bool dashboardCoreAvailable;
+  final bool dashboardRuntimeAvailable;
 
   const SlideRenderer({
     super.key,
@@ -28,6 +51,13 @@ class SlideRenderer extends StatelessWidget {
     this.animStep = 0,
     this.drawBackground = true,
     this.interpretCommands = true,
+    this.renderPythonActivities = true,
+    this.renderDashboardActivities = true,
+    this.onPythonActivityChanged,
+    this.pythonCodeOverrides = const {},
+    this.onDashboardExecutionRequested,
+    this.dashboardCoreAvailable = false,
+    this.dashboardRuntimeAvailable = false,
   });
 
   @override
@@ -66,6 +96,14 @@ class SlideRenderer extends StatelessWidget {
     final overlays = interpretCommands
         ? _buildCommandOverlays(sorted)
         : <_CommandOverlaySpec>[];
+    if (interpretCommands &&
+        (renderPythonActivities || renderDashboardActivities)) {
+      overlays.addAll(_buildActivityOverlays(
+        pres,
+        renderPython: renderPythonActivities,
+        renderDashboard: renderDashboardActivities,
+      ));
+    }
     final hiddenElementKeys =
         overlays.expand((overlay) => overlay.hiddenElementKeys).toSet();
     final renderables = <_RenderableEntry>[];
@@ -83,6 +121,140 @@ class SlideRenderer extends StatelessWidget {
     );
     renderables.sort((a, b) => a.zOrder.compareTo(b.zOrder));
     return renderables;
+  }
+
+  List<_CommandOverlaySpec> _buildActivityOverlays(
+    PresentationData pres, {
+    required bool renderPython,
+    required bool renderDashboard,
+  }) {
+    final slideId = slide.persistentId;
+    final rawStore = pres.lazecMetadata?['metadataStore'];
+    if (slideId == null || rawStore is! Map) return const [];
+    final rawActivities = rawStore['activities'];
+    if (rawActivities is! List) return const [];
+    final activities = <_SlideActivityOverlayData>[];
+    for (final raw in rawActivities.whereType<Map>()) {
+      final id = raw['id'];
+      final activitySlideId = raw['slideId'];
+      final data = raw['data'];
+      if (id is! String || activitySlideId != slideId || data is! Map) {
+        continue;
+      }
+      try {
+        final generic = InteractiveActivity(
+          id: id,
+          slideId: slideId,
+          type: raw['type'] as String,
+          schemaVersion: raw['schemaVersion'] as int,
+          data: Map<String, Object?>.from(data),
+        );
+        if (generic.type == 'python' && renderPython) {
+          activities.add(_SlideActivityOverlayData.python(
+            generic,
+            PythonActivity.fromActivity(generic),
+          ));
+        } else if (generic.type == 'dashboard' && renderDashboard) {
+          activities.add(_SlideActivityOverlayData.dashboard(
+            generic,
+            DashboardActivity.fromActivity(generic),
+            pres.lazecResources[generic.data['sha256']],
+          ));
+        }
+      } catch (_) {
+        // Invalid and future schemas remain stored but are not run/rendered.
+      }
+    }
+    if (activities.isEmpty) return const [];
+
+    final width = pres.slideWidthEmu;
+    final height = pres.slideHeightEmu;
+    final rowHeight = height / activities.length;
+    return [
+      for (var index = 0; index < activities.length; index++)
+        _activityOverlay(
+          activities[index],
+          width: width,
+          top: rowHeight * index,
+          height: rowHeight,
+          zOrder: 100000.0 + index,
+          onChanged: onPythonActivityChanged,
+          codeOverride: pythonCodeOverrides[activities[index].id],
+          onDashboardRun: onDashboardExecutionRequested,
+          dashboardCoreAvailable: dashboardCoreAvailable,
+          dashboardRuntimeAvailable: dashboardRuntimeAvailable,
+        ),
+    ];
+  }
+
+  _CommandOverlaySpec _activityOverlay(
+    _SlideActivityOverlayData item, {
+    required double width,
+    required double top,
+    required double height,
+    required double zOrder,
+    required PythonActivityCodeChanged? onChanged,
+    required String? codeOverride,
+    required DashboardExecutionRequested? onDashboardRun,
+    required bool dashboardCoreAvailable,
+    required bool dashboardRuntimeAvailable,
+  }) {
+    final root = _OverlayBounds(
+      xEmu: 0,
+      yEmu: top,
+      cxEmu: width,
+      cyEmu: height,
+    );
+    if (item.dashboard != null) {
+      return _CommandOverlaySpec(
+        command: _AltCommand.dashboardActivity,
+        shapeId: 0,
+        zOrder: zOrder,
+        bounds: root,
+        semanticsLabel: 'Dashboard Interactive',
+        hiddenElementKeys: const {},
+        activityId: item.id,
+        activitySlideId: item.slideId,
+        dashboardActivity: item.dashboard,
+        dashboardPackageBytes: item.packageBytes,
+        onDashboardExecutionRequested: onDashboardRun,
+        dashboardCoreAvailable: dashboardCoreAvailable,
+        dashboardRuntimeAvailable: dashboardRuntimeAvailable,
+      );
+    }
+    final code = _OverlayBounds(
+      xEmu: 0,
+      yEmu: top,
+      cxEmu: width / 2,
+      cyEmu: height,
+    );
+    final output = _OverlayBounds(
+      xEmu: width / 2,
+      yEmu: top,
+      cxEmu: width / 2,
+      cyEmu: height,
+    );
+    return _CommandOverlaySpec(
+      command: _AltCommand.pyodideWorkspace,
+      shapeId: 0,
+      zOrder: zOrder,
+      bounds: root,
+      semanticsLabel: 'Python Interactive',
+      hiddenElementKeys: const {},
+      activityId: item.id,
+      activitySlideId: item.slideId,
+      onPythonActivityChanged: onChanged,
+      readOnly: onChanged == null,
+      pyodideLayout: _PyodideLayoutSpec(
+        groupBounds: root,
+        codeBounds: code,
+        runBounds: null,
+        answerBounds: output,
+        initialCode: codeOverride ?? item.activity!.code,
+        initialOutput: '',
+        runLabel: 'Executar',
+      ),
+    );
   }
 
   List<_CommandOverlaySpec> _buildCommandOverlays(List<SlideElement> sorted) {
@@ -571,7 +743,9 @@ class SlideRenderer extends StatelessWidget {
       width: width,
       height: height,
       child: AnimatedOpacity(
-        opacity: visibleIds == null || visibleIds!.contains(spec.shapeId)
+        opacity: spec.activityId != null ||
+                visibleIds == null ||
+                visibleIds!.contains(spec.shapeId)
             ? 1.0
             : 0.0,
         duration: const Duration(milliseconds: 400),
@@ -582,10 +756,27 @@ class SlideRenderer extends StatelessWidget {
   }
 
   Widget _buildCommandContent(_CommandOverlaySpec spec) {
+    if (spec.command == _AltCommand.dashboardActivity) {
+      return _DashboardPreviewOverlay(
+        activityId: spec.activityId!,
+        slideId: spec.activitySlideId!,
+        activity: spec.dashboardActivity!,
+        packageBytes: spec.dashboardPackageBytes,
+        onRun: spec.onDashboardExecutionRequested,
+        dashboardCoreAvailable: spec.dashboardCoreAvailable,
+        dashboardRuntimeAvailable: spec.dashboardRuntimeAvailable,
+      );
+    }
     if (spec.command == _AltCommand.pyodideWorkspace) {
       final layout = spec.pyodideLayout;
       if (layout == null) return const SizedBox.shrink();
-      return _PyodideCommandOverlay(layout: layout);
+      return _PyodideCommandOverlay(
+        layout: layout,
+        activityId: spec.activityId,
+        slideId: spec.activitySlideId,
+        onCodeChanged: spec.onPythonActivityChanged,
+        readOnly: spec.readOnly,
+      );
     }
 
     final spans = spec.command == _AltCommand.arduino
@@ -690,6 +881,40 @@ enum _AltCommand {
   pyodideCode,
   pyodideRun,
   pyodideAnswer,
+  dashboardActivity,
+}
+
+class _SlideActivityOverlayData {
+  final String id;
+  final String slideId;
+  final PythonActivity? activity;
+  final DashboardActivity? dashboard;
+  final Uint8List? packageBytes;
+
+  const _SlideActivityOverlayData._({
+    required this.id,
+    required this.slideId,
+    this.activity,
+    this.dashboard,
+    this.packageBytes,
+  });
+
+  factory _SlideActivityOverlayData.python(
+          InteractiveActivity generic, PythonActivity activity) =>
+      _SlideActivityOverlayData._(
+          id: generic.id, slideId: generic.slideId, activity: activity);
+
+  factory _SlideActivityOverlayData.dashboard(
+    InteractiveActivity generic,
+    DashboardActivity dashboard,
+    Uint8List? packageBytes,
+  ) =>
+      _SlideActivityOverlayData._(
+        id: generic.id,
+        slideId: generic.slideId,
+        dashboard: dashboard,
+        packageBytes: packageBytes,
+      );
 }
 
 sealed class _RenderableEntry {
@@ -719,6 +944,15 @@ class _CommandOverlaySpec {
   final String semanticsLabel;
   final Set<String> hiddenElementKeys;
   final _PyodideLayoutSpec? pyodideLayout;
+  final String? activityId;
+  final String? activitySlideId;
+  final PythonActivityCodeChanged? onPythonActivityChanged;
+  final bool readOnly;
+  final DashboardActivity? dashboardActivity;
+  final Uint8List? dashboardPackageBytes;
+  final DashboardExecutionRequested? onDashboardExecutionRequested;
+  final bool dashboardCoreAvailable;
+  final bool dashboardRuntimeAvailable;
 
   const _CommandOverlaySpec({
     required this.command,
@@ -729,6 +963,15 @@ class _CommandOverlaySpec {
     required this.semanticsLabel,
     required this.hiddenElementKeys,
     this.pyodideLayout,
+    this.activityId,
+    this.activitySlideId,
+    this.onPythonActivityChanged,
+    this.readOnly = false,
+    this.dashboardActivity,
+    this.dashboardPackageBytes,
+    this.onDashboardExecutionRequested,
+    this.dashboardCoreAvailable = false,
+    this.dashboardRuntimeAvailable = false,
   });
 }
 
@@ -766,10 +1009,120 @@ class _OverlayBounds {
   });
 }
 
+class _DashboardPreviewOverlay extends StatelessWidget {
+  final String activityId;
+  final String slideId;
+  final DashboardActivity activity;
+  final Uint8List? packageBytes;
+  final DashboardExecutionRequested? onRun;
+  final bool dashboardCoreAvailable;
+  final bool dashboardRuntimeAvailable;
+
+  const _DashboardPreviewOverlay({
+    required this.activityId,
+    required this.slideId,
+    required this.activity,
+    required this.packageBytes,
+    required this.onRun,
+    required this.dashboardCoreAvailable,
+    required this.dashboardRuntimeAvailable,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    DashboardPackage? package;
+    String? error;
+    try {
+      final bytes = packageBytes;
+      if (bytes == null ||
+          sha256.convert(bytes).toString() != activity.sha256) {
+        throw const FormatException(
+            'Recurso do dashboard ausente ou inválido.');
+      }
+      package = DashboardPackage.decode(bytes);
+      if (package.packageId != activity.packageId) {
+        throw const FormatException('Identidade do pacote não confere.');
+      }
+    } catch (exception) {
+      error = exception.toString();
+    }
+    final canRun = package != null &&
+        onRun != null &&
+        dashboardRuntimeAvailable &&
+        (package.mode == 'offline-interactive' ||
+            package.mode == 'lasecsimul-core' && dashboardCoreAvailable);
+    return Container(
+      margin: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101820),
+        border: Border.all(color: const Color(0xFF334553)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Expanded(
+            child: package == null
+                ? Center(
+                    child: Text(error ?? 'Dashboard inválido.',
+                        style: const TextStyle(color: Colors.white70)))
+                : Image.memory(
+                    package.preview!,
+                    fit: BoxFit.contain,
+                    width: double.infinity,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Text('Prévia indisponível.',
+                          style: TextStyle(color: Colors.white70)),
+                    ),
+                  ),
+          ),
+          ListTile(
+            dense: true,
+            title: Text(package?.name ?? 'Dashboard',
+                style: const TextStyle(color: Colors.white)),
+            subtitle: Text(
+              canRun
+                  ? 'Pronto para executar no LasecSimul Core'
+                  : package?.mode == 'preview-only'
+                      ? 'Somente visualização'
+                      : package?.mode == 'lasecsimul-core' &&
+                              !dashboardCoreAvailable
+                          ? 'Runtime LasecSimul não encontrado'
+                          : onRun == null
+                              ? 'Abra este slide no player para executar'
+                              : !dashboardRuntimeAvailable
+                                  ? 'WebView2 não disponível; a prévia continua funcionando'
+                                  : 'Provedor local do LasecSimul indisponível',
+              style: const TextStyle(color: Colors.white60),
+            ),
+            trailing: FilledButton.icon(
+              onPressed: canRun
+                  ? () => onRun!(activityId, slideId, activity, package!)
+                  : null,
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Executar'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PyodideCommandOverlay extends StatefulWidget {
   final _PyodideLayoutSpec layout;
+  final String? activityId;
+  final String? slideId;
+  final PythonActivityCodeChanged? onCodeChanged;
+  final bool readOnly;
 
-  const _PyodideCommandOverlay({required this.layout});
+  const _PyodideCommandOverlay({
+    required this.layout,
+    this.activityId,
+    this.slideId,
+    this.onCodeChanged,
+    this.readOnly = false,
+  });
 
   @override
   State<_PyodideCommandOverlay> createState() => _PyodideCommandOverlayState();
@@ -785,6 +1138,8 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
   late final TransformationController _zoomCtrl;
   late final OverlayPortalController _editorFsCtrl;
   late final OverlayPortalController _outputFsCtrl;
+  late final PythonRuntime _pythonRuntime;
+  Timer? _persistDebounce;
 
   String _textOutput = '';
   List<String> _plotImages = [];
@@ -793,6 +1148,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
   bool _running = false;
   bool _hasError = false;
   double _codeFontSize = _defaultCodeFontSize;
+  String? _approvedCode;
 
   @override
   void initState() {
@@ -804,12 +1160,26 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     _zoomCtrl = TransformationController();
     _editorFsCtrl = OverlayPortalController();
     _outputFsCtrl = OverlayPortalController();
+    _pythonRuntime = python_runtime.createPythonRuntime();
+    _codeController.addListener(_onCodeChanged);
     _textOutput = widget.layout.initialOutput;
     _prepareRuntime();
   }
 
+  void _onCodeChanged() {
+    final callback = widget.onCodeChanged;
+    final activityId = widget.activityId;
+    final slideId = widget.slideId;
+    if (callback == null || activityId == null || slideId == null) return;
+    _persistDebounce?.cancel();
+    final code = _codeController.text;
+    _persistDebounce = Timer(const Duration(milliseconds: 500), () {
+      callback(activityId, slideId, code);
+    });
+  }
+
   Future<void> _prepareRuntime() async {
-    final ready = await browser.ensurePyodideReady();
+    final ready = await _pythonRuntime.initialize();
     if (!mounted) return;
     setState(() {
       _runtimeReady = ready;
@@ -822,15 +1192,54 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
 
   Future<void> _runCode() async {
     if (_running) return;
+    final code = _codeController.text;
+    if (_approvedCode != code) {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Executar código Python?'),
+          content: const Text(
+            'Esta apresentação contém código executável. Execute somente se '
+            'confiar na origem. Alterar o código pedirá uma nova confirmação.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Executar'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || approved != true) return;
+      _approvedCode = code;
+    }
     setState(() {
       _running = true;
       _hasError = false;
       _plotImages = [];
       _textOutput = '';
     });
-    final result = await browser.runPythonCode(_codeController.text);
+    late final PythonExecutionResult result;
+    try {
+      result = await _pythonRuntime.execute(
+        PythonExecutionRequest.userRequested(code: code),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _parseResult('Erro ao executar Python: $error');
+      return;
+    }
     if (!mounted) return;
-    _parseResult(result);
+    final text = [result.stdout, result.stderr]
+        .where((value) => value.isNotEmpty)
+        .join('\n');
+    final plots = result.pngOutputs.map(base64Encode).toList();
+    _parseResult(
+        plots.isEmpty ? text : '$text\n__PLOT_DATA__\n${plots.join('|||')}');
   }
 
   void _parseResult(String raw) {
@@ -862,6 +1271,9 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     _codeController.dispose();
     _outputScrollController.dispose();
     _zoomCtrl.dispose();
+    _persistDebounce?.cancel();
+    _codeController.removeListener(_onCodeChanged);
+    unawaited(_pythonRuntime.dispose());
     super.dispose();
   }
 
@@ -983,6 +1395,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
                     color: const Color(0xFF1E1E1E),
                     child: TextField(
                       controller: _codeController,
+                      readOnly: widget.readOnly,
                       keyboardType: TextInputType.multiline,
                       textInputAction: TextInputAction.newline,
                       expands: true,

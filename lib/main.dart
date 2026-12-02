@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,13 @@ import 'pptx_editor/presentation/ui/public_presentation_app.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (arguments.isNotEmpty && arguments.first == 'multi_window') {
+    // Initialize Dart plugins in this engine as well as native plugins from
+    // the desktop_multi_window window-created callback.
+    DartPluginRegistrant.ensureInitialized();
+    // Let native registration finish before this engine invokes plugins.
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+  }
   final embeddedHost = await buildEmbeddedQuizHost(arguments);
   if (embeddedHost != null) {
     runApp(embeddedHost);

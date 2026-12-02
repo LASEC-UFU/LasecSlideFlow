@@ -25,6 +25,9 @@ Object? encodeNative(Object? value) {
     PresentationData() => {
         'type': 'PresentationData',
         'slides': value.slides,
+        'lazecMetadata': value.lazecMetadata,
+        'lazecMetadataError': value.lazecMetadataError,
+        'lazecResources': value.lazecResources,
         'slideWidthEmu': value.slideWidthEmu,
         'slideHeightEmu': value.slideHeightEmu,
         'theme': value.theme,
@@ -48,6 +51,7 @@ Object? encodeNative(Object? value) {
     SlideData() => {
         'type': 'SlideData',
         'index': value.index,
+        'persistentId': value.persistentId,
         'elements': value.elements,
         'background': value.background,
         'animSteps': value.animSteps,
@@ -460,6 +464,12 @@ String? _s(Object? v) => v as String?;
 Color? _c(Object? v) => v == null ? null : Color(v as int);
 Uint8List? _bytes(Object? v) =>
     v == null ? null : base64Decode(v as String).asUnmodifiableView();
+Map<String, Uint8List> _bytesMap(Object? v) => v is Map
+    ? Map.unmodifiable({
+        for (final entry in v.entries)
+          entry.key as String: _bytes(entry.value)!,
+      })
+    : const {};
 RelativeRect? _rect(Object? v) {
   if (v == null) return null;
   final l = (v as List).map((e) => (e as num).toDouble()).toList();
@@ -500,6 +510,11 @@ Object decodeNative(Object? value) {
   return switch (m['type']) {
     'PresentationData' => PresentationData(
         slides: _list<SlideData>(m['slides']),
+        lazecMetadata: m['lazecMetadata'] is Map
+            ? Map<String, Object?>.from(m['lazecMetadata'] as Map)
+            : null,
+        lazecMetadataError: _s(m['lazecMetadataError']),
+        lazecResources: _bytesMap(m['lazecResources']),
         slideWidthEmu: _d(m['slideWidthEmu'], 9144000),
         slideHeightEmu: _d(m['slideHeightEmu'], 6858000),
         theme: decodeNative(m['theme']) as OOXMLTheme,
@@ -524,6 +539,7 @@ Object decodeNative(Object? value) {
       ),
     'SlideData' => SlideData(
         index: _i(m['index'], 0),
+        persistentId: _s(m['persistentId']),
         elements: _list<SlideElement>(m['elements']),
         background: _o<SlideBackground>(m['background']),
         animSteps: List<List<int>>.unmodifiable(

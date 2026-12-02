@@ -37,6 +37,7 @@ class PresenterPanel extends StatefulWidget {
   final VoidCallback onSwap;
   final VoidCallback? onToggleBlack;
   final ValueChanged<int>? onJump;
+  final Widget? dashboardControls;
 
   /// Callback para encerrar o modo apresentador (null oculta o botão).
   final VoidCallback? onExit;
@@ -57,6 +58,7 @@ class PresenterPanel extends StatefulWidget {
     this.blackScreen = false,
     this.onToggleBlack,
     this.onJump,
+    this.dashboardControls,
     this.onExit,
   });
 
@@ -328,6 +330,10 @@ class _PresenterPanelState extends State<PresenterPanel> {
             'Slide ${widget.slideIndex + 1} / ${widget.slideCount}$stepInfo',
             style: const TextStyle(color: Colors.white60, fontSize: 13),
           ),
+          if (widget.dashboardControls != null) ...[
+            const SizedBox(width: 12),
+            Flexible(child: widget.dashboardControls!),
+          ],
           const Spacer(),
           Text(
             _clock,

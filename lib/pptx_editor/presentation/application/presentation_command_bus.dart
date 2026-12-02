@@ -1,5 +1,6 @@
 import '../../../core/utils/pptx_quiz_definition.dart';
 import '../../../core/utils/pptx_quiz_marker.dart';
+import '../../../core/utils/quiz_preview_renderer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color, RelativeRect;
 import 'dart:convert';
@@ -8,9 +9,13 @@ import 'package:image/image.dart' as img;
 import '../../models/pptx_models.dart';
 import '../../render/ooxml_geometry.dart';
 import '../domain/presentation_document.dart';
+import '../domain/interactive_activity.dart';
+import '../domain/presentation_metadata_store.dart';
 import '../domain/animation_cue.dart';
 import '../infrastructure/legacy_adapter.dart';
 import '../infrastructure/native_codec.dart';
+import '../infrastructure/dashboard_package.dart';
+import 'package:crypto/crypto.dart';
 
 enum CommandOrigin { ui, agent }
 
@@ -142,6 +147,31 @@ class PresentationCommandBus extends ChangeNotifier {
     _selection = _selection.intersection(ids);
   }
 
+  PresentationDocument _removeDashboardPreview(
+      PresentationDocument document, String activityId) {
+    final prefix = 'LazecDashboardPreview:$activityId:';
+    return document.withSlides([
+      for (final slide in document.slides)
+        slide.copyWith(
+            layers: slide.layers.where((layer) =>
+                layer.content is! ImageElement ||
+                !((layer.content as ImageElement).altText?.startsWith(prefix) ??
+                    false))),
+    ]);
+  }
+
+  PresentationDocument _pruneDashboardPackages(PresentationDocument document) {
+    final referenced = document.metadata.activities
+        .where((activity) => activity.type == 'dashboard')
+        .map((activity) => activity.data['sha256'])
+        .whereType<String>()
+        .toSet();
+    return document.withDashboardPackages({
+      for (final entry in document.dashboardPackages.entries)
+        if (referenced.contains(entry.key)) entry.key: entry.value,
+    });
+  }
+
   void replaceDocument(
     PresentationDocument value, {
     CommandOrigin origin = CommandOrigin.ui,
@@ -168,6 +198,12 @@ class PresentationCommandBus extends ChangeNotifier {
     } while (used.contains(next));
     return next;
   }
+
+  int _pngDimension(Uint8List bytes, int offset) =>
+      (bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3];
 
   ConnectorAttachment? _attachment(
     Map<String, Object?> input,
@@ -211,6 +247,183 @@ class PresentationCommandBus extends ChangeNotifier {
         ),
       );
       return d.withSlides(slides);
+    }
+    if (c.name == 'dashboard.import') {
+      final slideId = _string(a, 'slideId');
+      if (!slides.any((slide) => slide.id == slideId)) {
+        throw const CommandFailure('not_found', 'Slide não encontrado.');
+      }
+      final rawBytes = a['packageBytes'];
+      if (rawBytes is! List || rawBytes.any((byte) => byte is! int)) {
+        throw const CommandFailure(
+            'invalid_input', 'Pacote dashboard inválido.');
+      }
+      final bytes = Uint8List.fromList(rawBytes.cast<int>());
+      final dashboard = DashboardPackage.decode(bytes);
+      final hash = sha256.convert(bytes).toString();
+      final replaceActivityId = a['replaceActivityId'];
+      if (replaceActivityId != null && replaceActivityId is! String) {
+        throw const CommandFailure(
+            'invalid_input', 'Activity de substituição inválida.');
+      }
+      final requestedActivity = replaceActivityId is String
+          ? d.metadata.activities
+              .where((item) => item.id == replaceActivityId)
+              .firstOrNull
+          : null;
+      if (replaceActivityId != null &&
+          (requestedActivity == null ||
+              requestedActivity.type != 'dashboard' ||
+              requestedActivity.slideId != slideId)) {
+        throw const CommandFailure('not_found',
+            'Dashboard a atualizar não pertence ao slide selecionado.');
+      }
+      final existingActivity = requestedActivity ??
+          d.metadata.activities
+              .where((item) =>
+                  item.type == 'dashboard' &&
+                  item.slideId == slideId &&
+                  item.data['packageId'] == dashboard.packageId)
+              .firstOrNull;
+      final activityId = existingActivity?.id ?? _id(d);
+      final displayMode = a['displayMode'] ?? 'inline';
+      if (displayMode is! String ||
+          !{'inline', 'fullscreen'}.contains(displayMode)) {
+        throw const CommandFailure(
+            'invalid_input', 'Modo de exibição inválido.');
+      }
+      final initialState = dashboard.manifest['initialState'];
+      final activity = InteractiveActivity(
+        id: activityId,
+        slideId: slideId,
+        type: 'dashboard',
+        schemaVersion: 1,
+        data: {
+          'packageId': dashboard.packageId,
+          'sha256': hash,
+          'displayMode': displayMode,
+          'initialState': initialState is Map
+              ? Map<String, Object?>.from(initialState)
+              : const <String, Object?>{},
+        },
+      );
+      final preview = dashboard.preview!;
+      final previewWidth = _pngDimension(preview, 16);
+      final previewHeight = _pngDimension(preview, 20);
+      final slide = slides.firstWhere((item) => item.id == slideId);
+      final slideWidth = d.source.canvasWidth;
+      final slideHeight = d.source.canvasHeight;
+      final previewAspect = previewWidth / previewHeight;
+      final slideAspect = slideWidth / slideHeight;
+      final fallbackWidth = previewAspect >= slideAspect
+          ? slideWidth
+          : slideHeight * previewAspect;
+      final fallbackHeight = previewAspect >= slideAspect
+          ? slideWidth / previewAspect
+          : slideHeight;
+      final fallbackLayer = PresentationLayer(
+        id: '$activityId-preview',
+        content: ImageElement(
+          xEmu: 0,
+          yEmu: 0,
+          cxEmu: 1,
+          cyEmu: 1,
+          zOrder: slide.layers.length,
+          imageBytes: preview,
+          mimeType: 'image/png',
+          altText: 'LazecDashboardPreview:$activityId:${dashboard.name}',
+        ),
+        x: (slideWidth - fallbackWidth) / 2,
+        y: (slideHeight - fallbackHeight) / 2,
+        width: fallbackWidth,
+        height: fallbackHeight,
+        locked: true,
+      );
+      final withFallback = d.withSlides([
+        for (final item in slides)
+          if (item.id == slideId)
+            item.copyWith(layers: [
+              ...item.layers.where((layer) =>
+                  layer.content is! ImageElement ||
+                  !((layer.content as ImageElement).altText?.startsWith(
+                          'LazecDashboardPreview:${existingActivity?.id ?? activityId}:') ??
+                      false)),
+              fallbackLayer,
+            ])
+          else
+            item,
+      ]);
+      final activities = [
+        for (final item in d.metadata.activities)
+          if (item.id == existingActivity?.id) activity else item,
+        if (existingActivity == null) activity,
+      ];
+      final metadata = PresentationMetadataStore(
+        presentationId: d.metadata.presentationId,
+        activities: activities,
+        settings: d.metadata.settings,
+      ).validateForSlides(
+        slides.map((slide) => slide.id),
+        registry: createInteractiveActivityRegistry(),
+      );
+      final imported =
+          withFallback.withDashboardPackage(hash, bytes).withMetadata(metadata);
+      return _pruneDashboardPackages(imported);
+    }
+    if (c.name == 'activity.upsert') {
+      final slideId = _string(a, 'slideId');
+      if (!slides.any((slide) => slide.id == slideId)) {
+        throw const CommandFailure('not_found', 'Slide não encontrado.');
+      }
+      final type = _string(a, 'type');
+      final schemaVersion = a['schemaVersion'];
+      final data = a['data'];
+      if (schemaVersion is! int || data is! Map) {
+        throw const CommandFailure(
+            'invalid_input', 'Activity payload inválido.');
+      }
+      final rawActivityId = a['activityId'];
+      if (rawActivityId != null && rawActivityId is! String) {
+        throw const CommandFailure('invalid_input', 'activityId inválido.');
+      }
+      final requestedId = rawActivityId as String? ?? '';
+      final id = requestedId.isEmpty ? _id(d) : requestedId;
+      final activity = InteractiveActivity(
+        id: id,
+        slideId: slideId,
+        type: type,
+        schemaVersion: schemaVersion,
+        data: Map<String, Object?>.from(data),
+      );
+      final store = PresentationMetadataStore(
+        presentationId: d.metadata.presentationId,
+        activities: [
+          ...d.metadata.activities.where((item) => item.id != id),
+          activity,
+        ],
+        settings: d.metadata.settings,
+      ).validateForSlides(
+        slides.map((slide) => slide.id),
+        registry: createInteractiveActivityRegistry(),
+      );
+      return d.withMetadata(store);
+    }
+    if (c.name == 'activity.remove') {
+      final id = _string(a, 'activityId');
+      final activity =
+          d.metadata.activities.where((item) => item.id == id).firstOrNull;
+      if (activity == null) {
+        throw const CommandFailure('not_found', 'Activity não encontrada.');
+      }
+      var updated = d.withMetadata(PresentationMetadataStore(
+        presentationId: d.metadata.presentationId,
+        activities: d.metadata.activities.where((item) => item.id != id),
+        settings: d.metadata.settings,
+      ));
+      if (activity.type == 'dashboard') {
+        updated = _removeDashboardPreview(updated, id);
+      }
+      return _pruneDashboardPackages(updated);
     }
     if (c.name == 'quiz.insert') {
       final marker = _string(a, 'marker');
@@ -257,7 +470,25 @@ class PresentationCommandBus extends ChangeNotifier {
                     ])
                   ],
                 ),
-              )
+              ),
+              PresentationLayer(
+                id: '$slideId-quiz-preview',
+                x: 0,
+                y: 0,
+                width: d.source.canvasWidth,
+                height: d.source.canvasHeight,
+                locked: true,
+                content: ImageElement(
+                  xEmu: 0,
+                  yEmu: 0,
+                  cxEmu: 1,
+                  cyEmu: 1,
+                  zOrder: 1,
+                  imageBytes: QuizPreviewRenderer.render(definition),
+                  mimeType: 'image/png',
+                  altText: 'LazecQuizPreview',
+                ),
+              ),
             ],
           ));
       return d.withSlides(slides);
@@ -424,10 +655,30 @@ class PresentationCommandBus extends ChangeNotifier {
     }
     if (c.name == 'presentation.deleteSlide') {
       slides.removeAt(si);
-      return d.withSlides(slides);
+      final updated =
+          d.withSlides(slides).withMetadata(PresentationMetadataStore(
+                presentationId: d.metadata.presentationId,
+                activities: d.metadata.activities
+                    .where((activity) => activity.slideId != slide.id),
+                settings: d.metadata.settings,
+              ));
+      return _pruneDashboardPackages(updated);
     }
     if (c.name == 'presentation.duplicateSlide') {
       final id = _id(d);
+      final sourceActivities = d.metadata.activities
+          .where((item) => item.slideId == slide.id)
+          .toList();
+      final clonedActivities = <InteractiveActivity>[];
+      final activityIdMap = <String, String>{};
+      for (final activity in sourceActivities) {
+        final clonedId = '$id-activity-${clonedActivities.length}';
+        activityIdMap[activity.id] = clonedId;
+        clonedActivities.add(activity.copyWith(
+          id: clonedId,
+          slideId: id,
+        ));
+      }
       slides.insert(
         si + 1,
         slide.copyWith(
@@ -443,11 +694,15 @@ class PresentationCommandBus extends ChangeNotifier {
           ],
           layers: [
             for (var i = 0; i < slide.layers.length; i++)
-              slide.layers[i].copyWith(id: '$id-layer-$i'),
+              _cloneSlideLayer(slide.layers[i], '$id-layer-$i', activityIdMap),
           ],
         ),
       );
-      return d.withSlides(slides);
+      return d.withSlides(slides).withMetadata(PresentationMetadataStore(
+            presentationId: d.metadata.presentationId,
+            activities: [...d.metadata.activities, ...clonedActivities],
+            settings: d.metadata.settings,
+          ));
     }
     final layers = [...slide.layers];
     if (c.name == 'element.rotateGroup') {
@@ -1763,6 +2018,22 @@ class PresentationCommandBus extends ChangeNotifier {
         case 'element.setQuizMarker':
           final marker = _string(a, 'marker', allowEmpty: true);
           e = e.copyWith(content: _withAltText(e.content, marker));
+          final definition = PptxQuizMarker.parse(marker) == null
+              ? null
+              : PptxQuizDefinition.fromMarker(marker);
+          if (definition != null) {
+            for (var i = 0; i < layers.length; i++) {
+              final content = layers[i].content;
+              if (content is ImageElement &&
+                  content.altText == 'LazecQuizPreview') {
+                layers[i] = layers[i].copyWith(
+                  content: content.copyWith(
+                    imageBytes: QuizPreviewRenderer.render(definition),
+                  ),
+                );
+              }
+            }
+          }
         case 'element.delete':
           layers.removeAt(ei);
         case 'element.duplicate':
@@ -1868,6 +2139,25 @@ class PresentationCommandBus extends ChangeNotifier {
       ),
     );
     return d.withSlides(slides);
+  }
+
+  PresentationLayer _cloneSlideLayer(
+      PresentationLayer layer, String id, Map<String, String> activityIdMap) {
+    final content = layer.content;
+    if (content is ImageElement) {
+      var altText = content.altText;
+      for (final entry in activityIdMap.entries) {
+        final prefix = 'LazecDashboardPreview:${entry.key}:';
+        if (altText?.startsWith(prefix) == true) {
+          altText = 'LazecDashboardPreview:${entry.value}:'
+              '${altText!.substring(prefix.length)}';
+          break;
+        }
+      }
+      return layer.copyWith(
+          id: id, content: content.copyWith(altText: altText));
+    }
+    return layer.copyWith(id: id);
   }
 
   void _synchronizeConnectorBounds(List<PresentationLayer> layers) {

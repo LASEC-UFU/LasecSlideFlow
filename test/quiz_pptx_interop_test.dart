@@ -100,13 +100,30 @@ void main() {
                 null)
         .content as ShapeElement;
     final definition = PptxQuizDefinition.fromMarker(shape.altText);
-    final updated = definition.copyWith(durationSeconds: 90);
+    final originalPreview = slide.layers
+        .where((layer) => layer.content is ImageElement)
+        .map((layer) => layer.content as ImageElement)
+        .where((image) => image.altText == 'LazecQuizPreview')
+        .single;
+    expect(originalPreview.imageBytes, isNotNull);
+    final updated = definition.copyWith(
+      durationSeconds: 90,
+      question: '${definition.question} (preview atualizado)',
+    );
     expect(
         tools.call('quiz.configure', {
           'slideId': slide.id,
           'marker': updated.toMarker(existingDescription: shape.altText)
         })['ok'],
         true);
+    final refreshedPreview = bus.document.slides
+        .singleWhere((entry) => entry.id == slide.id)
+        .layers
+        .where((layer) => layer.content is ImageElement)
+        .map((layer) => layer.content as ImageElement)
+        .where((image) => image.altText == 'LazecQuizPreview')
+        .single;
+    expect(refreshedPreview.imageBytes, isNot(originalPreview.imageBytes));
     final output =
         PptxDocumentWriter().write(original: bytes, document: bus.document);
     PptxOutputValidator()
@@ -115,6 +132,7 @@ void main() {
     expect(after.length, before.length);
     final reopened = PptxQuizDefinition.fromMarker(after.first);
     expect(reopened.durationSeconds, 90);
+    expect(reopened.question, updated.question);
     expect(reopened.moodleXml, definition.moodleXml);
     expect(reopened.choices, definition.choices);
     expect(reopened.extra['pluginOption'], definition.extra['pluginOption']);
