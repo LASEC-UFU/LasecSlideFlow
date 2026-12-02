@@ -62,7 +62,19 @@ jobs:
       - name: Testar
         run: flutter test
       - name: Compilar Windows
-        run: flutter build windows --release --build-name "$env:BUILD_VERSION"
+        id: build_windows
+        shell: powershell
+        run: |
+          $buildLog = Join-Path $env:RUNNER_TEMP 'flutter-build-windows.log'
+          flutter build windows --release --build-name "$env:BUILD_VERSION" *>&1 | Tee-Object -FilePath $buildLog
+          if ($LASTEXITCODE -ne 0) { throw "A compilação Flutter para Windows falhou (exit code $LASTEXITCODE)." }
+      - name: Upload Windows build diagnostics
+        if: failure() && steps.build_windows.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/flutter-build-windows.log
+          if-no-files-found: warn
       - name: Compilar o add-in nativo offline do PowerPoint
         shell: powershell
         run: |
