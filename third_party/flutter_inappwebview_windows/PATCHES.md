@@ -9,6 +9,10 @@ release is available.
 - `windows/CMakeLists.txt` removes `DEPENDS` from the target-form
   `add_custom_command`; newer CMake versions warn that this argument is invalid,
   and Windows PowerShell 5.1 promotes that native warning to a failed build.
+- The same CMake file defines
+  `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` for the plugin target;
+  Visual Studio 18 otherwise turns its legacy C++/WinRT coroutine header into
+  an error.
 
 These changes address the secondary-engine stop/navigation lifecycle exercised
 by `integration_test/dashboard_paired_smoke.dart`. Rebase or remove the local
