@@ -29,7 +29,7 @@ Evidencia detalhada: [baseline exploratoria](experiments/dashboard-runtime-basel
 
 ### Gargalos e perguntas ainda abertas
 
-1. **Dependência de instalação e compatibilidade:** o provider valida `protocolVersion=2`, exige `hello.serverVersion` não vazio e procura o executável nas pastas de extensões VS Code/VSCodium, além de aceitar caminhos configurados. A versão vem de `PROJECT_VERSION` no CMake do Core (atualmente `0.1.0`), em vez de uma string fixa em `CoreApplication.cpp`. A identificação agora é verificável no handshake, mas ainda falta uma matriz suportada que associe versões do pacote e do runtime.
+1. **Dependência de instalação e compatibilidade:** o provider valida `protocolVersion=2`, exige `hello.serverVersion` não vazio e procura o executável nas pastas de extensões VS Code/VSCodium, além de aceitar caminhos configurados. A versão vem de `PROJECT_VERSION` no CMake do Core (atualmente `0.1.0`). `DashboardCoreCompatibility` agora aceita explicitamente apenas o par protocolo 2/Core 0.1.0, coberto pela integração Windows; versões não registradas falham antes de iniciar a sessão de simulação. A matriz ainda precisa crescer com novas versões depois de cada conformance cross-repo.
 2. **Cobertura semantica:** display, trend e slider foram comparados. Gauge, tanque, alarmes, tabelas, multi-channel, bindings secundarios, subcircuitos e embeds do Laboratorio nao estao cobertos pelo perfil atual. Widgets sem implementacao devem falhar explicitamente, nunca virar snapshot apresentado como interacao.
 3. **Desempenho:** falta medir cold start repetido, tempo ate primeira amostra, jitter, leituras perdidas, CPU/memoria, efeito de polling em varios dashboards e tamanhos de pacote reais.
 4. **Compatibilidade:** falta matriz de Core/LasecSimul, Windows/WebView2, PowerPoint e outros editores OOXML. O provider Core atual e Desktop Windows; nao ha provider de Dashboard para o add-in PowerPoint nem outros sistemas Desktop.
@@ -83,7 +83,7 @@ Nenhum desses trabalhos compara estas topologias com LasecSimul/SlideFlow. Benef
 
 ## 4. Decisao e menor experimento para a proxima mudanca
 
-**Testar primeiro o contrato semantico versionado, antes de empacotar um host definitivo.** O problema confirmado e acoplamento do provider a executavel/API internos da extensao; nao ha evidencia de que o WebView, o PPTX ou o solver precisem ser substituidos. Um contrato testavel torna a futura mudanca de host pequena e reversivel, e protege os dois produtos contra atualizacoes coordenadas acidentalmente.
+**Próximo passo: desacoplar a descoberta do executável e expandir a matriz somente com evidência.** O contrato IPC já anuncia versão e o provider recusa combinações desconhecidas; a matriz inicial protocolo 2/Core 0.1.0 está implementada. O problema restante é a dependência do provider das pastas internas da extensão VS Code. Não há evidência de que o WebView, o PPTX ou o solver precisem ser substituídos.
 
 ### Arquitetura proposta
 

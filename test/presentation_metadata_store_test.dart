@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/application/presentation_command_bus.dart';
@@ -38,6 +40,15 @@ void main() {
     expect(decoded.forSlide('slide-1').single.type, 'quiz');
     expect(decoded.forSlide('slide-2'), isEmpty);
     expect(decoded.settings['locale'], 'pt-BR');
+  });
+
+  test('unknown top-level metadata versions fail closed', () {
+    final current = PresentationMetadataStore(presentationId: 'p').toJson();
+    final future = {...current, 'schemaVersion': 2};
+    expect(
+      () => PresentationMetadataStore.decode(jsonEncode(future)),
+      throwsFormatException,
+    );
   });
 
   test('duplicate activity ids are rejected', () {

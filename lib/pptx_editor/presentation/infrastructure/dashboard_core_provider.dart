@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../domain/dashboard_activity.dart';
 import '../domain/dashboard_runtime_bridge.dart';
+import 'dashboard_core_compatibility.dart';
 import 'dashboard_core_readout.dart';
 import 'dashboard_package.dart';
 
@@ -14,7 +15,6 @@ import 'dashboard_package.dart';
 /// transports NDJSON; this layer owns protocol versioning and package allowlists.
 class DashboardCoreProvider {
   static const _channel = MethodChannel('lazec_slide_flow/dashboard_core');
-  static const _protocolVersion = 2;
   static bool get isSupportedPlatform => Platform.isWindows;
 
   static Future<bool> isRuntimeAvailable() async {
@@ -213,9 +213,15 @@ class _DashboardCoreConnection {
     if (serverVersion is! String || serverVersion.trim().isEmpty) {
       throw StateError('O LasecSimul Core não informou a versão do binário.');
     }
-    if (hello['protocolVersion'] != DashboardCoreProvider._protocolVersion) {
+    final protocol = hello['protocolVersion'];
+    if (protocol != DashboardCoreCompatibility.protocolVersion) {
       throw StateError(
           'O LasecSimul Core $serverVersion usa um protocolo incompatível.');
+    }
+    if (!DashboardCoreCompatibility.supports(
+        protocol: protocol as int, coreVersion: serverVersion)) {
+      throw StateError(
+          'A versão do LasecSimul Core $serverVersion ainda não foi validada para dashboards.');
     }
   }
 
@@ -234,7 +240,7 @@ class _DashboardCoreConnection {
         'id': id,
         'type': type,
         'payload': payload,
-        'protocolVersion': DashboardCoreProvider._protocolVersion
+        'protocolVersion': DashboardCoreCompatibility.protocolVersion
       });
       final deadline = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(deadline)) {
