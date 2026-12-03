@@ -83,9 +83,42 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   bool _runtimeAvailable = false;
   String? _error;
 
+  String? get _diagnosticPath {
+    final path = Platform.environment['LASEC_SLIDE_FLOW_DASHBOARD_DIAGNOSTICS'];
+    return path == null || path.trim().isEmpty ? null : path.trim();
+  }
+
+  void _recordDiagnostic(String event) {
+    final path = _diagnosticPath;
+    if (path == null) return;
+    try {
+      final file = File(path);
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        '${jsonEncode({
+              'time': DateTime.now().toIso8601String(),
+              'event': event
+            })}\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {
+      // Diagnostics are optional and must not affect the presentation host.
+    }
+  }
+
+  Future<void> _saveDiagnosticScreenshot(Uint8List screenshot) async {
+    final path = _diagnosticPath;
+    if (path == null) return;
+    final file = File('$path.webview.png');
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(screenshot, flush: true);
+  }
+
   @override
   void initState() {
     super.initState();
+    _recordDiagnostic('embedded-dashboard-initialized:${widget.package.mode}');
     if (widget.package.mode == 'lasecsimul-core') {
       _checkingRuntime = true;
       unawaited(_probeRuntime());
@@ -93,7 +126,9 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   }
 
   Future<void> _probeRuntime() async {
+    _recordDiagnostic('core-runtime-probe-start');
     final available = await widget.runtimeAvailability();
+    _recordDiagnostic('core-runtime-probe-result:$available');
     if (!mounted) return;
     setState(() {
       _runtimeAvailable = available;
@@ -112,6 +147,7 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
 
   Future<void> _start() async {
     if (_starting || _checkingRuntime || !_runtimeAvailable) return;
+    _recordDiagnostic('dashboard-start-requested');
     setState(() {
       _starting = true;
       _error = null;
@@ -130,12 +166,15 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
           activity: activity,
           package: widget.package,
         );
+        _recordDiagnostic(
+            'dashboard-core-session-created:${_session?.sessionId}');
         if (_session == null) {
           throw StateError(
               'O Core instalado do LasecSimul não está disponível.');
         }
       }
     } catch (error) {
+      _recordDiagnostic('dashboard-start-error:$error');
       _error = 'Não foi possível iniciar o runtime do LasecSimul.\n'
           'Detalhes: $error';
     } finally {
@@ -158,6 +197,9 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
                 package: widget.package,
                 sessionId: _session?.sessionId,
                 onRequest: _session?.handle,
+                onDiagnostic: _recordDiagnostic,
+                onDiagnosticScreenshot:
+                    _diagnosticPath == null ? null : _saveDiagnosticScreenshot,
                 // The COM host positions this child window inside the active
                 // PowerPoint slide; don't make the native child window fullscreen.
                 presentationMode: true,

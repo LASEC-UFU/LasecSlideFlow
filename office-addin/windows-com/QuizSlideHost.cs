@@ -170,6 +170,13 @@ namespace LasecSlideFlow.PowerPointAddin
                 }
                 _process.Refresh();
                 IntPtr handle = FindHostWindow(parent);
+                // PowerPoint may switch from the editor frame to a separate
+                // slideshow HWND while Flutter is still creating its child
+                // window. In that interval the window remains attached to the
+                // previous parent, so searching only the new parent can never
+                // find it and the host stays hidden at 1x1 indefinitely.
+                if (handle == IntPtr.Zero && _lastParent != IntPtr.Zero && _lastParent != parent)
+                    handle = FindHostWindow(_lastParent);
                 if (handle == IntPtr.Zero)
                 {
                     if ((DateTime.UtcNow - _started).TotalSeconds > 45)

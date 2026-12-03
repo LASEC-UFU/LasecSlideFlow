@@ -23,6 +23,8 @@ class DashboardRuntimeView extends StatefulWidget {
   final VoidCallback? onExit;
   final bool fullScreen;
   final bool presentationMode;
+  final ValueChanged<String>? onDiagnostic;
+  final Future<void> Function(Uint8List screenshot)? onDiagnosticScreenshot;
   @visibleForTesting
   final ValueChanged<InAppWebViewController>? onControllerAvailable;
 
@@ -34,6 +36,8 @@ class DashboardRuntimeView extends StatefulWidget {
     this.onExit,
     this.fullScreen = false,
     this.presentationMode = false,
+    this.onDiagnostic,
+    this.onDiagnosticScreenshot,
     this.onControllerAvailable,
   });
 
@@ -206,11 +210,52 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
                     ]),
                     onWebViewCreated: (controller) {
                       _controller = controller;
+                      widget.onDiagnostic?.call('webview-created');
                       controller.addJavaScriptHandler(
                         handlerName: 'lazecDashboard',
                         callback: _handleBridge,
                       );
                       widget.onControllerAvailable?.call(controller);
+                    },
+                    onLoadStart: (controller, url) {
+                      widget.onDiagnostic?.call('load-start:${url ?? ''}');
+                    },
+                    onLoadStop: (controller, url) async {
+                      widget.onDiagnostic?.call('load-stop:${url ?? ''}');
+                      try {
+                        final probe = await controller.evaluateJavascript(
+                          source: '''JSON.stringify({
+                            readyState: document.readyState,
+                            title: document.title,
+                            bodyText: (document.body?.innerText ?? '').slice(0, 160),
+                            bodyChildren: document.body?.children.length ?? 0,
+                            elementCount: document.getElementsByTagName('*').length,
+                            viewport: [innerWidth, innerHeight],
+                            svgCount: document.querySelectorAll('svg').length,
+                            canvasCount: document.querySelectorAll('canvas').length
+                          })''',
+                        );
+                        widget.onDiagnostic?.call('dom:$probe');
+                      } catch (error) {
+                        widget.onDiagnostic?.call('dom-probe-error:$error');
+                      }
+                      final capture = widget.onDiagnosticScreenshot;
+                      if (capture != null) {
+                        try {
+                          final screenshot = await controller.takeScreenshot();
+                          if (screenshot == null || screenshot.isEmpty) {
+                            widget.onDiagnostic
+                                ?.call('webview-screenshot-empty');
+                          } else {
+                            await capture(screenshot);
+                            widget.onDiagnostic?.call(
+                                'webview-screenshot-bytes:${screenshot.length}');
+                          }
+                        } catch (error) {
+                          widget.onDiagnostic
+                              ?.call('webview-screenshot-error:$error');
+                        }
+                      }
                     },
                     shouldOverrideUrlLoading: (controller, action) async {
                       final url = action.request.url;
@@ -237,6 +282,8 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
                       action: PermissionResponseAction.DENY,
                     ),
                     onReceivedError: (controller, request, error) {
+                      widget.onDiagnostic?.call(
+                          'load-error:${request.url}:${error.description}');
                       if (request.isForMainFrame == true && mounted) {
                         setState(() => _error = error.description);
                       }
