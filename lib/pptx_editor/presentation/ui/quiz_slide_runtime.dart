@@ -6,6 +6,14 @@ import '../../../presentation/controllers/professor_controller.dart';
 import '../../../presentation/pages/professor/professor_home_page.dart';
 import 'remote_quiz_slide.dart';
 
+/// Raised when a Quiz cannot run in this host (unsupported or corrupt data).
+class QuizUnavailableException implements Exception {
+  final String message;
+  const QuizUnavailableException(this.message);
+  @override
+  String toString() => message;
+}
+
 /// Executes a Quiz in the slide rectangle using the existing live session UI.
 class QuizSlideRuntime extends StatefulWidget {
   final PptxQuizDefinition definition;
@@ -40,6 +48,8 @@ class _QuizSlideRuntimeState extends State<QuizSlideRuntime> {
   }
 
   Future<void> _activate() async {
+    final unsupported = widget.definition.unsupportedReason;
+    if (unsupported != null) throw QuizUnavailableException(unsupported);
     final auth = context.read<AuthController>();
     final prof = context.read<ProfessorController>();
     final user = auth.user;
@@ -50,8 +60,8 @@ class _QuizSlideRuntimeState extends State<QuizSlideRuntime> {
     if (widget.definition.mode != 'local') {
       return;
     }
-    await auth.saveSettings(auth.settings
-        .copyWith(studentPassword: widget.definition.studentPassword));
+    // A senha dos alunos vem da configuração local do professor. Um deck
+    // aberto nunca altera essa configuração.
     await prof.activateSlideQuiz(widget.definition);
     if (mounted && _prof == null) {
       _prof = prof;
@@ -140,11 +150,14 @@ class _QuizSlideRuntimeState extends State<QuizSlideRuntime> {
                                   children: [
                                     Text('${snapshot.error}',
                                         textAlign: TextAlign.center),
-                                    const SizedBox(height: 16),
-                                    FilledButton(
+                                    if (snapshot.error
+                                        is! QuizUnavailableException) ...[
+                                      const SizedBox(height: 16),
+                                      FilledButton(
                                         onPressed: () => setState(
                                             () => _loading = _activate()),
                                         child: const Text('Tentar novamente')),
+                                    ],
                                   ])));
                     }
                     return widget.definition.mode == 'moodle'

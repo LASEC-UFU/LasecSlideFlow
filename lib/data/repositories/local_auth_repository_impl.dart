@@ -38,13 +38,9 @@ class LocalAuthRepositoryImpl implements IQuizAuthRepository {
     final settings = await _ds.loadSettings();
     final trimmed = name.trim();
 
-    // ── Professor ──────────────────────────────────────────────────────────
-    if (trimmed.toLowerCase() == 'professor') {
-      if (password == settings.teacherPassword) {
-        return const LocalUserEntity(id: 0, name: 'Professor', isTeacher: true);
-      }
-      return null;
-    }
+    // Não existe login de professor no modo local: o professor é o host
+    // (Desktop/PowerPoint). Pela rede/QR Code só entram alunos.
+    if (trimmed.toLowerCase() == 'professor') return null;
 
     // ── Aluno ──────────────────────────────────────────────────────────────
     if (password != settings.studentPassword) return null;

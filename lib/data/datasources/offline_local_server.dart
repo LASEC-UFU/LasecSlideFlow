@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,11 +28,20 @@ import '../../domain/services/quiz_sync_server.dart';
 ///   POST /api/login          → autentica aluno com nome e senha compartilhada
 ///   POST /api/score          → registrar resposta de aluno
 ///   GET  /api/scores         → ranking atual
-///   POST /api/reset          → reiniciar sessão
+///   POST /api/reset          → reiniciar sessão (somente loopback/host)
 class OfflineLocalServer implements QuizSyncServer {
   final int port;
   HttpServer? _server;
   String _localIp = '0.0.0.0';
+  Timer? _addressWatch;
+  bool _refreshingAddress = false;
+  void Function(String serverUrl)? _onServerUrlChanged;
+
+  /// Intervalo de reavaliação do IP da máquina (troca de Wi-Fi, DHCP, cabo).
+  static const addressRefreshInterval = Duration(seconds: 5);
+
+  /// Resolve o IP atual; substituível em testes.
+  final Future<String?> Function() _resolveLocalIp;
 
   // Callbacks que o ProfessorController injeta
   QuizStateEntity Function()? _onGetState;
@@ -43,11 +53,36 @@ class OfflineLocalServer implements QuizSyncServer {
   Future<Map<String, dynamic>?> Function(String name, String password)?
       _onLogin;
 
-  OfflineLocalServer({this.port = 8080});
+  OfflineLocalServer({
+    this.port = 8080,
+    Future<String?> Function()? resolveLocalIp,
+  }) : _resolveLocalIp = resolveLocalIp ?? getLocalIp;
 
   String get localIp => _localIp;
   @override
   String get serverUrl => 'http://$_localIp:$port';
+
+  @override
+  set onServerUrlChanged(void Function(String serverUrl)? callback) =>
+      _onServerUrlChanged = callback;
+
+  /// Reavalia o IP da máquina e, se mudou, atualiza a URL do QR Code.
+  /// Retorna true quando a URL mudou.
+  Future<bool> refreshLocalIp() async {
+    if (_refreshingAddress) return false;
+    _refreshingAddress = true;
+    try {
+      final current = await _resolveLocalIp();
+      if (current == null || current == _localIp) return false;
+      _localIp = current;
+      _onServerUrlChanged?.call(serverUrl);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _refreshingAddress = false;
+    }
+  }
 
   @override
   set onGetState(QuizStateEntity Function()? callback) =>
@@ -80,11 +115,12 @@ class OfflineLocalServer implements QuizSyncServer {
 
   @override
   Future<void> start() async {
-    _localIp = (await getLocalIp()) ?? '0.0.0.0';
+    _localIp = (await _resolveLocalIp()) ?? '0.0.0.0';
 
     final router = Router();
 
     router.get('/api/health', _handleHealth);
+    router.get('/api/address', _handleAddress);
     router.get('/api/capabilities', _handleCapabilities);
     router.get('/api/state', _handleState);
     router.get('/api/question/<slot>', _handleQuestion);
@@ -102,10 +138,15 @@ class OfflineLocalServer implements QuizSyncServer {
         const Pipeline().addMiddleware(_cors()).addHandler(router.call);
 
     _server = await shelf_io.serve(pipeline, InternetAddress.anyIPv4, port);
+    _addressWatch?.cancel();
+    _addressWatch = Timer.periodic(
+        addressRefreshInterval, (_) => unawaited(refreshLocalIp()));
   }
 
   @override
   Future<void> stop() async {
+    _addressWatch?.cancel();
+    _addressWatch = null;
     await _server?.close(force: true);
     _server = null;
   }
@@ -119,6 +160,14 @@ class OfflineLocalServer implements QuizSyncServer {
     final state = _onGetState?.call() ?? QuizStateEntity.empty();
     return _json(_stateToMap(state));
   }
+
+  /// URL atual para os alunos. A janela da plateia consulta por loopback
+  /// para atualizar o QR Code quando o IP da máquina muda.
+  Response _handleAddress(Request req) => _json({
+        'serverUrl': serverUrl,
+        'ip': _localIp,
+        'port': port,
+      });
 
   Response _handleHealth(Request req) => _json({
         'service': 'LasecSlideFlow',
@@ -188,7 +237,15 @@ class OfflineLocalServer implements QuizSyncServer {
     }
   }
 
+  /// Ação de professor: só o próprio computador do professor pode reiniciar.
+  /// Alunos na rede (QR Code) não têm acesso de professor.
   Future<Response> _handleReset(Request req) async {
+    final connection = req.context['shelf.io.connection_info'];
+    if (connection is! HttpConnectionInfo ||
+        !connection.remoteAddress.isLoopback) {
+      return Response.forbidden(jsonEncode({'error': 'forbidden'}),
+          headers: {'content-type': 'application/json'});
+    }
     await _onReset?.call();
     return _json({'ok': true});
   }

@@ -125,6 +125,11 @@ class ProfessorController extends ChangeNotifier {
   }
 
   void _bindServerCallbacks() {
+    // O QR Code é reconstruído a partir de serverUrl sempre que o IP muda.
+    _server.onServerUrlChanged = (url) {
+      _addLog('Endereço do servidor atualizado: $url');
+      notifyListeners();
+    };
     _server.onLogin = (name, password) async {
       final result = await onStudentLogin?.call(name, password);
       _students = await _quizRepo.loadStudents();

@@ -7,9 +7,6 @@ import '../../domain/repositories/i_quiz_auth_repository.dart';
 
 /// Garante que senhas nunca fiquem vazias — usa os defaults de fábrica.
 AppSettingsEntity _withDefaults(AppSettingsEntity s) => s.copyWith(
-      teacherPassword: s.teacherPassword.trim().isEmpty
-          ? AppSettingsEntity.defaultTeacherPassword
-          : null,
       studentPassword: s.studentPassword.trim().isEmpty
           ? AppSettingsEntity.defaultStudentPassword
           : null,
@@ -62,11 +59,8 @@ class InMemoryAuthRepository implements IQuizAuthRepository {
     String? baseUrl,
   }) async {
     final trimmed = name.trim();
-    if (trimmed.toLowerCase() == 'professor') {
-      return password == _settings.teacherPassword
-          ? const LocalUserEntity(id: 0, name: 'Professor', isTeacher: true)
-          : null;
-    }
+    // Não existe login de professor no modo local: o professor é o host.
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'professor') return null;
     if (password != _settings.studentPassword) return null;
     for (final student in _students) {
       if (student.name == trimmed) {

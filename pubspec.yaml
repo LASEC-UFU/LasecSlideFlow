@@ -43,6 +43,8 @@ dependencies:
   # QR code dinâmico com IP da máquina
   qr_flutter: ^4.1.0
   flutter_inappwebview: 6.1.5
+  # Windows Job Object para limitar e encerrar o runtime Python local
+  ffi: ^2.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

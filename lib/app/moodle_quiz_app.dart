@@ -98,9 +98,6 @@ class MoodleQuizApp extends StatelessWidget {
         : QuestionNavigationMode.single;
 
     final effectiveSettings = settings.copyWith(
-      teacherPassword: settings.teacherPassword.isEmpty
-          ? defaultPassword
-          : settings.teacherPassword,
       studentPassword: settings.studentPassword.isEmpty
           ? defaultPassword
           : settings.studentPassword,

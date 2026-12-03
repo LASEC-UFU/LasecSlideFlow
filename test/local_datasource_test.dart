@@ -35,10 +35,9 @@ void main() {
     expect((await store.loadScores(session)).single.score, 3);
   });
 
-  test('uses the documented default passwords when settings are absent',
+  test('uses the documented default student password when settings are absent',
       () async {
     final settings = await LocalDatasource().loadSettings();
-    expect(settings.teacherPassword, AppSettingsEntity.defaultTeacherPassword);
     expect(settings.studentPassword, AppSettingsEntity.defaultStudentPassword);
   });
 
@@ -47,7 +46,6 @@ void main() {
     final store = LocalDatasource();
     await store.saveSettings(
       const AppSettingsEntity(
-        teacherPassword: 'teacher',
         studentPassword: 'student',
         quizTitle: 'Arquitetura',
         defaultDurationSeconds: 45,

@@ -431,7 +431,7 @@ class PresentationCommandBus extends ChangeNotifier {
         throw const CommandFailure(
             'invalid_input', 'Configura??o de Quiz inv?lida.');
       }
-      final definition = PptxQuizDefinition.fromMarker(marker);
+      final definition = _validatedQuizDefinition(marker);
       final index = a['index'];
       if (index is! int || index < 0 || index > slides.length) {
         throw const CommandFailure(
@@ -2017,11 +2017,17 @@ class PresentationCommandBus extends ChangeNotifier {
           e = e.copyWith(content: shape.copyWith(paragraphs: paragraphs));
         case 'element.setQuizMarker':
           final marker = _string(a, 'marker', allowEmpty: true);
+          final previousContent = e.content;
           e = e.copyWith(content: _withAltText(e.content, marker));
           final definition = PptxQuizMarker.parse(marker) == null
               ? null
-              : PptxQuizDefinition.fromMarker(marker);
-          if (definition != null) {
+              : _validatedQuizDefinition(marker,
+                  previous: switch (previousContent) {
+                    ShapeElement(:final altText) => altText,
+                    ImageElement(:final altText) => altText,
+                    _ => null,
+                  });
+          if (definition != null && definition.isSupported) {
             for (var i = 0; i < layers.length; i++) {
               final content = layers[i].content;
               if (content is ImageElement &&
@@ -2289,6 +2295,39 @@ class PresentationCommandBus extends ChangeNotifier {
       changes['fontFamily'] = family;
     }
     return changes;
+  }
+
+  /// Strict structural validation for every Quiz marker written to a deck.
+  /// A marker of an unsupported/corrupt version may only be written back
+  /// unchanged (round-trip); it can never be created or modified.
+  static PptxQuizDefinition _validatedQuizDefinition(String marker,
+      {String? previous}) {
+    if (previous != null && previous != marker) {
+      final existing = PptxQuizMarker.parse(previous) == null
+          ? null
+          : PptxQuizDefinition.fromMarker(previous);
+      if (existing != null && !existing.isSupported) {
+        // Never overwrite a Quiz this version cannot read.
+        throw CommandFailure('invalid_input',
+            existing.unsupportedReason ?? 'Quiz não suportado.');
+      }
+    }
+    final definition = PptxQuizDefinition.fromMarker(marker);
+    if (!definition.isSupported) {
+      if (previous != null && previous == marker) return definition;
+      throw CommandFailure('invalid_input',
+          definition.unsupportedReason ?? 'Configuração de Quiz inválida.');
+    }
+    if (definition.hadLegacyCredentials) {
+      throw const CommandFailure('invalid_input',
+          'A configuração do Quiz não pode conter senhas ou tokens.');
+    }
+    final issues = definition.validate();
+    if (issues.isNotEmpty) {
+      throw CommandFailure(
+          'invalid_input', 'Configuração de Quiz inválida: ${issues.join('; ')}.');
+    }
+    return definition;
   }
 
   String _string(

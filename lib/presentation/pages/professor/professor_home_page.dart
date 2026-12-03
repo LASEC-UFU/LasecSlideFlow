@@ -265,15 +265,20 @@ class _ProfessorAppBar extends StatelessWidget {
             onTap: () => Navigator.pop(dialogContext),
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                QrImageView(data: prof.serverUrl, size: side, gapless: true),
-                const SizedBox(height: 12),
-                SelectableText(prof.serverUrl,
-                    style: const TextStyle(
-                        color: Colors.black87,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700)),
-              ]),
+              // Reconstrói o QR se o IP da máquina mudar com o diálogo aberto.
+              child: ListenableBuilder(
+                listenable: prof,
+                builder: (_, __) =>
+                    Column(mainAxisSize: MainAxisSize.min, children: [
+                  QrImageView(data: prof.serverUrl, size: side, gapless: true),
+                  const SizedBox(height: 12),
+                  SelectableText(prof.serverUrl,
+                      style: const TextStyle(
+                          color: Colors.black87,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700)),
+                ]),
+              ),
             ),
           );
         }),

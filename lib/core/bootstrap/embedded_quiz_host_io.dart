@@ -111,6 +111,9 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
   }
 
   Future<void> _save(PptxQuizDefinition value) async {
+    // Nunca regrava um Quiz de versão futura ou corrompido: o marcador
+    // original permanece intacto no PowerPoint.
+    if (!value.isSupported) return;
     final slide = _slide;
     final marker = value.toMarker(existingDescription: _originalMarker);
     _pendingSave = _pendingSave.then((_) async {
@@ -142,8 +145,10 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
   }
 
   Future<void> _editPassword() async {
+    // A senha é configuração local deste computador, não do deck.
+    final auth = context.read<AuthController>();
     final controller =
-        TextEditingController(text: _definition!.studentPassword);
+        TextEditingController(text: auth.settings.studentPassword);
     final value = await showDialog<String>(
         context: context,
         builder: (context) => AlertDialog(
@@ -152,7 +157,9 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
                   controller: controller,
                   obscureText: true,
                   decoration: const InputDecoration(
-                      labelText: 'Senha compartilhada para o Quiz local')),
+                      labelText: 'Senha compartilhada para o Quiz local',
+                      helperText:
+                          'Salva somente neste computador, não no PPTX.')),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(context),
@@ -168,7 +175,7 @@ class _EmbeddedQuizFileHostState extends State<_EmbeddedQuizFileHost> {
             ));
     controller.dispose();
     if (value != null && mounted) {
-      await _save(_definition!.copyWith(studentPassword: value));
+      await auth.saveSettings(auth.settings.copyWith(studentPassword: value));
     }
   }
 

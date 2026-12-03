@@ -71,7 +71,6 @@ class _ProfessorSetupPageState extends State<ProfessorSetupPage> {
           ? current.quizTitle
           : _titleCtrl.text.trim();
       await auth.saveSettings(AppSettingsEntity(
-        teacherPassword: current.teacherPassword,
         studentPassword:
             studentPassword.isEmpty ? current.studentPassword : studentPassword,
         quizTitle: resolvedTitle.isEmpty ? 'Quiz Presencial' : resolvedTitle,

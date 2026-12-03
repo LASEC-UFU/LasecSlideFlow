@@ -9,13 +9,15 @@ void main() {
       question: 'Qual e a capital do Brasil?',
       choices: ['Brasilia', 'Recife', 'Manaus', 'Curitiba'],
       correctIndex: 0,
-      studentPassword: 'sensitive-secret',
+      moodleBaseUrl: 'https://moodle.example/private',
+      extra: {'note': 'private-a'},
     );
     const changedPrivateFields = PptxQuizDefinition(
       question: 'Qual e a capital do Brasil?',
       choices: ['Brasilia', 'Recife', 'Manaus', 'Curitiba'],
       correctIndex: 3,
-      studentPassword: 'different-secret',
+      moodleBaseUrl: 'https://moodle.example/other',
+      extra: {'note': 'private-b'},
     );
 
     final png = QuizPreviewRenderer.render(first);

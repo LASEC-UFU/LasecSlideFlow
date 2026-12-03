@@ -7,6 +7,9 @@ abstract class QuizSyncServer {
   String get serverUrl;
   bool get isRunning;
 
+  /// Chamado quando o endereço para os alunos muda (ex.: novo IP da máquina).
+  set onServerUrlChanged(void Function(String serverUrl)? callback);
+
   set onGetState(QuizStateEntity Function()? callback);
   set onGetQuestion(QuestionEntity? Function(int slot)? callback);
   set onGetStudents(List<StudentEntity> Function()? callback);
@@ -32,6 +35,9 @@ class HostedQuizSyncServer implements QuizSyncServer {
 
   @override
   bool get isRunning => serverUrl.isNotEmpty;
+
+  @override
+  set onServerUrlChanged(void Function(String serverUrl)? callback) {}
 
   @override
   set onGetState(QuizStateEntity Function()? callback) {}

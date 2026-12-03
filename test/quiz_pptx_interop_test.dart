@@ -48,7 +48,6 @@ void main() {
           correctIndex: 0,
           points: 3,
           moodleXml: xml,
-          studentPassword: 'turma-local',
           durationSeconds: 45,
           startOnFirstResponse: true,
           extra: {

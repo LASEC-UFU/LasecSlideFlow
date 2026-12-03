@@ -78,9 +78,6 @@ Future<Widget> buildQuizAppWithDependencies({
   QuizSyncServer? syncServer,
 }) async {
   final effectiveSettings = settings.copyWith(
-    teacherPassword: settings.teacherPassword.isEmpty
-        ? defaultPassword
-        : settings.teacherPassword,
     studentPassword: settings.studentPassword.isEmpty
         ? defaultPassword
         : settings.studentPassword,

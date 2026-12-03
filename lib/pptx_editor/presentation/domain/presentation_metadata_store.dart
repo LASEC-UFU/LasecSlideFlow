@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'interactive_activity.dart';
 import 'dashboard_activity.dart';
 import 'python_activity.dart';
+import '../../../core/utils/pptx_quiz_definition.dart';
 
 typedef ActivityDataValidator = void Function(Map<String, Object?> data);
 typedef ActivityDataMigration = Map<String, Object?> Function(
@@ -13,19 +14,7 @@ InteractiveActivityRegistry createInteractiveActivityRegistry() {
   registry.register(InteractiveActivityType(
     type: 'quiz',
     currentSchemaVersion: 1,
-    validate: (data) {
-      if (data['question'] != null && data['question'] is! String) {
-        throw const FormatException('Quiz question must be text.');
-      }
-      final choices = data['choices'] ?? data['options'];
-      if (choices != null &&
-          (choices is! List || choices.any((choice) => choice is! String))) {
-        throw const FormatException('Quiz choices must be a text list.');
-      }
-      if (data['correctIndex'] != null && data['correctIndex'] is! int) {
-        throw const FormatException('Quiz correctIndex must be an integer.');
-      }
-    },
+    validate: validateQuizActivityData,
   ));
   registry.register(InteractiveActivityType(
     type: 'python',
@@ -54,6 +43,83 @@ InteractiveActivityRegistry createInteractiveActivityRegistry() {
     },
   ));
   return registry;
+}
+
+/// Strict validation of a canonical Quiz record (schema v1). Unknown fields
+/// are allowed for forward compatibility, but credentials never are.
+void validateQuizActivityData(Map<String, Object?> data) {
+  void fail(String message) => throw FormatException('Quiz: $message');
+
+  void checkCredentials(Object? value) {
+    if (value is Map) {
+      for (final entry in value.entries) {
+        if (PptxQuizDefinition.isCredentialKey('${entry.key}')) {
+          fail('credentials are not allowed (${entry.key}).');
+        }
+        checkCredentials(entry.value);
+      }
+    } else if (value is List) {
+      value.forEach(checkCredentials);
+    }
+  }
+
+  checkCredentials(data);
+  final question = data['question'];
+  if (question != null && question is! String) fail('question must be text.');
+  final choices = data['choices'] ?? data['options'];
+  if (choices != null &&
+      (choices is! List ||
+          choices.length > PptxQuizDefinition.maxChoices ||
+          choices.any((choice) => choice is! String))) {
+    fail('choices must be a text list.');
+  }
+  int? integer(String key, int min, int max) {
+    final value = data[key];
+    if (value == null) return null;
+    if (value is! int || value < min || value > max) {
+      fail('$key must be an integer in $min..$max.');
+    }
+    return value as int;
+  }
+
+  final correct = integer('correctIndex', 0, PptxQuizDefinition.maxChoices);
+  if (correct != null && choices is List && correct >= choices.length) {
+    fail('correctIndex must address an existing choice.');
+  }
+  integer('points', 0, PptxQuizDefinition.maxPoints);
+  integer('durationSeconds', 0, PptxQuizDefinition.maxDurationSeconds);
+  integer('moodleCourseId', 1, 1 << 31);
+  integer('moodleQuizId', 1, 1 << 31);
+  final type = data['type'];
+  if (type != null &&
+      (type is! String || !PptxQuizDefinition.isValidType(type))) {
+    fail('invalid question type $type.');
+  }
+  final mode = data['mode'];
+  if (mode != null &&
+      (mode is! String || !PptxQuizDefinition.supportedModes.contains(mode))) {
+    fail('unsupported mode $mode.');
+  }
+  for (final key in const [
+    'showFeedback',
+    'developerMode',
+    'startOnFirstResponse'
+  ]) {
+    if (data[key] != null && data[key] is! bool) fail('$key must be boolean.');
+  }
+  for (final key in const ['moodleBaseUrl', 'moodleXml', 'legacyElementKey']) {
+    if (data[key] != null && data[key] is! String) fail('$key must be text.');
+  }
+  final url = data['moodleBaseUrl'];
+  if (url is String && url.isNotEmpty) {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        !(uri.scheme == 'https' || uri.scheme == 'http') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      fail('moodleBaseUrl must be an http(s) URL without credentials.');
+    }
+  }
 }
 
 /// Registered schema for one activity kind. Migrations are keyed by the

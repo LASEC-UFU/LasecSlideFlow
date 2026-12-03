@@ -540,10 +540,11 @@ class PresentationDocument {
   }
 
   static PresentationSlide _quizPreviewForSlide(
-    PresentationSlide slide,
+    PresentationSlide originalSlide,
     double canvasWidth,
     double canvasHeight,
   ) {
+    var slide = originalSlide;
     final markerLayer = slide.layers.where((layer) {
       final altText = switch (layer.content) {
         ShapeElement(:final altText) => altText,
@@ -558,7 +559,28 @@ class PresentationDocument {
       ImageElement(:final altText) => altText,
       _ => null,
     };
-    final definition = PptxQuizDefinition.fromMarker(altText ?? '');
+    final decoded = PptxQuizDefinition.fromMarker(altText ?? '');
+    if (decoded.hadLegacyCredentials) {
+      // Legacy decks stored the student password in AltText. Drop it so the
+      // next save never propagates it; every other field is preserved.
+      final scrubbed = decoded.toMarker(existingDescription: altText);
+      final content = switch (markerLayer.content) {
+        ShapeElement() && final shape => shape.copyWith(altText: scrubbed),
+        ImageElement() && final image => image.copyWith(altText: scrubbed),
+        final other => other,
+      };
+      slide = slide.copyWith(layers: [
+        for (final layer in slide.layers)
+          identical(layer, markerLayer) ? layer.copyWith(content: content) : layer,
+      ]);
+    }
+    // A newer/corrupt Quiz keeps the preview written by the tool that
+    // understood it; only a missing preview gets a neutral placeholder.
+    final definition = decoded.isSupported
+        ? decoded
+        : const PptxQuizDefinition(
+            question: 'Quiz interativo (versão não suportada)',
+            choices: ['', '', '', '']);
     final nextZ = slide.layers
             .map((layer) => layer.content.zOrder)
             .fold<int>(0, (a, b) => a > b ? a : b) +
@@ -567,6 +589,7 @@ class PresentationDocument {
         layer.content is ImageElement &&
         (layer.content as ImageElement).altText == 'LazecQuizPreview');
     if (existingIndex >= 0) {
+      if (!decoded.isSupported) return slide;
       final current = slide.layers[existingIndex];
       final image = current.content as ImageElement;
       final refreshed = current.copyWith(
@@ -716,6 +739,9 @@ class PresentationDocument {
     List<PresentationSlide> slides,
   ) {
     final found = <String, InteractiveActivity>{};
+    // Keys whose marker is a future/corrupt version: their existing canonical
+    // record (if any) is kept untouched and no new record is derived.
+    final preserved = <String>{};
     for (final slide in slides) {
       for (var index = 0; index < slide.source.elements.length; index++) {
         final element = slide.source.elements[index];
@@ -729,6 +755,10 @@ class PresentationDocument {
             '${slide.id}:${element.shapeId > 0 ? element.shapeId : 'index-$index'}';
         final id = 'quiz-${sha256.convert(utf8.encode('${slide.id}/$key'))}';
         final definition = PptxQuizDefinition.fromMarker(description);
+        if (!definition.isSupported) {
+          preserved.add(key);
+          continue;
+        }
         final activity = InteractiveActivity(
           id: id,
           slideId: slide.id,
@@ -755,6 +785,14 @@ class PresentationDocument {
             'moodleXml': definition.moodleXml,
           },
         );
+        try {
+          validateQuizActivityData(activity.data);
+        } on FormatException {
+          // The AltText marker stays authoritative; an invalid legacy value
+          // must not produce a canonical record that would block saving.
+          preserved.add(key);
+          continue;
+        }
         found[key] = activity;
       }
     }
@@ -762,6 +800,7 @@ class PresentationDocument {
       for (final activity in metadata.activities)
         if (activity.type != 'quiz' ||
             activity.data['legacyElementKey'] is! String ||
+            preserved.contains(activity.data['legacyElementKey']) ||
             found.containsKey(activity.data['legacyElementKey']))
           activity.data['legacyElementKey'] is String
               ? found.remove(activity.data['legacyElementKey']) ?? activity

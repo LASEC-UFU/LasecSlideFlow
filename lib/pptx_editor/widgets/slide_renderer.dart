@@ -253,6 +253,7 @@ class SlideRenderer extends StatelessWidget {
         initialCode: codeOverride ?? item.activity!.code,
         initialOutput: '',
         runLabel: 'Executar',
+        activity: item.activity,
       ),
     );
   }
@@ -984,6 +985,10 @@ class _PyodideLayoutSpec {
   final String initialOutput;
   final String runLabel;
 
+  /// Declared runtime preference, dependencies and timeout. Null for legacy
+  /// AltText workspaces, which use the defaults (auto, none, 30 s).
+  final PythonActivity? activity;
+
   const _PyodideLayoutSpec({
     required this.groupBounds,
     required this.codeBounds,
@@ -992,6 +997,7 @@ class _PyodideLayoutSpec {
     required this.initialCode,
     required this.initialOutput,
     required this.runLabel,
+    this.activity,
   });
 }
 
@@ -1143,12 +1149,14 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
 
   String _textOutput = '';
   List<String> _plotImages = [];
-  bool _loadingRuntime = true;
-  bool _runtimeReady = false;
+  /// True only while probing the interpreter after a Run click.
+  bool _loadingRuntime = false;
+
+  /// False once a probe found no usable runtime. Nothing is probed on open.
+  bool _runtimeReady = true;
   bool _running = false;
   bool _hasError = false;
   double _codeFontSize = _defaultCodeFontSize;
-  String? _approvedCode;
 
   @override
   void initState() {
@@ -1163,7 +1171,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     _pythonRuntime = python_runtime.createPythonRuntime();
     _codeController.addListener(_onCodeChanged);
     _textOutput = widget.layout.initialOutput;
-    _prepareRuntime();
+    // Opening a deck never starts, probes or loads a Python runtime.
   }
 
   void _onCodeChanged() {
@@ -1178,91 +1186,142 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     });
   }
 
-  Future<void> _prepareRuntime() async {
-    final ready = await _pythonRuntime.initialize();
-    if (!mounted) return;
+  void _showMessage(String message, {bool error = true}) {
     setState(() {
-      _runtimeReady = ready;
+      _running = false;
       _loadingRuntime = false;
-      if (!ready && _textOutput.trim().isEmpty) {
-        _textOutput = 'Pyodide indisponível neste ambiente.';
-      }
+      _plotImages = [];
+      _textOutput = message;
+      _hasError = error;
     });
   }
 
   Future<void> _runCode() async {
-    if (_running) return;
+    if (_running || _loadingRuntime) return;
     final code = _codeController.text;
-    if (_approvedCode != code) {
-      final approved = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Executar código Python?'),
-          content: const Text(
-            'Esta apresentação contém código executável. Execute somente se '
-            'confiar na origem. Alterar o código pedirá uma nova confirmação.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Executar'),
-            ),
-          ],
-        ),
+    final PythonActivity policy;
+    try {
+      final declared = widget.layout.activity;
+      policy = PythonActivity(
+        code: code,
+        runtimePreference: declared?.runtimePreference ?? 'auto',
+        dependencies: declared?.dependencies ?? const [],
+        timeoutSeconds: declared?.timeoutSeconds ?? 30,
       );
-      if (!mounted || approved != true) return;
-      _approvedCode = code;
+    } on FormatException {
+      _showMessage('O código excede o limite de 1 MiB.');
+      return;
     }
+    final refusal = PythonExecutionPolicy.refusalFor(policy,
+        runtimeId: _pythonRuntime.id);
+    if (refusal != null) {
+      _showMessage(refusal);
+      return;
+    }
+
+    setState(() => _loadingRuntime = true);
+    final probe = await _pythonRuntime.probe(policy.dependencies);
+    if (!mounted) return;
+    setState(() {
+      _loadingRuntime = false;
+      _runtimeReady = probe.available;
+    });
+    if (!probe.available) {
+      _showMessage(probe.problem ?? 'Python indisponível.');
+      return;
+    }
+    final missing = probe.missingDependencies;
+    if (missing.isNotEmpty) {
+      _showMessage('Dependências ausentes no Python ${probe.version}: '
+          '${missing.join(', ')}.\n\nO SlideFlow não instala pacotes. '
+          'Instale-os manualmente, se confiar na origem, por exemplo:\n'
+          'py -m pip install ${missing.join(' ')}');
+      return;
+    }
+
+    // Explicit confirmation for every execution.
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Executar código Python?'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Esta apresentação contém código executável. Ele rodará com '
+                'as suas permissões neste computador e pode ler ou alterar '
+                'arquivos e acessar a rede. Execute somente se confiar na '
+                'origem do arquivo.',
+              ),
+              const SizedBox(height: 12),
+              Text('Python ${probe.version}: ${probe.executable}'),
+              Text('Tempo limite: ${policy.timeoutSeconds} s · memória até '
+                  '${const PythonRuntimeLimits().memoryBytes ~/ (1024 * 1024)} MiB · '
+                  'sem subprocessos'),
+              if (probe.dependencies.isNotEmpty)
+                Text('Dependências: ${probe.dependencies.entries.map((e) => '${e.key} ${e.value}').join(', ')}'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Executar agora'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || approved != true) return;
     setState(() {
       _running = true;
       _hasError = false;
       _plotImages = [];
       _textOutput = '';
     });
-    late final PythonExecutionResult result;
+    PythonExecutionResult result;
     try {
-      result = await _pythonRuntime.execute(
-        PythonExecutionRequest.userRequested(code: code),
-      );
+      result = await _pythonRuntime.execute(PythonExecutionRequest.userRequested(
+        code: code,
+        timeoutSeconds: policy.timeoutSeconds,
+        dependencies: policy.dependencies,
+      ));
     } catch (error) {
-      if (!mounted) return;
-      _parseResult('Erro ao executar Python: $error');
-      return;
+      result = PythonExecutionResult.failure(
+          PythonExecutionStatus.crashed, 'Erro ao executar Python: $error');
     }
     if (!mounted) return;
-    final text = [result.stdout, result.stderr]
-        .where((value) => value.isNotEmpty)
-        .join('\n');
-    final plots = result.pngOutputs.map(base64Encode).toList();
-    _parseResult(
-        plots.isEmpty ? text : '$text\n__PLOT_DATA__\n${plots.join('|||')}');
+    _showResult(result);
   }
 
-  void _parseResult(String raw) {
-    const plotMarker = '__PLOT_DATA__\n';
-    String text;
-    List<String> plots;
-    if (raw.contains(plotMarker)) {
-      final idx = raw.indexOf(plotMarker);
-      text = raw.substring(0, idx).trim();
-      final plotsRaw = raw.substring(idx + plotMarker.length);
-      plots = plotsRaw.split('|||').where((s) => s.trim().isNotEmpty).toList();
-    } else {
-      text = raw;
-      plots = [];
-    }
-    final hasErr = text.contains('[Exceção Python]') ||
-        text.contains('Erro interno:') ||
-        text.contains('Erro ao executar Python:');
+  Future<void> _cancelRun() async {
+    if (!_running) return;
+    await _pythonRuntime.cancel();
+  }
+
+  void _showResult(PythonExecutionResult result) {
+    final sections = <String>[
+      if (result.stdout.isNotEmpty) result.stdout.trimRight(),
+      if (result.stdoutTruncated) '[saída truncada no limite]',
+      if (result.stderr.isNotEmpty) '--- stderr ---\n${result.stderr.trimRight()}',
+      if (result.stderrTruncated) '[stderr truncado no limite]',
+      if (result.error != null)
+        switch (result.status) {
+          PythonExecutionStatus.failed => '[Exceção Python]\n${result.error}',
+          _ => result.error!,
+        },
+    ];
     setState(() {
       _running = false;
-      _textOutput = text;
-      _plotImages = plots;
-      _hasError = hasErr;
+      _textOutput = sections.join('\n');
+      _plotImages = result.pngOutputs.map(base64Encode).toList();
+      _hasError = !result.succeeded;
     });
   }
 
@@ -1846,12 +1905,12 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     if (_loadingRuntime) {
       bg = const Color(0xFF111C11);
       fg = const Color(0xFF4A6A4A);
-      label = 'Carregando Pyodide...';
+      label = 'Verificando Python...';
       leading = Icon(Icons.hourglass_empty_rounded, color: fg, size: 13 * s);
     } else if (_running) {
       bg = const Color(0xFF1C1C11);
       fg = const Color(0xFFFFCC00);
-      label = 'Executando...';
+      label = 'Cancelar';
       leading = SizedBox(
         width: 13 * s,
         height: 13 * s,
@@ -1864,12 +1923,16 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
       leading = Icon(Icons.play_arrow_rounded, color: fg, size: 15 * s);
     }
 
-    final isReady = !_loadingRuntime && _runtimeReady && !_running;
+    final VoidCallback? onTap = _running
+        ? _cancelRun
+        : _loadingRuntime
+            ? null
+            : _runCode;
     return SizedBox(
       height: 34 * s,
       width: double.infinity,
       child: InkWell(
-        onTap: isReady ? _runCode : null,
+        onTap: onTap,
         borderRadius: BorderRadius.circular(8 * s),
         child: Container(
           decoration: BoxDecoration(

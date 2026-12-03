@@ -5,16 +5,14 @@ browser globals directly:
 
 ```text
 initialize() -> availability
-execute(userRequestedCode, timeout) -> stdout, stderr, MIME outputs, error, duration
+probe(dependencies) -> interpreter, version, dependency status
+execute(userRequestedCode, timeout, dependencies) -> status, stdout, stderr, MIME outputs, error, duration
+cancel() -> stop the running execution
 dispose() -> release session resources
 ```
 
-`PythonRuntime` currently defines this shape and the first Pyodide adapter maps
-the existing text and PNG plot output into MIME bundles. Native platforms report
-runtime unavailability. A future `LocalPythonRuntime` must use a managed worker
-process with bounded I/O, cancellation, temporary-directory ownership, and no
-PowerPoint process execution. These limits are not implemented by the current
-adapter. Dashboard HTML runs in the Windows WebView2-backed `DashboardRuntimeView`
+`PythonRuntime` exposes `probe(dependencies)`, `execute(request)`, `cancel()` and `dispose()`. The Desktop implementation is `LocalPythonRuntime`: the installed CPython in a separate process inside a Windows Job Object (single process, memory and CPU caps, kill on timeout/cancel/dispose, temporary folder ownership, bounded and validated result). It runs outside the PowerPoint process and is not a file/network sandbox. Pyodide is not supported; Web and non-Windows hosts report unavailability. See `lazec-python-activity.md`.
+Dashboard HTML runs in the Windows WebView2-backed `DashboardRuntimeView`
 using a per-session loopback server that serves only validated package bytes;
 external navigation and network resources are denied. The JavaScript bridge
 accepts a versioned allowlist and routes Core operations only through an injected

@@ -91,8 +91,6 @@ class LocalDatasource {
         .map((item) => item.toInt())
         .toList();
     return AppSettingsEntity(
-      teacherPassword: _password(settings['teacherPassword'],
-          AppSettingsEntity.defaultTeacherPassword),
       studentPassword: _password(settings['studentPassword'],
           AppSettingsEntity.defaultStudentPassword),
       quizTitle: '${settings['quizTitle'] ?? 'Quiz Presencial'}',
@@ -111,7 +109,6 @@ class LocalDatasource {
   Future<void> saveSettings(AppSettingsEntity value) async {
     final document = await _read();
     document['settings'] = {
-      'teacherPassword': value.teacherPassword,
       'studentPassword': value.studentPassword,
       'quizTitle': value.quizTitle,
       'defaultDurationSeconds': value.defaultDurationSeconds,

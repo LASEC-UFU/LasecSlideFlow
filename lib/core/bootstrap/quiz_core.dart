@@ -9,6 +9,7 @@ import '../../domain/entities/question_entity.dart';
 import '../../domain/repositories/i_quiz_auth_repository.dart';
 import '../../domain/repositories/i_quiz_runtime_repository.dart';
 import '../../domain/services/quiz_sync_server.dart';
+import '../../domain/entities/app_settings_entity.dart';
 import '../config/quiz_runtime_config.dart';
 import '../services/quiz_state_service.dart';
 import '../utils/question_serializer.dart';
@@ -83,7 +84,7 @@ class QuizCore {
       mode: baseConfig.operationMode,
       users: baseConfig.students,
       settings: baseConfig.settings,
-      defaultPassword: baseConfig.settings.teacherPassword,
+      defaultPassword: AppSettingsEntity.defaultStudentPassword,
       authRepository: runtimeAuthRepository,
       quizRepository: runtimeQuizRepository,
       stateService: runtimeStateService,

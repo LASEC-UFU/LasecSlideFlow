@@ -48,17 +48,14 @@ class AppRouter {
           return studentLobby;
         }
 
-        // ── /professor/setup ─────────────────────────────────────────────────
-        if (loc == professorSetup) {
-          final force = state.uri.queryParameters.containsKey('force');
-          if (force || auth.requiresSetup) return null;
-          if (!auth.isLoggedIn) return login;
-          return auth.user!.isTeacher ? professorQuiz : studentLobby;
+        // ── Área do professor ────────────────────────────────────────────────
+        // Só o host Desktop/PowerPoint (professor local) ou um professor
+        // autenticado pelo Moodle entram aqui. Pela Web/QR Code no modo local
+        // não existe acesso de professor, nem à página de configurações.
+        if (loc.startsWith('/professor') &&
+            !(auth.isLoggedIn && auth.user!.isTeacher)) {
+          return auth.isLoggedIn ? studentLobby : login;
         }
-
-        // No computador do apresentador, a primeira execucao pede somente a
-        // senha compartilhada dos alunos. O host ja e autenticado como professor.
-        if (auth.requiresSetup && loc != professorSetup) return professorSetup;
 
         // ── Não autenticado → login ──────────────────────────────────────────
         if (!auth.isLoggedIn && loc != login) return login;

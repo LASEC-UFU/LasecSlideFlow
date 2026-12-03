@@ -755,7 +755,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         key: ValueKey(_slide.id),
         definition: current,
         onChanged: save,
-        onConfigure: current.mode == 'local'
+        onConfigure: current.mode == 'local' && current.isSupported
             ? () async {
                 final id = _slide.id;
                 final updated = await editQuizQuestionBank(context, current);

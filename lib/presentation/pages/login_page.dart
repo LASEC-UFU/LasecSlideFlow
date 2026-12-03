@@ -18,8 +18,6 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  static const _professorLabel = 'Professor';
-
   final _baseUrlCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
@@ -87,8 +85,9 @@ class _LoginPageState extends State<LoginPage> {
                     _baseUrlCtrl.text = runtime.moodleBaseUrl;
                   }
 
+                  // Modo local: somente alunos. O professor usa o Desktop/
+                  // PowerPoint; não há acesso de professor pela Web/QR Code.
                   final names = [
-                    _professorLabel,
                     ...auth.students.map((s) => s.name),
                   ];
 
@@ -157,12 +156,8 @@ class _LoginPageState extends State<LoginPage> {
                                     child: Row(
                                       children: [
                                         Icon(
-                                          n == _professorLabel
-                                              ? Icons.school_rounded
-                                              : Icons.person_rounded,
-                                          color: n == _professorLabel
-                                              ? AppTheme.accent
-                                              : colors.textSecondary,
+                                          Icons.person_rounded,
+                                          color: colors.textSecondary,
                                           size: 18,
                                         ),
                                         const SizedBox(width: 8),

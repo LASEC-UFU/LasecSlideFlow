@@ -37,8 +37,3 @@ void setSharedStorageValue(String key, String value) {}
 String? getSharedStorageValue(String key) => null;
 
 void removeSharedStorageValue(String key) {}
-
-Future<bool> ensurePyodideReady() async => false;
-
-Future<String> runPythonCode(String code) async =>
-    'Pyodide disponivel apenas no build web.';

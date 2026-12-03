@@ -37,15 +37,10 @@ class AuthController extends ChangeNotifier {
         TargetPlatform.linux,
       }.contains(defaultTargetPlatform);
   bool get isGuest => _user?.isGuest ?? false;
-  bool get needsTeacherPassword => false;
   bool get needsStudentPassword =>
       _settings.studentPassword.trim().isEmpty || _settings.isFirstRun;
   bool get needsQuizTitle => _settings.quizTitle.trim().isEmpty;
   bool get needsStudents => _students.isEmpty;
-  bool get requiresSetup =>
-      !isDesktopHost &&
-      _repo.supportsLocalSetup &&
-      (needsStudentPassword || needsQuizTitle);
   bool get isOnlineMode => !_repo.supportsLocalSetup;
 
   /// Inicialização: carrega configurações, lista de alunos e sessão salva.

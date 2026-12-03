@@ -30,7 +30,6 @@ class QuizRuntimeConfig {
     this.operationMode = QuizOperationMode.offline,
     this.navigationMode = QuestionNavigationMode.list,
     this.settings = const AppSettingsEntity(
-      teacherPassword: AppSettingsEntity.defaultTeacherPassword,
       studentPassword: AppSettingsEntity.defaultStudentPassword,
     ),
     this.students = const [],
@@ -62,7 +61,6 @@ class QuizRuntimeConfig {
       navigationMode: navigationMode,
       settings: settings ??
           const AppSettingsEntity(
-            teacherPassword: AppSettingsEntity.defaultTeacherPassword,
             studentPassword: AppSettingsEntity.defaultStudentPassword,
           ),
       students: students,
@@ -85,7 +83,6 @@ class QuizRuntimeConfig {
       operationMode: QuizOperationMode.online,
       navigationMode: navigationMode,
       settings: AppSettingsEntity(
-        teacherPassword: '_moodle_',
         studentPassword: '_moodle_',
         quizTitle: quizTitle,
       ),
@@ -107,10 +104,6 @@ class QuizRuntimeConfig {
       map['question_time_options']?.toString() ?? '',
     );
     final settings = AppSettingsEntity(
-      teacherPassword: _passwordOrDefault(
-        map['teacher_password'],
-        AppSettingsEntity.defaultTeacherPassword,
-      ),
       studentPassword: _passwordOrDefault(
         map['student_password'] ?? map['default_student_password'],
         AppSettingsEntity.defaultStudentPassword,
@@ -125,9 +118,6 @@ class QuizRuntimeConfig {
       navigationMode: navigationMode,
       settings: mode == QuizOperationMode.online
           ? settings.copyWith(
-              teacherPassword: settings.teacherPassword.isEmpty
-                  ? '_moodle_'
-                  : settings.teacherPassword,
               studentPassword: settings.studentPassword.isEmpty
                   ? '_moodle_'
                   : settings.studentPassword,

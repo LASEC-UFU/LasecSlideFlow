@@ -169,22 +169,10 @@ class _PresentationEditorState extends State<PresentationEditor> {
         if (password.length < 6) {
           throw const FormatException('Use ao menos seis caracteres.');
         }
+        // A senha é configuração local do professor; nunca vai para o PPTX.
         final auth = context.read<AuthController>();
         await auth
             .saveSettings(auth.settings.copyWith(studentPassword: password));
-        final commands = <PresentationCommand>[];
-        for (final slide in bus.document.slides) {
-          final layer = _quizLayer(slide);
-          if (layer != null) {
-            commands.add(PresentationCommand('quiz.configure', {
-              'slideId': slide.id,
-              'marker': _definitionFor(layer)
-                  .copyWith(studentPassword: password)
-                  .toMarker(),
-            }));
-          }
-        }
-        bus.executeBatch(commands, origin: CommandOrigin.agent);
     }
     return {
       'ok': true,
@@ -609,11 +597,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Future<void> _studentPasswordDialog() async {
     final auth = context.read<AuthController>();
-    final activeQuiz = _quizLayer(bus.currentSlide);
-    final activePassword = activeQuiz == null
-        ? auth.settings.studentPassword
-        : _definitionFor(activeQuiz).studentPassword;
-    final password = TextEditingController(text: activePassword);
+    final password =
+        TextEditingController(text: auth.settings.studentPassword);
     var error = '';
     await showDialog<void>(
       context: context,
@@ -627,7 +612,9 @@ class _PresentationEditorState extends State<PresentationEditor> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'A senha inicial é 123456. Para manter a senha atual, feche este diálogo sem salvar.',
+                  'A senha fica salva somente neste computador e não é gravada '
+                  'no arquivo PPTX. A senha inicial é 123456. Para manter a '
+                  'senha atual, feche este diálogo sem salvar.',
                 ),
                 const SizedBox(height: 16),
                 TextField(
@@ -660,28 +647,9 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   setDialogState(() => error = 'Use ao menos 6 caracteres.');
                   return;
                 }
+                // Salva somente neste computador; o deck não recebe a senha.
                 await auth.saveSettings(
                     auth.settings.copyWith(studentPassword: value));
-                for (final slide in bus.document.slides) {
-                  for (final layer in slide.layers) {
-                    final definition = _quizLayerForLayer(layer);
-                    if (definition == null) continue;
-                    final updated =
-                        _definitionFor(layer).copyWith(studentPassword: value);
-                    final existingDescription = switch (layer.content) {
-                      ShapeElement(:final altText) => altText ?? '',
-                      ImageElement(:final altText) => altText ?? '',
-                      _ => '',
-                    };
-                    _call('element.setQuizMarker', {
-                      'slideId': slide.id,
-                      'elementId': layer.id,
-                      'marker': updated.toMarker(
-                        existingDescription: existingDescription,
-                      ),
-                    });
-                  }
-                }
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -1155,9 +1123,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
   Future<void> _insertQuizSlide() async {
     final index =
         _currentIndex < 0 ? bus.document.slides.length : _currentIndex + 1;
-    final definition = PptxQuizDefinition(
-        studentPassword:
-            context.read<AuthController>().settings.studentPassword);
+    const definition = PptxQuizDefinition();
     final result = tools.call(
         'quiz.insert', {'marker': definition.toMarker(), 'index': index},
         origin: CommandOrigin.ui);

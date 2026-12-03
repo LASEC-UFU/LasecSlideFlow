@@ -25,6 +25,10 @@ class _QuizAudienceSlideState extends State<QuizAudienceSlide> {
   QuestionEntity? _question;
   bool _polling = false;
   String _status = 'Aguardando início';
+
+  /// URL exibida no QR Code; acompanha o IP atual da máquina do professor.
+  late String _serverUrl = widget.serverUrl;
+
   @override
   void initState() {
     super.initState();
@@ -37,12 +41,43 @@ class _QuizAudienceSlideState extends State<QuizAudienceSlide> {
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
   }
 
+  @override
+  void didUpdateWidget(QuizAudienceSlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.serverUrl != widget.serverUrl) _serverUrl = widget.serverUrl;
+  }
+
+  /// Consulta o servidor do professor (mesma máquina, via loopback) para
+  /// obter a URL atual. Se o IP mudou, o QR Code é gerado novamente.
+  Future<void> _refreshAddress() async {
+    final initial = Uri.tryParse(widget.serverUrl);
+    if (initial == null || !initial.hasPort) return;
+    final sources = [
+      Uri(scheme: 'http', host: '127.0.0.1', port: initial.port),
+      if (Uri.tryParse(_serverUrl) case final current?) current,
+    ];
+    for (final base in sources) {
+      try {
+        final response = await _client
+            .get(base.replace(path: '/api/address'))
+            .timeout(const Duration(seconds: 2));
+        if (response.statusCode != 200) continue;
+        final url = (jsonDecode(response.body) as Map)['serverUrl'];
+        if (url is String && url.isNotEmpty && url != _serverUrl && mounted) {
+          setState(() => _serverUrl = url);
+        }
+        return;
+      } catch (_) {}
+    }
+  }
+
   Future<void> _poll() async {
     if (_polling || widget.serverUrl.isEmpty) return;
     _polling = true;
     try {
+      await _refreshAddress();
       final response = await _client
-          .get(Uri.parse('${widget.serverUrl}/api/state'))
+          .get(Uri.parse('$_serverUrl/api/state'))
           .timeout(const Duration(seconds: 5));
       if (response.statusCode != 200) throw StateError('Servidor indisponível');
       final state = jsonDecode(response.body) as Map;
@@ -50,7 +85,7 @@ class _QuizAudienceSlideState extends State<QuizAudienceSlide> {
       QuestionEntity? question;
       if (slot > 0) {
         final payload = await _client
-            .get(Uri.parse('${widget.serverUrl}/api/question/$slot'))
+            .get(Uri.parse('$_serverUrl/api/question/$slot'))
             .timeout(const Duration(seconds: 5));
         if (payload.statusCode == 200) {
           question = QuestionSerializer.fromJson(
@@ -89,12 +124,13 @@ class _QuizAudienceSlideState extends State<QuizAudienceSlide> {
         padding: const EdgeInsets.all(24),
         child: ListView(children: [
           Row(children: [
-            if (widget.serverUrl.isNotEmpty)
+            if (_serverUrl.isNotEmpty)
               Container(
                   color: Colors.white,
                   padding: const EdgeInsets.all(8),
                   child: QrImageView(
-                      data: widget.serverUrl,
+                      key: ValueKey(_serverUrl),
+                      data: _serverUrl,
                       size: 220,
                       backgroundColor: Colors.white)),
             const SizedBox(width: 24),
@@ -105,10 +141,12 @@ class _QuizAudienceSlideState extends State<QuizAudienceSlide> {
                   Text('Quiz',
                       style: Theme.of(context).textTheme.headlineLarge),
                   Text(_status, style: Theme.of(context).textTheme.titleLarge),
-                  SelectableText(widget.serverUrl),
+                  SelectableText(_serverUrl),
                 ])),
           ]),
           const SizedBox(height: 24),
+          if (widget.definition.unsupportedReason case final reason?)
+            Text(reason, style: Theme.of(context).textTheme.titleMedium),
           if (_question != null)
             Card(
                 child: Padding(
