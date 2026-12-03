@@ -15,7 +15,8 @@ import '../../pptx_editor/presentation/ui/dashboard_runtime_view.dart';
 /// PowerPoint COM starts this isolated viewer with a package extracted from the
 /// presentation's Lazec Custom XML part. The package is validated again here.
 Future<Widget?> buildEmbeddedDashboardHost(List<String> arguments,
-    {Future<bool> Function()? runtimeAvailability}) async {
+    {Future<bool> Function()? runtimeAvailability,
+    DashboardRuntimeBridgeFactory? runtimeFactory}) async {
   final flag = arguments.indexOf('--dashboard-state');
   if (flag < 0) return null;
   if (flag + 1 >= arguments.length) {
@@ -44,6 +45,7 @@ Future<Widget?> buildEmbeddedDashboardHost(List<String> arguments,
     packageSha256: expectedHash,
     runtimeAvailability:
         runtimeAvailability ?? DashboardCoreProvider.isRuntimeAvailable,
+    runtimeFactory: runtimeFactory,
   );
 }
 
@@ -59,6 +61,7 @@ class _EmbeddedDashboardApp extends StatefulWidget {
   final String slideId;
   final String packageSha256;
   final Future<bool> Function() runtimeAvailability;
+  final DashboardRuntimeBridgeFactory? runtimeFactory;
 
   const _EmbeddedDashboardApp({
     required this.package,
@@ -66,6 +69,7 @@ class _EmbeddedDashboardApp extends StatefulWidget {
     required this.slideId,
     required this.packageSha256,
     required this.runtimeAvailability,
+    this.runtimeFactory,
   });
 
   @override
@@ -118,7 +122,9 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
           packageId: widget.package.packageId,
           sha256: widget.packageSha256,
         );
-        _session = await DashboardCoreProvider.create(
+        final createRuntime =
+            widget.runtimeFactory ?? DashboardCoreProvider.create;
+        _session = await createRuntime(
           activityId: widget.activityId,
           slideId: widget.slideId,
           activity: activity,
@@ -152,7 +158,8 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
                 package: widget.package,
                 sessionId: _session?.sessionId,
                 onRequest: _session?.handle,
-                fullScreen: true,
+                // The COM host positions this child window inside the active
+                // PowerPoint slide; don't make the native child window fullscreen.
                 presentationMode: true,
               )
             : Scaffold(

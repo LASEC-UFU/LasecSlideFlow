@@ -1,6 +1,6 @@
 # Lazec Dashboard JavaScript Bridge v1
 
-Status: **implemented for the Windows Desktop WebView; schemas are being tightened and the PowerPoint adapter is pending**.
+Status: **implemented for the Windows Desktop WebView and wired into the PowerPoint COM host; actual PowerPoint WebView rendering is still under acceptance testing**.
 
 Dashboard code receives only `window.lazec`; it never receives the named pipe, process handle, filesystem, native method channel, app credentials or arbitrary Core API. Each viewer creates a random session ID and injects the bridge before the package's main-frame script.
 

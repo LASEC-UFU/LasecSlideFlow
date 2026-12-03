@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/bootstrap/embedded_dashboard_host_io.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/domain/dashboard_runtime_bridge.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/ui/dashboard_runtime_view.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -57,4 +59,54 @@ void main() {
       expect(actionRect.bottom, lessThanOrEqualTo(180));
     });
   }
+
+  testWidgets(
+      'embedded PowerPoint runtime fills the host slide without native fullscreen',
+      (tester) async {
+    final packageBytes = File(
+            'integration_test/fixtures/calculus-lab-tank-process.lazecdashboard')
+        .readAsBytesSync();
+    final stateFile = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}dashboard-host-embed-$pid.json');
+    stateFile.writeAsStringSync(jsonEncode({
+      'packageBase64': base64Encode(packageBytes),
+      'packageSha256': sha256.convert(packageBytes).toString(),
+      'activityId': 'embedded-host-test',
+      'slideId': 'embedded-slide-test',
+    }));
+    var sessionClosed = false;
+    addTearDown(() {
+      if (stateFile.existsSync()) stateFile.deleteSync();
+    });
+
+    final app = await tester.runAsync(() => buildEmbeddedDashboardHost(
+          ['--dashboard-state', stateFile.path],
+          runtimeAvailability: () async => true,
+          runtimeFactory: ({
+            required activityId,
+            required slideId,
+            required activity,
+            required package,
+          }) async =>
+              DashboardRuntimeBridgeSession(
+            sessionId: 'embedded-host-test-session',
+            handle: (_) async => null,
+            close: () async => sessionClosed = true,
+          ),
+        ));
+    await tester.pumpWidget(app!);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Executar no PowerPoint'));
+    await tester.pumpAndSettle();
+
+    final viewer = tester.widget<DashboardRuntimeView>(
+      find.byType(DashboardRuntimeView),
+    );
+    expect(viewer.presentationMode, isTrue);
+    expect(viewer.fullScreen, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(sessionClosed, isTrue);
+  });
 }

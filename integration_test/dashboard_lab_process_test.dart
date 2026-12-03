@@ -281,9 +281,15 @@ void main() {
       expect(await snapshot('#tkPlant'), contains('Processo ligado'));
       await controller.evaluateJavascript(
           source: "document.querySelector('#tkRun')?.click()");
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      var runStatus = await snapshot('#tkStatus');
+      for (var attempt = 0;
+          attempt < 30 && !runStatus.contains('Executando');
+          attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        runStatus = await snapshot('#tkStatus');
+      }
       expect(operations, contains('run'));
-      expect(await snapshot('#tkStatus'), contains('Executando'));
+      expect(runStatus, contains('Executando'));
       await controller.evaluateJavascript(
           source:
               "(() => { const e=document.querySelector('#tk_qIn'); e.value='1.5'; e.dispatchEvent(new Event('input',{bubbles:true})); return true; })()");
