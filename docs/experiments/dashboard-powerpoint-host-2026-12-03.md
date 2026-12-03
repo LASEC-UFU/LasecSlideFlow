@@ -23,3 +23,9 @@ O ensaio usou um deck de teste somente leitura, uma máquina, um Core compatíve
 O pacote embutido, o handshake Core, a inicialização do viewer, a navegação de janela entre edição e apresentação e o conteúdo DOM do WebView estão confirmados neste cenário. A correção do parent foi integrada em `bf2ae32` (`fix(powerpoint): reparent dashboard host during slideshow`). A conclusão funcional do host e uma nova release dependem de uma captura/inspeção confiável dos pixels apresentados pelo PowerPoint e de uma execução do controle do Laboratório nessa apresentação. O teste integrado do player continua sendo evidência complementar; não substitui esse aceite COM/Office.
 
 ![Conteúdo retornado por WebView2 durante o teste hospedado pelo PowerPoint](dashboard-powerpoint-webview-2026-12-03.png)
+
+## Reteste de captura da tela composta - 2026-12-03
+
+Após a tentativa anterior com `PrintWindow`, o fixture foi aberto novamente no PowerPoint 16.0 via COM e o slideshow iniciou no slide 1. A tentativa de captura pela superfície de desktop (`System.Drawing.Graphics.CopyFromScreen`, tela primária de 1920 × 1080) gerou uma imagem inteiramente preta de 8.167 bytes e lançou `Win32Exception: Identificador inválido`. A imagem temporária foi inspecionada; não contém pixels do Office nem do viewer. O runtime de computer-use também continua falhando antes da inicialização (`failed to write kernel assets`, erro 3).
+
+Este reteste confirma a indisponibilidade de uma captura interativa/composited confiável neste ambiente. Ele não demonstra defeito de renderização do PowerPoint, nem confirma visualmente o viewer. O gate permanece: verificar pixels e clicar no controle `#tkRun` durante a apresentação em uma sessão desktop acessível, então registrar a captura e o resultado do Core.
