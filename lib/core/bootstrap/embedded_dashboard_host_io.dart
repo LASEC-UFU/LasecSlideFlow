@@ -14,7 +14,8 @@ import '../../pptx_editor/presentation/ui/dashboard_runtime_view.dart';
 
 /// PowerPoint COM starts this isolated viewer with a package extracted from the
 /// presentation's Lazec Custom XML part. The package is validated again here.
-Future<Widget?> buildEmbeddedDashboardHost(List<String> arguments) async {
+Future<Widget?> buildEmbeddedDashboardHost(List<String> arguments,
+    {Future<bool> Function()? runtimeAvailability}) async {
   final flag = arguments.indexOf('--dashboard-state');
   if (flag < 0) return null;
   if (flag + 1 >= arguments.length) {
@@ -41,6 +42,8 @@ Future<Widget?> buildEmbeddedDashboardHost(List<String> arguments) async {
     activityId: activityId,
     slideId: slideId,
     packageSha256: expectedHash,
+    runtimeAvailability:
+        runtimeAvailability ?? DashboardCoreProvider.isRuntimeAvailable,
   );
 }
 
@@ -55,12 +58,14 @@ class _EmbeddedDashboardApp extends StatefulWidget {
   final String activityId;
   final String slideId;
   final String packageSha256;
+  final Future<bool> Function() runtimeAvailability;
 
   const _EmbeddedDashboardApp({
     required this.package,
     required this.activityId,
     required this.slideId,
     required this.packageSha256,
+    required this.runtimeAvailability,
   });
 
   @override
@@ -70,10 +75,39 @@ class _EmbeddedDashboardApp extends StatefulWidget {
 class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   DashboardRuntimeBridgeSession? _session;
   bool _starting = false;
+  bool _checkingRuntime = false;
+  bool _runtimeAvailable = false;
   String? _error;
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.package.mode == 'lasecsimul-core') {
+      _checkingRuntime = true;
+      unawaited(_probeRuntime());
+    }
+  }
+
+  Future<void> _probeRuntime() async {
+    final available = await widget.runtimeAvailability();
+    if (!mounted) return;
+    setState(() {
+      _runtimeAvailable = available;
+      _checkingRuntime = false;
+    });
+  }
+
+  Future<void> _checkRuntimeAgain() async {
+    if (_checkingRuntime) return;
+    setState(() {
+      _checkingRuntime = true;
+      _error = null;
+    });
+    await _probeRuntime();
+  }
+
   Future<void> _start() async {
-    if (_starting) return;
+    if (_starting || _checkingRuntime || !_runtimeAvailable) return;
     setState(() {
       _starting = true;
       _error = null;
@@ -96,7 +130,8 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
         }
       }
     } catch (error) {
-      _error = '$error';
+      _error = 'Não foi possível iniciar o runtime do LasecSimul.\n'
+          'Detalhes: $error';
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -153,12 +188,15 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
                                                 .titleLarge),
                                     SizedBox(height: compact ? 2 : 12),
                                     Text(
-                                        compact
-                                            ? 'Sessão local do Core LasecSimul.'
-                                            : widget.package.mode ==
-                                                    'lasecsimul-core'
-                                                ? 'Este pacote abrirá uma sessão isolada do Core LasecSimul neste computador.'
-                                                : 'Este pacote contém apenas uma prévia estática e não pode ser executado.',
+                                        _checkingRuntime
+                                            ? 'Verificando o Core local…'
+                                            : !_runtimeAvailable
+                                                ? compact
+                                                    ? 'Runtime LasecSimul não encontrado.'
+                                                    : 'Runtime LasecSimul não encontrado. Instale a extensão LasecSimul ou configure LASECSIMUL_CORE_PATH.'
+                                                : compact
+                                                    ? 'Sessão local do Core LasecSimul.'
+                                                    : 'Este pacote abrirá uma sessão isolada do Core LasecSimul neste computador.',
                                         textAlign: TextAlign.center,
                                         maxLines: compact ? 2 : null,
                                         overflow: compact
@@ -172,21 +210,43 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
                                     ],
                                     SizedBox(height: compact ? 8 : 20),
                                     if (widget.package.mode ==
-                                        'lasecsimul-core')
-                                      FilledButton.icon(
-                                        onPressed: _starting ? null : _start,
-                                        icon: _starting
-                                            ? const SizedBox(
-                                                width: 18,
-                                                height: 18,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                        strokeWidth: 2))
-                                            : const Icon(Icons.play_arrow),
-                                        label: Text(_starting
-                                            ? 'Iniciando…'
-                                            : 'Executar no PowerPoint'),
-                                      ),
+                                        'lasecsimul-core') ...[
+                                      if (_runtimeAvailable)
+                                        FilledButton.icon(
+                                          onPressed:
+                                              _starting || _checkingRuntime
+                                                  ? null
+                                                  : _start,
+                                          icon: _starting
+                                              ? const SizedBox(
+                                                  width: 18,
+                                                  height: 18,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                          strokeWidth: 2))
+                                              : const Icon(Icons.play_arrow),
+                                          label: Text(_starting
+                                              ? 'Iniciando…'
+                                              : 'Executar no PowerPoint'),
+                                        )
+                                      else
+                                        OutlinedButton.icon(
+                                          onPressed: _checkingRuntime
+                                              ? null
+                                              : _checkRuntimeAgain,
+                                          icon: _checkingRuntime
+                                              ? const SizedBox(
+                                                  width: 18,
+                                                  height: 18,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                          strokeWidth: 2))
+                                              : const Icon(Icons.refresh),
+                                          label: Text(_checkingRuntime
+                                              ? 'Verificando Core…'
+                                              : 'Verificar Core novamente'),
+                                        ),
+                                    ],
                                   ],
                                 ),
                               ),
