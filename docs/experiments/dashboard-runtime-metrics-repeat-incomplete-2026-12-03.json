@@ -1,0 +1,243 @@
+{
+  "packageId": "lasecsimul-core-cross-repository-fixture",
+  "authoringToolVersion": "0.0.100",
+  "coreStartupMs": 358,
+  "sliderUpdateTargets": 10,
+  "renderedUpdates": 10,
+  "sequentialMissedUpdates": 0,
+  "burstInputEvents": 60,
+  "burstCoreWrites": 2,
+  "burstCoalescedEvents": 58,
+  "sustainedInputRates": [
+    {
+      "requestedHz": 10,
+      "durationMs": 20000,
+      "eventsDispatched": 200,
+      "coreWrites": 200,
+      "coalescedEvents": 0,
+      "coreOutputRequests": 699,
+      "coreOutputSnapshotsDelivered": 700,
+      "coreOutputRequestFailures": 0,
+      "visibleReadoutChanges": 199,
+      "renderedTrendMutations": 579,
+      "coreSamplesGenerated": 0,
+      "coreSamplesEvicted": 0,
+      "coreSamplesCleared": 0,
+      "coreHistoryClockRewinds": 0,
+      "coreHistoryExplicitResets": 0,
+      "coreSamplesReceived": 0,
+      "samplesInferredDropped": 0,
+      "chartSamplesApplied": 700,
+      "snapshotFallbacks": 700,
+      "maximumConcurrentOutputRequests": 1,
+      "processResources": {
+        "sampleCount": 3,
+        "wallSeconds": 23.493,
+        "processTreeCpuSeconds": 30.265625,
+        "processTreeCpuPercentOfOneCore": 128.82826799472184,
+        "workingSetBytesMin": 571772928.0,
+        "workingSetBytesMax": 625397760.0,
+        "privateBytesMin": 475099136.0,
+        "privateBytesMax": 522723328.0
+      },
+      "parameterWriteLatencyMs": {
+        "sampleCount": 200,
+        "p50": 16,
+        "p95": 31,
+        "p99": 35,
+        "max": 36
+      },
+      "finalValueVisible": "6.00 V"
+    },
+    {
+      "requestedHz": 30,
+      "durationMs": 20000,
+      "eventsDispatched": 607,
+      "coreWrites": 607,
+      "coalescedEvents": 0,
+      "coreOutputRequests": 714,
+      "coreOutputSnapshotsDelivered": 714,
+      "coreOutputRequestFailures": 0,
+      "visibleReadoutChanges": 604,
+      "renderedTrendMutations": 607,
+      "coreSamplesGenerated": 0,
+      "coreSamplesEvicted": 0,
+      "coreSamplesCleared": 0,
+      "coreHistoryClockRewinds": 0,
+      "coreHistoryExplicitResets": 0,
+      "coreSamplesReceived": 0,
+      "samplesInferredDropped": 0,
+      "chartSamplesApplied": 714,
+      "snapshotFallbacks": 714,
+      "maximumConcurrentOutputRequests": 1,
+      "processResources": {
+        "sampleCount": 3,
+        "wallSeconds": 23.03,
+        "processTreeCpuSeconds": 34.140625,
+        "processTreeCpuPercentOfOneCore": 148.24413808076423,
+        "workingSetBytesMin": 527462400.0,
+        "workingSetBytesMax": 576159744.0,
+        "privateBytesMin": 520867840.0,
+        "privateBytesMax": 574103552.0
+      },
+      "parameterWriteLatencyMs": {
+        "sampleCount": 607,
+        "p50": 28,
+        "p95": 33,
+        "p99": 36,
+        "max": 37
+      },
+      "finalValueVisible": "8.00 V"
+    },
+    {
+      "requestedHz": 60,
+      "durationMs": 20000,
+      "eventsDispatched": 1250,
+      "coreWrites": 681,
+      "coalescedEvents": 569,
+      "coreOutputRequests": 692,
+      "coreOutputSnapshotsDelivered": 692,
+      "coreOutputRequestFailures": 0,
+      "visibleReadoutChanges": 594,
+      "renderedTrendMutations": 595,
+      "coreSamplesGenerated": 0,
+      "coreSamplesEvicted": 0,
+      "coreSamplesCleared": 0,
+      "coreHistoryClockRewinds": 0,
+      "coreHistoryExplicitResets": 0,
+      "coreSamplesReceived": 0,
+      "samplesInferredDropped": 0,
+      "chartSamplesApplied": 692,
+      "snapshotFallbacks": 692,
+      "maximumConcurrentOutputRequests": 1,
+      "processResources": {
+        "sampleCount": 3,
+        "wallSeconds": 22.682,
+        "processTreeCpuSeconds": 31.578125,
+        "processTreeCpuPercentOfOneCore": 139.2210783881492,
+        "workingSetBytesMin": 332140544.0,
+        "workingSetBytesMax": 480309248.0,
+        "privateBytesMin": 527085568.0,
+        "privateBytesMax": 536309760.0
+      },
+      "parameterWriteLatencyMs": {
+        "sampleCount": 681,
+        "p50": 29,
+        "p95": 30,
+        "p99": 31,
+        "max": 32
+      },
+      "finalValueVisible": "9.00 V"
+    }
+  ],
+  "processTreeSamples": [
+    {
+      "timestampUtc": "2026-12-03T20:41:23.0016081Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 571772928,
+      "privateBytes": 475099136,
+      "cpuSeconds": 12.25,
+      "elapsedMs": 0,
+      "requestedHz": 10
+    },
+    {
+      "timestampUtc": "2026-12-03T20:41:33.9236904Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 625397760,
+      "privateBytes": 507174912,
+      "cpuSeconds": 28.1875,
+      "elapsedMs": 12683,
+      "requestedHz": 10
+    },
+    {
+      "timestampUtc": "2026-12-03T20:41:44.7337629Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 577110016,
+      "privateBytes": 522723328,
+      "cpuSeconds": 42.515625,
+      "elapsedMs": 23493,
+      "requestedHz": 10
+    },
+    {
+      "timestampUtc": "2026-12-03T20:41:46.0543066Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 576159744,
+      "privateBytes": 520867840,
+      "cpuSeconds": 44.609375,
+      "elapsedMs": 0,
+      "requestedHz": 30
+    },
+    {
+      "timestampUtc": "2026-12-03T20:41:56.8832606Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 567148544,
+      "privateBytes": 528101376,
+      "cpuSeconds": 60.46875,
+      "elapsedMs": 11625,
+      "requestedHz": 30
+    },
+    {
+      "timestampUtc": "2026-12-03T20:42:08.1937086Z",
+      "rootPid": 31296,
+      "processCount": 11,
+      "workingSetBytes": 527462400,
+      "privateBytes": 574103552,
+      "cpuSeconds": 78.75,
+      "elapsedMs": 23030,
+      "requestedHz": 30
+    },
+    {
+      "timestampUtc": "2026-12-03T20:42:09.7201444Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 480309248,
+      "privateBytes": 536309760,
+      "cpuSeconds": 79.328125,
+      "elapsedMs": 0,
+      "requestedHz": 60
+    },
+    {
+      "timestampUtc": "2026-12-03T20:42:20.6603624Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 401289216,
+      "privateBytes": 530763776,
+      "cpuSeconds": 94.6875,
+      "elapsedMs": 11881,
+      "requestedHz": 60
+    },
+    {
+      "timestampUtc": "2026-12-03T20:42:31.4920036Z",
+      "rootPid": 31296,
+      "processCount": 10,
+      "workingSetBytes": 332140544,
+      "privateBytes": 527085568,
+      "cpuSeconds": 110.90625,
+      "elapsedMs": 22682,
+      "requestedHz": 60
+    }
+  ],
+  "processTreeSampling": "Windows Get-CimInstance descendants of the SlideFlow process; CPU is cumulative process CPU time, memory is summed working set/private bytes",
+  "sliderToVisibleReadoutMs": {
+    "samples": [
+      127,
+      77,
+      95,
+      92,
+      78,
+      97,
+      78,
+      93,
+      93,
+      64
+    ],
+    "p50": 92,
+    "p95": 127
+  },
+  "measurement": "single local fixture, one Windows machine, WebView DOM readback"
+}
