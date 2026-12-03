@@ -268,6 +268,7 @@ class DashboardPackage {
       'parameters',
       'simulation-control',
       'dashboard-events',
+      'lab-process',
     };
     final rawCapabilities = manifest['capabilities'] ?? const <Object?>[];
     if (rawCapabilities is! List ||
@@ -276,6 +277,7 @@ class DashboardPackage {
             (item) => item is! String || !knownCapabilities.contains(item))) {
       throw const FormatException('Dashboard capabilities are invalid.');
     }
+    _validateLabProcessContract(manifest, rawCapabilities);
 
     // This runtime currently grants no external permission. A package asking
     // for network, filesystem, native APIs or unknown permissions is rejected
@@ -338,6 +340,111 @@ class DashboardPackage {
     }
   }
 
+  static void _validateLabProcessContract(
+      Map<String, Object?> manifest, List<Object?> capabilities) {
+    const extensionId = 'lasecsimul.calculus-lab.v1';
+    final extensions = manifest['extensions'];
+    final rawLab = extensions is Map ? extensions[extensionId] : null;
+    final declaresLab = capabilities.contains('lab-process');
+    if (!declaresLab && rawLab == null) return;
+    if (!declaresLab ||
+        extensions is! Map ||
+        rawLab is! Map ||
+        rawLab['schemaVersion'] != 1 ||
+        rawLab['processes'] is! List) {
+      throw const FormatException(
+          'Dashboard Calculus Lab process contract is invalid.');
+    }
+    final processes = rawLab['processes'] as List;
+    if (processes.isEmpty || processes.length > 128) {
+      throw const FormatException(
+          'Dashboard Calculus Lab process count is invalid.');
+    }
+    final activityIds = <String>{};
+    final componentIds = <String>{};
+    for (final raw in processes) {
+      if (raw is! Map ||
+          raw['activityId'] is! String ||
+          !RegExp(r'^[A-Za-z0-9_.:-]{1,128}$')
+              .hasMatch(raw['activityId'] as String) ||
+          !activityIds.add(raw['activityId'] as String) ||
+          raw['componentId'] is! String ||
+          (raw['componentId'] as String).isEmpty ||
+          !componentIds.add(raw['componentId'] as String) ||
+          !{'tank', 'firstOrder', 'sensor'}.contains(raw['kind']) ||
+          raw['periodNs'] is! int ||
+          (raw['periodNs'] as int) < 1 ||
+          (raw['periodNs'] as int) > 60000000000 ||
+          raw['series'] is! List ||
+          (raw['series'] as List).isEmpty ||
+          (raw['series'] as List).length > 64 ||
+          raw['parameters'] is! List ||
+          (raw['parameters'] as List).isEmpty ||
+          (raw['parameters'] as List).length > 64 ||
+          raw['initialValues'] is! Map) {
+        throw const FormatException(
+            'Dashboard Calculus Lab process binding is invalid.');
+      }
+      final channelIds = <String>{};
+      for (final channel in raw['series'] as List) {
+        if (channel is! Map ||
+            channel['id'] is! String ||
+            (channel['id'] as String).isEmpty ||
+            !channelIds.add(channel['id'] as String) ||
+            channel['localId'] is! String ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,128}$')
+                .hasMatch(channel['localId'] as String) ||
+            channel['port'] is! String ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,128}$')
+                .hasMatch(channel['port'] as String) ||
+            channel['unit'] is! String ||
+            channel['interpolation'] is! String) {
+          throw const FormatException(
+              'Dashboard Calculus Lab series binding is invalid.');
+        }
+      }
+      final parameterIds = <String>{};
+      for (final parameter in raw['parameters'] as List) {
+        if (parameter is! Map ||
+            parameter['id'] is! String ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,128}$')
+                .hasMatch(parameter['id'] as String) ||
+            !parameterIds.add(parameter['id'] as String) ||
+            parameter['localId'] is! String ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,128}$')
+                .hasMatch(parameter['localId'] as String) ||
+            parameter['property'] is! String ||
+            !RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$')
+                .hasMatch(parameter['property'] as String) ||
+            parameter['minimum'] is! num ||
+            parameter['maximum'] is! num ||
+            !(parameter['minimum'] as num).isFinite ||
+            !(parameter['maximum'] as num).isFinite ||
+            (parameter['minimum'] as num) > (parameter['maximum'] as num) ||
+            !{'live', 'stop-required'}.contains(parameter['policy']) ||
+            !{
+              'direct',
+              'first-order-gain',
+              'first-order-tau',
+              'first-order-initial'
+            }.contains(parameter['writeKind'])) {
+          throw const FormatException(
+              'Dashboard Calculus Lab parameter binding is invalid.');
+        }
+      }
+      final initialValues = raw['initialValues'] as Map;
+      for (final entry in initialValues.entries) {
+        if (entry.key is! String ||
+            !parameterIds.contains(entry.key) ||
+            entry.value is! num ||
+            !(entry.value as num).isFinite) {
+          throw const FormatException(
+              'Dashboard Calculus Lab initial parameter is invalid.');
+        }
+      }
+    }
+  }
+
   static bool _hasPngHeader(Uint8List bytes) {
     const signature = [137, 80, 78, 71, 13, 10, 26, 10];
     if (bytes.length < 24) return false;
@@ -362,9 +469,43 @@ class DashboardPackage {
     }
     final components = decoded['components'] as List;
     final wires = decoded['wires'] as List;
-    if (components.length > 10000 || wires.length > 50000) {
+    final rawSubcircuits = decoded['subcircuits'] ?? const <Object?>[];
+    if (components.length > 10000 ||
+        wires.length > 50000 ||
+        rawSubcircuits is! List ||
+        rawSubcircuits.length > 256) {
       throw const FormatException(
           'Resolved Core model exceeds runtime limits.');
+    }
+    final subcircuitIds = <String>{};
+    for (final raw in rawSubcircuits) {
+      if (raw is! Map ||
+          raw['typeId'] is! String ||
+          !RegExp(r'^subsystem\.[A-Za-z0-9_.-]{1,240}$')
+              .hasMatch(raw['typeId'] as String) ||
+          raw['name'] is! String ||
+          raw['components'] is! List ||
+          (raw['components'] as List).length > 10000 ||
+          !subcircuitIds.add(raw['typeId'] as String) ||
+          utf8.encode(jsonEncode(raw)).length > 16 * 1024 * 1024) {
+        throw const FormatException(
+            'Resolved Core model contains an invalid embedded subcircuit.');
+      }
+    }
+    for (final raw in rawSubcircuits) {
+      final definition = raw as Map;
+      for (final child in definition['components'] as List) {
+        if (child is! Map || child['typeId'] is! String) {
+          throw const FormatException(
+              'Embedded subcircuit contains an invalid component.');
+        }
+        final childTypeId = child['typeId'] as String;
+        if (childTypeId.startsWith('subsystem.') &&
+            !subcircuitIds.contains(childTypeId)) {
+          throw const FormatException(
+              'Embedded subcircuit references a missing definition.');
+        }
+      }
     }
     final ids = <String>{};
     final pinsByComponent = <String, Set<String>>{};
@@ -407,6 +548,11 @@ class DashboardPackage {
         }
       }
       pinsByComponent[componentId] = pins;
+      final typeId = raw['typeId'] as String;
+      if (typeId.startsWith('subsystem.') && !subcircuitIds.contains(typeId)) {
+        throw const FormatException(
+            'Resolved Core model is missing a component subcircuit definition.');
+      }
     }
     for (final raw in wires) {
       if (raw is! Map ||

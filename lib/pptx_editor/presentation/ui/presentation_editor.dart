@@ -494,7 +494,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         builder: (dialogContext) => AlertDialog(
           title: const Text('Preview copiado sem o pacote Dashboard'),
           content: const Text(
-            'O PowerPoint copiou a imagem estática, mas não transferiu o Custom XML nem o pacote .lazecdashboard da apresentação original. O preview continua visível, porém este slide não pode executar a simulação. Reimporte o pacote original para restaurar a interatividade.',
+            'O PowerPoint copiou a imagem estática, mas não transferiu os dados do Dashboard armazenados no PPTX original. O preview continua visível, porém este slide não pode executar a simulação. Reimporte a exportação original do LasecSimul para restaurar a interatividade.',
           ),
           actions: [
             TextButton(
@@ -2151,14 +2151,14 @@ class _PresentationEditorState extends State<PresentationEditor> {
                       : 'Importar do LasecSimul',
               hasSlide ? _importDashboardPackage : null,
               tooltip:
-                  'Importe uma exportação .lazecdashboard. Edite no VS Code/LasecSimul e reimporte para atualizar; o SlideFlow apenas visualiza e executa.',
+                  'Importe uma exportação do LasecSimul. O pacote fica armazenado dentro do PPTX; não é necessário manter um arquivo externo para abrir ou executar. Edite no VS Code/LasecSimul e importe novamente para atualizar.',
             ),
             _RibbonButton(
               Icons.info_outline,
               'Integridade e preview',
               hasDashboard || hasOrphanPreview ? _showDashboardDetails : null,
               tooltip: hasOrphanPreview
-                  ? 'A cópia do PowerPoint preservou o preview, mas não o pacote. Reimporte o .lazecdashboard para executar.'
+                  ? 'A cópia do PowerPoint preservou o preview, mas não transferiu os dados internos do Dashboard. Reimporte a exportação original do LasecSimul para executar.'
                   : 'Verifica hash e estrutura e abre a imagem de preview.',
             ),
             _RibbonButton(

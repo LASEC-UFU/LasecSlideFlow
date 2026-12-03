@@ -53,8 +53,9 @@ class DashboardCoreProvider {
     final sessionId = _randomToken(32);
     final connection = _DashboardCoreConnection(
         executablePath: executable, pipeName: pipeName);
+    _DashboardSimulationSession? session;
     try {
-      final session = _DashboardSimulationSession(
+      session = _DashboardSimulationSession(
         core: connection,
         model: Map<String, Object?>.from(decoded),
         manifest: package.manifest,
@@ -65,6 +66,7 @@ class DashboardCoreProvider {
       return DashboardRuntimeBridgeSession(
           sessionId: sessionId, handle: session.handle, close: session.close);
     } catch (_) {
+      await session?.close();
       await connection.close();
       rethrow;
     }
@@ -286,6 +288,7 @@ class _DashboardSimulationSession {
   final Map<String, Object?> model;
   final Map<String, Object?> manifest;
   final String sessionId;
+  Directory? _subcircuitDirectory;
   final Map<String, String> _instanceByComponent = {};
   final Map<String, int> _historySinceNsByOutput = {};
   final Map<String, int> _historyTotalRecordedByOutput = {};
@@ -295,6 +298,10 @@ class _DashboardSimulationSession {
   final Map<String, int> _historyExplicitResetsByOutput = {};
   final Map<String, Map<String, Object?>> _boundaryByComponent = {};
   final Map<String, Object?> _parameterValues = {};
+  final Map<String, Map<String, Object?>> _labProcessByActivity = {};
+  final Map<String, _DashboardLabSeriesSubscription> _labSeriesByActivity = {};
+  final Map<String, Map<String, double>> _labValuesByActivity = {};
+  String _labRunStatus = 'stopped';
   bool _closed = false;
 
   _DashboardSimulationSession(
@@ -306,6 +313,7 @@ class _DashboardSimulationSession {
   }
 
   Future<void> start() async {
+    await _registerEmbeddedSubcircuits();
     await core.request(
         'setSimulationConfig', model['simulationConfig'] ?? const {});
     await core.request(
@@ -361,8 +369,214 @@ class _DashboardSimulationSession {
       final to = _resolveEndpoint(Map<String, Object?>.from(raw['to'] as Map));
       await core.request('connectWire', {'from': from, 'to': to});
     }
+    await _prepareLabProcesses();
     _restoreParameterValues();
-    await core.request('start', const {});
+    if (_labProcessByActivity.isEmpty) {
+      await core.request('start', const {});
+      _labRunStatus = 'running';
+    }
+  }
+
+  Future<void> _prepareLabProcesses() async {
+    final extensions = manifest['extensions'];
+    if (extensions == null) return;
+    if (extensions is! Map) {
+      throw const FormatException('ExtensÃµes do pacote Dashboard invÃ¡lidas.');
+    }
+    final rawLab = extensions['lasecsimul.calculus-lab.v1'];
+    if (rawLab == null) return;
+    if (rawLab is! Map ||
+        rawLab['schemaVersion'] != 1 ||
+        rawLab['processes'] is! List) {
+      throw const FormatException(
+          'Contrato do LaboratÃ³rio de CÃ¡lculo invÃ¡lido.');
+    }
+    final processes = rawLab['processes'] as List;
+    if (processes.isEmpty || processes.length > 128) {
+      throw const FormatException(
+          'Quantidade de atividades de processo invÃ¡lida.');
+    }
+    for (final raw in processes) {
+      if (raw is! Map) {
+        throw const FormatException('Atividade de processo invÃ¡lida.');
+      }
+      final process = Map<String, Object?>.from(raw);
+      final activityId = process['activityId'];
+      final componentId = process['componentId'];
+      final kind = process['kind'];
+      final periodNs = process['periodNs'];
+      final rawSeries = process['series'];
+      final rawParameters = process['parameters'];
+      final initialValues = process['initialValues'];
+      if (activityId is! String ||
+          !RegExp(r'^[A-Za-z0-9_.:-]{1,128}$').hasMatch(activityId) ||
+          componentId is! String ||
+          !_instanceByComponent.containsKey(componentId) ||
+          !{'tank', 'firstOrder', 'sensor'}.contains(kind) ||
+          periodNs is! int ||
+          periodNs < 1 ||
+          periodNs > 60000000000 ||
+          rawSeries is! List ||
+          rawSeries.isEmpty ||
+          rawSeries.length > 64 ||
+          rawParameters is! List ||
+          rawParameters.isEmpty ||
+          rawParameters.length > 64 ||
+          initialValues is! Map ||
+          _labProcessByActivity.containsKey(activityId)) {
+        throw const FormatException(
+            'DefiniÃ§Ã£o de processo do LaboratÃ³rio invÃ¡lida.');
+      }
+      final channelIds = <String>{};
+      for (final rawChannel in rawSeries) {
+        if (rawChannel is! Map ||
+            rawChannel['id'] is! String ||
+            rawChannel['localId'] is! String ||
+            rawChannel['port'] is! String ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,128}$')
+                .hasMatch(rawChannel['localId']) ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,128}$').hasMatch(rawChannel['port']) ||
+            !channelIds.add(rawChannel['id'] as String)) {
+          throw const FormatException(
+              'Canal de sÃ©rie do LaboratÃ³rio invÃ¡lido.');
+        }
+      }
+      final parameterIds = <String>{};
+      for (final rawParameter in rawParameters) {
+        if (rawParameter is! Map ||
+            rawParameter['id'] is! String ||
+            rawParameter['localId'] is! String ||
+            rawParameter['property'] is! String ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,128}$')
+                .hasMatch(rawParameter['localId'] as String) ||
+            !RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$')
+                .hasMatch(rawParameter['property'] as String) ||
+            rawParameter['minimum'] is! num ||
+            rawParameter['maximum'] is! num ||
+            !(rawParameter['minimum'] as num).isFinite ||
+            !(rawParameter['maximum'] as num).isFinite ||
+            (rawParameter['minimum'] as num) >
+                (rawParameter['maximum'] as num) ||
+            !{'live', 'stop-required'}.contains(rawParameter['policy']) ||
+            !{
+              'direct',
+              'first-order-gain',
+              'first-order-tau',
+              'first-order-initial'
+            }.contains(rawParameter['writeKind']) ||
+            !parameterIds.add(rawParameter['id'] as String)) {
+          throw const FormatException('ParÃ¢metro do LaboratÃ³rio invÃ¡lido.');
+        }
+      }
+      for (final entry in initialValues.entries) {
+        if (entry.key is! String ||
+            entry.value is! num ||
+            !entry.value.isFinite ||
+            !parameterIds.contains(entry.key)) {
+          throw const FormatException(
+              'Valor inicial de parÃ¢metro do LaboratÃ³rio invÃ¡lido.');
+        }
+      }
+      _labProcessByActivity[activityId] = process;
+      _labValuesByActivity[activityId] = Map<String, double>.from(
+        initialValues.map((key, value) =>
+            MapEntry(key.toString(), (value as num).toDouble())),
+      );
+    }
+    final plantComponentIds = <String>{};
+    for (final entry in _labProcessByActivity.entries) {
+      final process = entry.value;
+      final componentId = process['componentId'] as String;
+      if (!plantComponentIds.add(componentId)) {
+        throw const FormatException(
+            'Duas atividades de processo nÃ£o podem compartilhar a mesma planta no PowerPoint.');
+      }
+      final parentInstanceId = _instanceByComponent[componentId]!;
+      final values = _labValuesByActivity[entry.key]!;
+      for (final id in values.keys.toList()) {
+        await _setLabParameter(process, parentInstanceId, id, values[id]!,
+            checkRunningPolicy: false);
+      }
+      final channels = <Map<String, Object?>>[];
+      for (final rawChannel in process['series'] as List) {
+        final channel = Map<String, Object?>.from(rawChannel as Map);
+        final child = await core.request('getSubcircuitChildInstanceId', {
+          'instanceId': parentInstanceId,
+          'localId': channel['localId'],
+        });
+        if (child is! Map || child['instanceId'] is! String) {
+          throw const FormatException(
+              'O Core nÃ£o resolveu o canal interno da planta.');
+        }
+        channel['instanceId'] = child['instanceId'];
+        channels.add(channel);
+      }
+      final response = await core.request('subscribeSeries', {
+        'channels': [
+          for (final channel in channels)
+            {
+              'instanceId': channel['instanceId'],
+              'port': channel['port'],
+              'element': 0
+            },
+        ],
+        'periodNs': process['periodNs'],
+        'capacityRows': 65536,
+      });
+      if (response is! Map || response['subscriptionId'] is! int) {
+        throw const FormatException(
+            'O Core nÃ£o criou a assinatura de sÃ©ries da planta.');
+      }
+      _labSeriesByActivity[entry.key] = _DashboardLabSeriesSubscription(
+        subscriptionId: response['subscriptionId'] as int,
+        channels: channels,
+        columnIds: (process['series'] as List)
+            .map((raw) => (raw as Map)['id'] as String)
+            .toList(),
+      );
+    }
+  }
+
+  /// Subcircuit definitions travel inside the validated dashboard package. The Core IPC currently
+  /// accepts definitions by path, so materialize only these JSON manifests in a private temporary
+  /// directory for the lifetime of this isolated Core session.
+  Future<void> _registerEmbeddedSubcircuits() async {
+    final rawDefinitions = model['subcircuits'];
+    if (rawDefinitions == null) return;
+    if (rawDefinitions is! List || rawDefinitions.length > 256) {
+      throw const FormatException(
+          'Lista de subsistemas do modelo Core invÃ¡lida.');
+    }
+    if (rawDefinitions.isEmpty) return;
+    final directory =
+        await Directory.systemTemp.createTemp('lazec-dashboard-subcircuits-');
+    _subcircuitDirectory = directory;
+    final seen = <String>{};
+    for (var index = 0; index < rawDefinitions.length; index++) {
+      final raw = rawDefinitions[index];
+      if (raw is! Map) {
+        throw const FormatException('DefiniÃ§Ã£o de subsistema invÃ¡lida.');
+      }
+      final definition = Map<String, Object?>.from(raw);
+      final typeId = definition['typeId'];
+      if (typeId is! String ||
+          !RegExp(r'^[A-Za-z0-9_.@-]{1,256}$').hasMatch(typeId) ||
+          !seen.add(typeId) ||
+          definition['components'] is! List) {
+        throw const FormatException(
+            'Identidade ou componentes de subsistema invÃ¡lidos.');
+      }
+      definition.remove('faceplate');
+      definition.remove('origin');
+      final file = File(
+          '${directory.path}${Platform.pathSeparator}subcircuit-$index.lssubcircuit');
+      await file.writeAsString('${jsonEncode(definition)}\n', flush: true);
+      await core.request('registerAdhocSubcircuit', {
+        'path': file.path,
+        'replace': true,
+        'returnPayload': false,
+      });
+    }
   }
 
   void _restoreParameterValues() {
@@ -436,19 +650,25 @@ class _DashboardSimulationSession {
       case 'simulation.start':
         _requireControl(bindings, 'resume');
         await core.request('resume', const {});
+        _labRunStatus = 'running';
         return true;
       case 'simulation.pause':
         _requireControl(bindings, 'pause');
         await core.request('pause', const {});
+        _labRunStatus = 'paused';
         return true;
       case 'simulation.reset':
         _requireControl(bindings, 'reset');
         await _reset();
+        _labRunStatus = 'running';
         return true;
       case 'simulation.step':
         _requireControl(bindings, 'step');
         await core.request('step', const {});
         return true;
+      case 'lab.process':
+        _requireCapability('lab-process');
+        return _handleLabProcess(request.payload);
       case 'event.emit':
         _requireCapability('dashboard-events');
         return {'accepted': true};
@@ -456,6 +676,279 @@ class _DashboardSimulationSession {
         throw const FormatException(
             'Operação não suportada pelo provider Core.');
     }
+  }
+
+  Future<Object?> _handleLabProcess(Map<String, Object?> payload) async {
+    final operation = payload['operation'];
+    final activityId = payload['activityId'];
+    if (operation is! String || activityId is! String) {
+      throw const FormatException('OperaÃ§Ã£o do LaboratÃ³rio invÃ¡lida.');
+    }
+    final process = _labProcessByActivity[activityId];
+    if (process == null) {
+      throw const FormatException(
+          'Atividade de processo nÃ£o autorizada pelo pacote.');
+    }
+    final componentId = process['componentId'] as String;
+    final parentInstanceId = _instanceByComponent[componentId]!;
+    switch (operation) {
+      case 'run':
+        final bindings = manifest['bindings'] as Map;
+        _requireControl(Map<String, Object?>.from(bindings), 'resume');
+        await core.request('start', const {});
+        _labRunStatus = 'running';
+        return {'status': _labRunStatus};
+      case 'pause':
+        final bindings = manifest['bindings'] as Map;
+        _requireControl(Map<String, Object?>.from(bindings), 'pause');
+        await core.request('pause', const {});
+        _labRunStatus = 'paused';
+        return {'status': _labRunStatus};
+      case 'restart':
+        final bindings = manifest['bindings'] as Map;
+        _requireControl(Map<String, Object?>.from(bindings), 'reset');
+        final parameters = payload['parameters'];
+        if (parameters is! Map) {
+          throw const FormatException('ParÃ¢metros de reinÃ­cio invÃ¡lidos.');
+        }
+        final targetValues =
+            Map<String, double>.from(_labValuesByActivity[activityId]!);
+        for (final entry in parameters.entries) {
+          if (entry.key is! String ||
+              entry.value is! num ||
+              !(entry.value as num).isFinite) {
+            throw const FormatException('Invalid restart parameter.');
+          }
+          Map? spec;
+          for (final rawParameter in process['parameters'] as List) {
+            if (rawParameter is Map && rawParameter['id'] == entry.key) {
+              spec = rawParameter;
+              break;
+            }
+          }
+          if (spec == null ||
+              (entry.value as num) < (spec['minimum'] as num) ||
+              (entry.value as num) > (spec['maximum'] as num)) {
+            throw const FormatException(
+                'Restart parameter is outside its contract.');
+          }
+          targetValues[entry.key as String] = (entry.value as num).toDouble();
+        }
+        if (process['kind'] == 'sensor' &&
+            (targetValues['pmax'] ?? double.negativeInfinity) <=
+                (targetValues['pmin'] ?? double.infinity)) {
+          throw const FormatException('Pmax must be greater than Pmin.');
+        }
+        await core.request('stop', const {});
+        _labRunStatus = 'stopped';
+        for (final entry in parameters.entries) {
+          if (entry.key is! String ||
+              entry.value is! num ||
+              !(entry.value as num).isFinite) {
+            throw const FormatException('ParÃ¢metro de reinÃ­cio invÃ¡lido.');
+          }
+          await _setLabParameter(process, parentInstanceId, entry.key as String,
+              (entry.value as num).toDouble(),
+              checkRunningPolicy: false);
+        }
+        return {'status': _labRunStatus};
+      case 'setParameter':
+        final id = payload['id'];
+        final value = payload['value'];
+        if (id is! String || value is! num || !value.isFinite) {
+          throw const FormatException('ParÃ¢metro do LaboratÃ³rio invÃ¡lido.');
+        }
+        return _setLabParameter(process, parentInstanceId, id, value.toDouble(),
+            checkRunningPolicy: true);
+      case 'drain':
+        return _drainLabSeries(activityId);
+      default:
+        throw const FormatException(
+            'OperaÃ§Ã£o do LaboratÃ³rio nÃ£o autorizada.');
+    }
+  }
+
+  Future<Object?> _setLabParameter(Map<String, Object?> process,
+      String parentInstanceId, String id, double value,
+      {required bool checkRunningPolicy}) async {
+    Map<String, Object?>? parameter;
+    for (final raw in process['parameters'] as List) {
+      if (raw is Map && raw['id'] == id) {
+        parameter = Map<String, Object?>.from(raw);
+        break;
+      }
+    }
+    if (parameter == null) {
+      throw const FormatException(
+          'ParÃ¢metro nÃ£o autorizado para esta atividade.');
+    }
+    if (value < (parameter['minimum'] as num) ||
+        value > (parameter['maximum'] as num)) {
+      throw const FormatException(
+          'Valor fora da faixa autorizada para o parÃ¢metro.');
+    }
+    if (checkRunningPolicy &&
+        parameter['policy'] == 'stop-required' &&
+        _labRunStatus != 'stopped') {
+      throw const FormatException(
+          'Este parÃ¢metro sÃ³ pode ser alterado com a simulaÃ§Ã£o parada. Use Reiniciar.');
+    }
+    final values = _labValuesByActivity[process['activityId'] as String]!;
+    if (process['kind'] == 'sensor' &&
+        ((id == 'pmin' && value >= (values['pmax'] ?? double.infinity)) ||
+            (id == 'pmax' &&
+                value <= (values['pmin'] ?? double.negativeInfinity)))) {
+      throw const FormatException('Pmax must be greater than Pmin.');
+    }
+    final writes = _labParameterWrites(parameter, value, values);
+    Object? appliedAtNs;
+    for (final entry in writes.entries) {
+      final result = await core.request('setSubcircuitChildProperty', {
+        'instanceId': parentInstanceId,
+        'localId': parameter['localId'],
+        'name': entry.key,
+        'value': entry.value,
+      });
+      if (result is Map && result['appliedAtNs'] is num) {
+        appliedAtNs = result['appliedAtNs'];
+      }
+    }
+    values[id] = value;
+    return {
+      'accepted': true,
+      if (appliedAtNs != null) 'appliedAtNs': appliedAtNs
+    };
+  }
+
+  Map<String, Object> _labParameterWrites(Map<String, Object?> parameter,
+      double value, Map<String, double> current) {
+    switch (parameter['writeKind']) {
+      case 'first-order-gain':
+        final tau = current['tau'] ?? 5;
+        final pole = exp(-0.01 / tau);
+        return {'Numerator': '[${_labNumber(value * (1 - pole))}]'};
+      case 'first-order-tau':
+        final gain = current['K'] ?? 2;
+        final pole = exp(-0.01 / value);
+        return {
+          'Numerator': '[${_labNumber(gain * (1 - pole))}]',
+          'Denominator': '[1 ${_labNumber(-pole)}]',
+        };
+      case 'first-order-initial':
+        final tau = current['tau'] ?? 5;
+        final gain = current['K'] ?? 2;
+        final numerator = gain * (1 - exp(-0.01 / tau));
+        if (numerator == 0 || !numerator.isFinite) {
+          throw const FormatException(
+              'NÃ£o foi possÃ­vel converter o estado inicial da planta.');
+        }
+        return {'InitialStates': _labNumber(value / numerator)};
+      case 'direct':
+        return {parameter['property'] as String: value};
+      default:
+        throw const FormatException(
+            'Regra de escrita de parÃ¢metro desconhecida.');
+    }
+  }
+
+  static String _labNumber(double value) =>
+      double.parse(value.toStringAsPrecision(15)).toString();
+
+  Future<Object?> _drainLabSeries(String activityId) async {
+    final store = _labSeriesByActivity[activityId];
+    if (store == null) {
+      throw const FormatException('A atividade nÃ£o possui sÃ©ries Core.');
+    }
+    final response = await core.request('getTelemetryFrame', {
+      'subscription': {
+        'items': const [],
+        'probes': const [],
+        'series': [
+          {
+            'subscriptionId': store.subscriptionId,
+            if (store.generation != null) 'generation': store.generation,
+            'sinceSeq': store.nextSeq,
+            'sinceEventSeq': store.nextEventSeq,
+            'columns': store.columnIds.length,
+          }
+        ],
+      },
+      'sinceGeneration': 0,
+    });
+    if (response is! Map ||
+        response['groups'] is! Map ||
+        (response['groups'] as Map)['series'] is! List) {
+      throw const FormatException(
+          'O Core retornou um lote de sÃ©ries invÃ¡lido.');
+    }
+    final chunks = (response['groups'] as Map)['series'] as List;
+    if (chunks.isEmpty || chunks.first is! Map) return null;
+    final chunk = Map<String, Object?>.from(chunks.first as Map);
+    if (chunk['missing'] == true ||
+        chunk['subscriptionId'] != store.subscriptionId ||
+        chunk['generation'] is! int ||
+        chunk['toSeq'] is! int ||
+        chunk['nextEventSeq'] is! int ||
+        chunk['tNs'] is! List ||
+        chunk['columns'] is! List ||
+        chunk['events'] is! List) {
+      throw const FormatException(
+          'O Core retornou uma sÃ©rie ausente ou malformada.');
+    }
+    final generation = chunk['generation'] as int;
+    final reset = store.generation != generation;
+    final rawTimes = chunk['tNs'] as List;
+    final rawColumns = chunk['columns'] as List;
+    if (rawColumns.length != store.columnIds.length ||
+        rawColumns.any(
+            (column) => column is! List || column.length != rawTimes.length)) {
+      throw const FormatException(
+          'As colunas da sÃ©rie Core nÃ£o correspondem ao contrato do LaboratÃ³rio.');
+    }
+    final times = rawTimes.map((item) {
+      if (item is! num || !item.isFinite) {
+        throw const FormatException('Tempo de amostra Core invÃ¡lido.');
+      }
+      return item.toDouble() * 1e-9;
+    }).toList();
+    final columns = rawColumns
+        .map((rawColumn) => (rawColumn as List).map((item) {
+              if (item is! num || !item.isFinite) {
+                throw const FormatException(
+                    'Valor de sÃ©rie Core nÃ£o resolvido.');
+              }
+              return item.toDouble();
+            }).toList())
+        .toList();
+    final events = (chunk['events'] as List).map((rawEvent) {
+      if (rawEvent is! Map ||
+          rawEvent['tNs'] is! num ||
+          !{'start', 'parameter'}.contains(rawEvent['kind'])) {
+        throw const FormatException('Evento de sÃ©rie Core invÃ¡lido.');
+      }
+      return <String, Object?>{
+        'tS': (rawEvent['tNs'] as num).toDouble() * 1e-9,
+        'kind': rawEvent['kind'],
+        if (rawEvent['name'] is String) 'name': rawEvent['name'],
+        if (rawEvent['value'] is num) 'value': rawEvent['value'],
+        if (rawEvent['instanceId'] is String)
+          'instanceId': rawEvent['instanceId'],
+      };
+    }).toList();
+    final lost = chunk['lost'] is num ? (chunk['lost'] as num).toInt() : 0;
+    store.generation = generation;
+    store.nextSeq = chunk['toSeq'] as int;
+    store.nextEventSeq = chunk['nextEventSeq'] as int;
+    if (!reset && times.isEmpty && events.isEmpty && lost == 0) return null;
+    return <String, Object?>{
+      'reset': reset,
+      'generation': generation,
+      'columns': store.columnIds,
+      't': times,
+      'values': columns,
+      'events': events,
+      'lost': lost,
+    };
   }
 
   Future<Map<String, Object?>> _readBindings(Object? raw) async {
@@ -765,7 +1258,8 @@ class _DashboardSimulationSession {
       'telemetry',
       'parameters',
       'simulation-control',
-      'dashboard-events'
+      'dashboard-events',
+      'lab-process'
     };
     if (rawCapabilities.toSet().length != rawCapabilities.length ||
         rawCapabilities.any((item) => !knownCapabilities.contains(item))) {
@@ -890,6 +1384,14 @@ class _DashboardSimulationSession {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    for (final store in _labSeriesByActivity.values) {
+      await core.request('unsubscribeSeries', {
+        'subscriptionId': store.subscriptionId
+      }).catchError((Object _) => null);
+    }
+    _labSeriesByActivity.clear();
+    _labProcessByActivity.clear();
+    _labValuesByActivity.clear();
     _instanceByComponent.clear();
     _historySinceNsByOutput.clear();
     _historyTotalRecordedByOutput.clear();
@@ -899,6 +1401,29 @@ class _DashboardSimulationSession {
     _historyExplicitResetsByOutput.clear();
     _boundaryByComponent.clear();
     _parameterValues.clear();
-    await core.close();
+    try {
+      await core.close();
+    } finally {
+      final directory = _subcircuitDirectory;
+      _subcircuitDirectory = null;
+      if (directory != null && await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+    }
   }
+}
+
+class _DashboardLabSeriesSubscription {
+  final int subscriptionId;
+  final List<Map<String, Object?>> channels;
+  final List<String> columnIds;
+  int? generation;
+  int nextSeq = 0;
+  int nextEventSeq = 0;
+
+  _DashboardLabSeriesSubscription({
+    required this.subscriptionId,
+    required this.channels,
+    required this.columnIds,
+  });
 }

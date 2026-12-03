@@ -24,6 +24,7 @@ Uint8List makePackage({
   bool inconsistentModelHash = false,
   bool inconsistentCoreModelHash = false,
   bool invalidCoreModel = false,
+  bool coreModelWithSubcircuit = false,
   int? coreModelSchemaVersion = 1,
   bool omitDeclaredFile = false,
   bool duplicateDeclaredFile = false,
@@ -39,7 +40,9 @@ Uint8List makePackage({
     if (includeModel)
       'simulation/core-model.json': utf8.encode(invalidCoreModel
           ? '{"components":[{"id":"c1","typeId":"other.ground","properties":{},"pins":[{"id":"p1","x":0,"y":0}]}],"wires":[{"from":{"componentId":"c1","pinId":"missing"},"to":{"componentId":"c1","pinId":"p1"}}]}'
-          : '{"components":[],"wires":[]}'),
+          : coreModelWithSubcircuit
+              ? '{"components":[{"id":"plant","typeId":"subsystem.plant","properties":{},"pins":[{"id":"out","x":0,"y":0}]}],"wires":[],"subcircuits":[{"schemaVersion":3,"typeId":"subsystem.plant","name":"Plant","components":[]}]}'
+              : '{"components":[],"wires":[]}'),
     if (!previewOnlyWithoutPreview) 'preview.png': previewBytes,
   };
   String digest(String path) => sha256.convert(content[path]!).toString();
@@ -207,6 +210,75 @@ void main() {
         throwsFormatException);
     expect(() => DashboardPackage.decode(makePackage(invalidCoreModel: true)),
         throwsFormatException);
+  });
+
+  test('accepts an embedded Core subcircuit definition', () {
+    final package =
+        DashboardPackage.decode(makePackage(coreModelWithSubcircuit: true));
+    expect(package.resolvedCoreModel, isNotNull);
+  });
+
+  test('accepts an allowlisted Core-backed Calculus Lab process', () {
+    final package = DashboardPackage.decode(makePackage(
+      coreModelWithSubcircuit: true,
+      manifestOverrides: {
+        'capabilities': ['lab-process'],
+        'extensions': {
+          'lasecsimul.calculus-lab.v1': {
+            'schemaVersion': 1,
+            'processes': [
+              {
+                'activityId': 'tank-activity',
+                'kind': 'tank',
+                'componentId': 'plant',
+                'componentTypeId': 'subcircuits.process.hydraulic_tank',
+                'periodNs': 10000000,
+                'series': [
+                  {
+                    'id': 'V',
+                    'localId': 'acc',
+                    'port': 'out',
+                    'unit': 'L',
+                    'interpolation': 'linear'
+                  }
+                ],
+                'parameters': [
+                  {
+                    'id': 'qIn',
+                    'localId': 'c_qin',
+                    'property': 'value',
+                    'propertyNames': ['value'],
+                    'minimum': 0,
+                    'maximum': 2,
+                    'step': 0.05,
+                    'policy': 'live',
+                    'writeKind': 'direct'
+                  }
+                ],
+                'initialValues': {'qIn': 1}
+              }
+            ]
+          }
+        }
+      },
+    ));
+
+    expect(package.manifest['capabilities'], contains('lab-process'));
+  });
+
+  test('rejects malformed Lab process extensions before Core starts', () {
+    expect(
+      () => DashboardPackage.decode(makePackage(
+        coreModelWithSubcircuit: true,
+        manifestOverrides: {
+          'capabilities': ['lab-process'],
+          'extensions': {
+            'lasecsimul.calculus-lab.v1': {'schemaVersion': 99, 'processes': []}
+          }
+        },
+      )),
+      throwsFormatException,
+    );
   });
 
   test('rejects manifest references to missing files', () {

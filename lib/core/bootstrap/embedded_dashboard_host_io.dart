@@ -1,0 +1,202 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+
+import '../../pptx_editor/presentation/domain/dashboard_activity.dart';
+import '../../pptx_editor/presentation/domain/dashboard_runtime_bridge.dart';
+import '../../pptx_editor/presentation/infrastructure/dashboard_core_provider.dart';
+import '../../pptx_editor/presentation/infrastructure/dashboard_package.dart';
+import '../../pptx_editor/presentation/ui/dashboard_runtime_view.dart';
+
+/// PowerPoint COM starts this isolated viewer with a package extracted from the
+/// presentation's Lazec Custom XML part. The package is validated again here.
+Future<Widget?> buildEmbeddedDashboardHost(List<String> arguments) async {
+  final flag = arguments.indexOf('--dashboard-state');
+  if (flag < 0) return null;
+  if (flag + 1 >= arguments.length) {
+    throw const FormatException('Arquivo de estado do dashboard ausente.');
+  }
+  final stateFile = File(arguments[flag + 1]);
+  final state = jsonDecode(await stateFile.readAsString());
+  if (state is! Map || state['packageBase64'] is! String) {
+    throw const FormatException('Estado do dashboard inválido.');
+  }
+  final packageBytes = base64Decode(state['packageBase64'] as String);
+  final package = DashboardPackage.decode(Uint8List.fromList(packageBytes));
+  final expectedHash = state['packageSha256'];
+  if (expectedHash is! String || _sha256(packageBytes) != expectedHash) {
+    throw const FormatException('Hash do pacote não confere com o PPTX.');
+  }
+  final activityId = state['activityId'];
+  final slideId = state['slideId'];
+  if (activityId is! String || slideId is! String) {
+    throw const FormatException('Identidade da atividade inválida.');
+  }
+  return _EmbeddedDashboardApp(
+    package: package,
+    activityId: activityId,
+    slideId: slideId,
+    packageSha256: expectedHash,
+  );
+}
+
+String _sha256(List<int> bytes) {
+  // DashboardPackage checks every member; this digest is used as the activity
+  // identity by the existing, allowlisted Core provider.
+  return sha256.convert(bytes).toString();
+}
+
+class _EmbeddedDashboardApp extends StatefulWidget {
+  final DashboardPackage package;
+  final String activityId;
+  final String slideId;
+  final String packageSha256;
+
+  const _EmbeddedDashboardApp({
+    required this.package,
+    required this.activityId,
+    required this.slideId,
+    required this.packageSha256,
+  });
+
+  @override
+  State<_EmbeddedDashboardApp> createState() => _EmbeddedDashboardAppState();
+}
+
+class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
+  DashboardRuntimeBridgeSession? _session;
+  bool _starting = false;
+  String? _error;
+
+  Future<void> _start() async {
+    if (_starting) return;
+    setState(() {
+      _starting = true;
+      _error = null;
+    });
+    try {
+      if (widget.package.mode == 'lasecsimul-core') {
+        final activity = DashboardActivity(
+          packageId: widget.package.packageId,
+          sha256: widget.packageSha256,
+        );
+        _session = await DashboardCoreProvider.create(
+          activityId: widget.activityId,
+          slideId: widget.slideId,
+          activity: activity,
+          package: widget.package,
+        );
+        if (_session == null) {
+          throw StateError(
+              'O Core instalado do LasecSimul não está disponível.');
+        }
+      }
+    } catch (error) {
+      _error = '$error';
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    final session = _session;
+    if (session != null) unawaited(session.close());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: _session != null || widget.package.mode == 'offline-interactive'
+            ? DashboardRuntimeView(
+                package: widget.package,
+                sessionId: _session?.sessionId,
+                onRequest: _session?.handle,
+                fullScreen: true,
+                presentationMode: true,
+              )
+            : Scaffold(
+                backgroundColor: const Color(0xff101820),
+                body: SafeArea(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compact = constraints.maxHeight < 280 ||
+                          constraints.maxWidth < 420;
+                      return SingleChildScrollView(
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 560),
+                            child: Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(compact ? 10 : 28),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (!compact) ...[
+                                      const Icon(Icons.play_circle_outline,
+                                          size: 48),
+                                      const SizedBox(height: 16),
+                                    ],
+                                    Text('Executar ${widget.package.name}?',
+                                        textAlign: TextAlign.center,
+                                        style: compact
+                                            ? Theme.of(context)
+                                                .textTheme
+                                                .titleSmall
+                                            : Theme.of(context)
+                                                .textTheme
+                                                .titleLarge),
+                                    SizedBox(height: compact ? 2 : 12),
+                                    Text(
+                                        compact
+                                            ? 'Sessão local do Core LasecSimul.'
+                                            : widget.package.mode ==
+                                                    'lasecsimul-core'
+                                                ? 'Este pacote abrirá uma sessão isolada do Core LasecSimul neste computador.'
+                                                : 'Este pacote contém apenas uma prévia estática e não pode ser executado.',
+                                        textAlign: TextAlign.center,
+                                        maxLines: compact ? 2 : null,
+                                        overflow: compact
+                                            ? TextOverflow.ellipsis
+                                            : TextOverflow.visible),
+                                    if (_error != null) ...[
+                                      const SizedBox(height: 12),
+                                      SelectableText(_error!,
+                                          style: const TextStyle(
+                                              color: Colors.redAccent)),
+                                    ],
+                                    SizedBox(height: compact ? 8 : 20),
+                                    if (widget.package.mode ==
+                                        'lasecsimul-core')
+                                      FilledButton.icon(
+                                        onPressed: _starting ? null : _start,
+                                        icon: _starting
+                                            ? const SizedBox(
+                                                width: 18,
+                                                height: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                        strokeWidth: 2))
+                                            : const Icon(Icons.play_arrow),
+                                        label: Text(_starting
+                                            ? 'Iniciando…'
+                                            : 'Executar no PowerPoint'),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+      );
+}

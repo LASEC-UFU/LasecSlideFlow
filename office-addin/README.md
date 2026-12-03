@@ -48,3 +48,11 @@ O editor local oferece múltipla escolha, verdadeiro/falso, resposta curta, num�
 ## Variante Office.js
 
 Os manifestos de desenvolvimento continuam disponíveis no repositório, com a aba LasecFlow. Essa variante carrega Office.js pela rede e não é a hospedagem COM offline distribuída no MSI. O manifesto externo não é publicado como instalador separado.
+
+## Dashboard e Laboratório de Cálculo no PowerPoint
+
+O add-in detecta `LazecDashboardPreview` no slide e resolve a atividade e o pacote pelos Custom XML do próprio PPTX. Não exige um arquivo `.lazecdashboard` ao lado da apresentação durante a execução: os bytes são validados pelo SlideFlow e enviados por um estado IPC temporário, removido ao fechar o host. A execução usa o WebView2 distribuído com o SlideFlow e pede confirmação antes de abrir uma sessão vinculada ao Core.
+
+Tanque, Primeira ordem e Sensor exportam o modelo Core, os subcircuitos incorporados, os canais de séries e os parâmetros autorizados; o provider valida o contrato e executa as atividades no bundle oficial em modo aluno. Funções, Limites e Eixo continuam no perfil offline-interactive.
+
+Validações: Core real passou pelos cenários do Tanque (8), Primeira ordem/Sensor (5) e gravador de séries (3); o fixture de processo gerou 111 amostras e registrou a mudança de vazão no instante correto; o provider Windows executou as três plantas; o WebView2 executou Run e slider do Tanque; e o probe COM confirmou a leitura do Custom XML e o transporte dos bytes do PPTX sem arquivo externo. O aceite visual da confirmação e dos controles em uma apresentação aberta no PowerPoint continua pendente.

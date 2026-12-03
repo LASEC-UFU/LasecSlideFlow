@@ -6,6 +6,8 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
+using System.Security.Cryptography;
+using System.Xml.Linq;
 using System.Windows.Forms;
 
 namespace LasecSlideFlow.PowerPointAddin
@@ -27,6 +29,15 @@ namespace LasecSlideFlow.PowerPointAddin
         private DateTime _started;
         private string _action = "";
         private int _actionId;
+        private string _dashboardHash;
+        private string _dashboardPackageBase64;
+        private string _dashboardStateKey;
+        private string _dashboardCacheKey;
+        private string _dashboardStableSlideId;
+        private string _dashboardActivityId;
+        private byte[] _dashboardPackageBytes;
+        private string _activeLaunchFlag;
+        private string _activeLaunchIdentity;
 
         internal void RequestMoodle() { _action = "moodle"; _actionId++; Show(); }
 
@@ -65,31 +76,78 @@ namespace LasecSlideFlow.PowerPointAddin
                 else
                 {
                     dynamic window = _powerPoint.ActiveWindow;
-                    if ((int)window.WindowState == 2) { Hide(); return; } // minimized
+                    if ((int)window.WindowState == 2) { StopDashboardProcess(); Hide(); return; } // minimized
                     view = window.View;
                     if (!TryGetSlideScreenRect(window, out slideRect)) { Hide(); return; }
                     parent = ResolveParent(window, false, slideRect);
                 }
                 dynamic slide = view.Slide;
                 dynamic target = null;
+                bool dashboard = false;
                 for (int i = 1; i <= (int)slide.Shapes.Count; i++)
                 {
                     dynamic shape = slide.Shapes.Item(i);
                     string text = (string)shape.AlternativeText ?? "";
                     if (text.Contains("{QUIZ}") && text.Contains("quiz_data=")) { target = shape; break; }
+                    if (!dashboard && text.StartsWith("LazecDashboardPreview:", StringComparison.Ordinal)) { target = shape; dashboard = true; }
                 }
-                if (target == null) { Hide(); return; }
+                if (target == null) { StopDashboardProcess(); Hide(); return; }
                 string slideKey = ((int)slide.SlideID).ToString();
-                ReadChanges(slideKey, target);
                 string marker = (string)target.AlternativeText ?? "";
-                string state = new JavaScriptSerializer().Serialize(new { slide = slideKey, marker, presenting, action = _action, actionId = _actionId });
-                if (state != _lastState)
+                string state;
+                string launchFlag;
+                string launchIdentity;
+                if (dashboard)
+                {
+                    string markerActivityId = DashboardMarkerActivityId(marker);
+                    string presentationPath = (string)_powerPoint.ActivePresentation.FullName;
+                    long writeTicks = 0;
+                    try { if (File.Exists(presentationPath)) writeTicks = File.GetLastWriteTimeUtc(presentationPath).Ticks; } catch { }
+                    string cacheKey = presentationPath + "|" + slideKey + "|" + markerActivityId + "|" + writeTicks;
+                    if (_dashboardCacheKey != cacheKey)
+                    {
+                        if (!TryReadDashboard((int)slide.SlideID, _powerPoint.ActivePresentation,
+                            out _dashboardStableSlideId, out _dashboardActivityId, out _dashboardHash, out _dashboardPackageBytes))
+                        { StopDashboardProcess(); Hide(); return; }
+                        _dashboardPackageBase64 = Convert.ToBase64String(_dashboardPackageBytes);
+                        _dashboardCacheKey = cacheKey;
+                    }
+                    string activityId = _dashboardActivityId;
+                    string packageHash = _dashboardHash;
+                    string stableSlideId = _dashboardStableSlideId;
+                    state = null;
+                    launchFlag = "--dashboard-state";
+                    launchIdentity = presentationPath + "|" + slideKey + "|" + stableSlideId + "|" + activityId + "/" + packageHash;
+                    if (_dashboardStateKey != launchIdentity)
+                    {
+                        // Pass the archive in the private IPC state. The deck remains the only
+                        // persistent container; PowerPoint never creates a sibling .lazecdashboard.
+                        state = new JavaScriptSerializer { MaxJsonLength = 128 * 1024 * 1024 }
+                            .Serialize(new { slide = slideKey, activityId, slideId = stableSlideId, packageSha256 = packageHash, packageBase64 = _dashboardPackageBase64 });
+                        _dashboardStateKey = launchIdentity;
+                    }
+                }
+                else
+                {
+                    ReadChanges(slideKey, target);
+                    marker = (string)target.AlternativeText ?? "";
+                    state = new JavaScriptSerializer().Serialize(new { slide = slideKey, marker, presenting, action = _action, actionId = _actionId });
+                    launchFlag = "--quiz-state";
+                    launchIdentity = "quiz";
+                    _dashboardStateKey = null;
+                }
+                if (state != null && state != _lastState)
                 {
                     string temporary = _statePath + ".tmp";
                     File.WriteAllText(temporary, state, new UTF8Encoding(false));
                     if (File.Exists(_statePath)) File.Replace(temporary, _statePath, null);
                     else File.Move(temporary, _statePath);
                     _lastState = state;
+                }
+                if (_process != null && !_process.HasExited &&
+                    (_activeLaunchFlag != launchFlag || launchFlag == "--dashboard-state" && _activeLaunchIdentity != launchIdentity))
+                {
+                    StopCurrentProcess();
                 }
                 if (_process != null && _process.HasExited)
                 {
@@ -107,7 +165,7 @@ namespace LasecSlideFlow.PowerPointAddin
                 }
                 if (_process == null)
                 {
-                    Start(parent);
+                    Start(parent, launchFlag, launchIdentity);
                     return;
                 }
                 _process.Refresh();
@@ -264,20 +322,124 @@ namespace LasecSlideFlow.PowerPointAddin
             }
         }
 
-        private void Start(IntPtr parent)
+        private void Start(IntPtr parent, string launchFlag, string launchIdentity)
         {
             string assembly = Path.GetDirectoryName(typeof(QuizSlideHost).Assembly.Location);
-            string executable = Path.GetFullPath(Path.Combine(assembly, "..", "..", "LasecSlideFlow.exe"));
+            string configuredExecutable = Environment.GetEnvironmentVariable("LASEC_SLIDE_FLOW_EXECUTABLE");
+            string executable = String.IsNullOrWhiteSpace(configuredExecutable)
+                ? Path.GetFullPath(Path.Combine(assembly, "..", "..", "LasecSlideFlow.exe"))
+                : Path.GetFullPath(configuredExecutable.Trim());
             if (!File.Exists(executable)) throw new FileNotFoundException("Instale o MSI completo para iniciar o motor do Quiz.", executable);
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
             listener.Stop();
             _process = Process.Start(new ProcessStartInfo(executable,
-                "--quiz-state \"" + _statePath + "\" --quiz-parent " + parent.ToInt64() + " --quiz-port " + port)
+                launchFlag + " \"" + _statePath + "\" --quiz-parent " + parent.ToInt64() + " --quiz-port " + port)
             { WorkingDirectory = Path.GetDirectoryName(executable), UseShellExecute = false, CreateNoWindow = true });
             _started = DateTime.UtcNow;
             _lastParent = parent;
+            _activeLaunchFlag = launchFlag;
+            _activeLaunchIdentity = launchIdentity;
+        }
+
+        private void StopDashboardProcess()
+        {
+            if (_activeLaunchFlag != "--dashboard-state" || _process == null) return;
+            StopCurrentProcess();
+        }
+
+        private void StopCurrentProcess()
+        {
+            if (_process == null) return;
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    if (_handle != IntPtr.Zero && IsWindow(_handle)) PostMessage(_handle, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                    else _process.CloseMainWindow();
+                    if (!_process.WaitForExit(5000) && !_process.HasExited) _process.Kill();
+                }
+            }
+            catch { }
+            try { _process.Dispose(); } catch { }
+            _process = null;
+            _handle = IntPtr.Zero;
+            _lastParent = IntPtr.Zero;
+            _activeLaunchFlag = null;
+            _activeLaunchIdentity = null;
+        }
+
+        private static bool TryReadDashboard(int nativeSlideId, dynamic presentation,
+            out string stableSlideId, out string activityId, out string packageHash, out byte[] packageBytes)
+        {
+            stableSlideId = activityId = packageHash = null;
+            packageBytes = null;
+            try
+            {
+                dynamic parts = presentation.CustomXMLParts;
+                string metadataJson = null;
+                var archives = new System.Collections.Generic.List<Tuple<string, string, byte[]>>();
+                for (int i = 1; i <= (int)parts.Count; i++)
+                {
+                    string xml = (string)parts.Item(i).XML;
+                    var root = XDocument.Parse(xml).Root;
+                    if (root == null) continue;
+                    XNamespace metaNs = "urn:lazec:presentation-metadata:v1";
+                    XNamespace dashboardNs = "urn:lazec:dashboard-package:v1";
+                    if (root.Name == metaNs + "presentationMetadata" && (string)root.Attribute("encoding") == "base64")
+                        metadataJson = Encoding.UTF8.GetString(Convert.FromBase64String(root.Value.Trim()));
+                    else if (root.Name == dashboardNs + "dashboardPackage")
+                    {
+                        var archive = root.Element(dashboardNs + "archive");
+                        if (archive != null && (string)archive.Attribute("encoding") == "base64")
+                            archives.Add(Tuple.Create((string)root.Attribute("packageId"), (string)root.Attribute("sha256"), Convert.FromBase64String(archive.Value.Trim())));
+                    }
+                }
+                if (metadataJson == null) return false;
+                var serializer = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+                var metadataEnvelope = serializer.Deserialize<System.Collections.Generic.Dictionary<string, object>>(metadataJson);
+                var store = (System.Collections.Generic.Dictionary<string, object>)metadataEnvelope["metadataStore"];
+                var slideMap = (System.Collections.Generic.Dictionary<string, object>)metadataEnvelope["slideIds"];
+                object mapped;
+                if (!slideMap.TryGetValue(nativeSlideId.ToString(), out mapped) || !(mapped is string)) return false;
+                stableSlideId = (string)mapped;
+                var activities = store["activities"] as System.Collections.ArrayList;
+                if (activities == null) return false;
+                foreach (var raw in activities)
+                {
+                    var activity = raw as System.Collections.Generic.Dictionary<string, object>;
+                    if (activity == null || !Equals(activity["slideId"], stableSlideId) || !Equals(activity["type"], "dashboard")) continue;
+                    var data = activity["data"] as System.Collections.Generic.Dictionary<string, object>;
+                    if (data == null) continue;
+                    string wantedHash = data["sha256"] as string;
+                    string wantedPackage = data["packageId"] as string;
+                    var archive = archives.Find(item => item.Item1 == wantedPackage && item.Item2 == wantedHash);
+                    if (archive == null || !IsSha256(archive.Item3, wantedHash)) continue;
+                    activityId = activity["id"] as string;
+                    packageHash = wantedHash;
+                    packageBytes = archive.Item3;
+                    return !String.IsNullOrEmpty(activityId);
+                }
+            }
+            catch (Exception error) { Log(error); }
+            return false;
+        }
+
+        private static string DashboardMarkerActivityId(string marker)
+        {
+            const string prefix = "LazecDashboardPreview:";
+            if (String.IsNullOrEmpty(marker) || !marker.StartsWith(prefix, StringComparison.Ordinal)) return "";
+            string remainder = marker.Substring(prefix.Length);
+            int separator = remainder.IndexOf(':');
+            return separator > 0 ? remainder.Substring(0, separator) : "";
+        }
+
+        private static bool IsSha256(byte[] bytes, string expected)
+        {
+            if (String.IsNullOrEmpty(expected)) return false;
+            using (var sha = SHA256.Create())
+                return String.Equals(BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(), expected, StringComparison.Ordinal);
         }
 
         private void Hide()
@@ -302,14 +464,10 @@ namespace LasecSlideFlow.PowerPointAddin
         public void Dispose()
         {
             _timer.Stop(); _timer.Dispose();
-            if (_process != null)
-            {
-                if (!_process.HasExited && _handle != IntPtr.Zero) PostMessage(_handle, 0x0010, IntPtr.Zero, IntPtr.Zero);
-                _process.Dispose();
-            }
+            StopCurrentProcess();
             try
             {
-                foreach (string path in Directory.GetFiles(_directory, "slide.json*")) File.Delete(path);
+                foreach (string path in Directory.GetFiles(_directory)) File.Delete(path);
                 Directory.Delete(_directory);
             } catch { }
         }

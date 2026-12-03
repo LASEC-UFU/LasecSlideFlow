@@ -1,5 +1,21 @@
 # Lazec Interactive Dashboard Package — proposta normativa v1
 
+## Atualização de integração do Laboratório de Cálculo (3 dez. 2026)
+
+O caminho de atividades de processo foi implementado no pacote e no provider: o PPTX carrega modelo Core, definições de subcircuito, bundle oficial do Laboratório, canais e allowlist de parâmetros. O host instancia o Core instalado quando a apresentação executa a atividade; Run/Pause/Reiniciar e mudanças de parâmetros passam pelo bridge validado, e o runtime entrega deltas de séries ao modo aluno do Laboratório. Pacotes com o contrato `lab-process` inválido são recusados antes de iniciar o Core.
+
+Validações executadas: testes Core reais do Tanque (8), Primeira ordem/Sensor (5) e gravador de séries (3); fixture exportado pelo LasecSimul e reproduzido no Core com 111 amostras e evento de `qIn` em `1.000.000.000 ns`; decoder Flutter aceitou o mesmo ZIP e rejeitou extensão malformada; integração Windows do `DashboardCoreProvider` executou Run/Pause/Reiniciar, recebeu séries, confirmou timestamp do parâmetro e aplicou política stop-required; probe COM do PowerPoint encontrou a atividade no Custom XML e lançou o viewer com os bytes do pacote, sem caminho externo.
+
+Limite que ainda impede declarar o aceite final de PowerPoint: o probe COM valida associação do host e transporte do pacote, mas não automatiza a interação visual de um apresentador real com a tela de consentimento e os controles dentro da apresentação. O fluxo do provider e do Core real já foi verificado no runner Windows do SlideFlow. Fazer o aceite visual no PowerPoint instalado segue como último teste manual/automatizado de superfície.
+
+## Estado PowerPoint / Laboratório de Cálculo (3 dez. 2026)
+
+O add-in COM agora reconhece o preview `LazecDashboardPreview`, resolve a atividade e o pacote pelos Custom XML do PPTX e inicia um processo SlideFlow isolado. A execução valida novamente o ZIP e seu SHA-256, mostra confirmação antes de abrir uma sessão Core e encerra o processo ao sair do slide. O viewer usa o runtime WebView2 e o provider Core já existentes no SlideFlow Desktop.
+
+O exportador do LasecSimul também gera o perfil `calculus-lab-static-v1` para as atividades **Funções, Limites e Eixo**. Ele empacota o bundle oficial do Laboratório, abre em modo aluno, navega pelas atividades e funciona sem Core. O runtime é somente leitura, conforme a regra de edição exclusiva no VS Code.
+
+**Atualização:** Tanque, Primeira ordem e Sensor já podem ser exportados como atividades ligadas ao Core, com as definições de subsistema embutidas no pacote. Os cenários de planta, os deltas de séries, os controles e os parâmetros passaram pela integração Windows do provider. O teste de superfície no PowerPoint ainda precisa confirmar visualmente o consentimento e os controles durante a apresentação.
+
 **Estado:** contrato v1 em implementacao, com caminho integrado local verificado. O fixture veio do exportador de producao do LasecSimul e do Core instalado; o SlideFlow importou o pacote, gravou/reabriu o PPTX, pediu aprovacao e abriu o runtime WebView2 ligado ao Core. O teste le 5.00 V no DOM, aciona o slider, confirma 8.00 V e mudanca da polyline, e salva captura da superficie WebView2 com os widgets visiveis. Comparacao controlada com a HMI, desempenho em carga e round-trip com Microsoft PowerPoint continuam pendentes.
 
 **Fronteira de produto:** edição de dashboard ocorre exclusivamente no VS Code/LasecSimul. SlideFlow importa, valida, apresenta e executa; não oferece edição de layout, HTML, CSS, JavaScript ou `VisualDocument`. “Atualizar dashboard” significa exportar nova versão no LasecSimul e substituir o pacote associado no PPTX.
@@ -172,6 +188,14 @@ PowerPoint sem add-in ou sem LasecSimul ve a imagem convencional do slide. O ada
 
 ## 9. Limites conhecidos da auditoria atual
 
+### Estado vigente do Laboratório no PowerPoint (3 dez. 2026)
+
+Esta atualização substitui, para o perfil do Laboratório de Cálculo, os trechos históricos abaixo que dizem que o PowerPoint ainda não tem host ou que embeds do Laboratório são recusados. O COM Add-in resolve atividade, packageId e SHA-256 nos Custom XML do PPTX, envia os bytes embutidos ao viewer isolado do SlideFlow e não usa arquivo `.lazecdashboard` externo. Tanque, Primeira ordem e Sensor são executados pelo Core instalado, com definições/subsistemas embutidos no pacote, canais de série e parâmetros allowlisted. Funções, Limites e Eixo permanecem no bundle offline oficial. Isso não amplia o suporte a qualquer embed arbitrário, subcircuito genérico ou dependência especial.
+
+O teste Windows do provider/Core e o WebView2 validaram Run, alteração de parâmetro e séries. O botão explícito de consentimento foi ajustado para permanecer visível em slides pequenos e passou no teste de viewport 320×180; o probe COM abriu a apresentação de teste e a captura confirmou a ação visível. O clique direto nessa janela não foi validado porque o controle de automação foi bloqueado pela diferença de integridade do Windows. PowerPoint em outras versões, instalação limpa, Save As após edição e pacotes grandes ainda precisam de cobertura.
+
 O LasecSimul persiste `VisualDocument` no `.lsproj` e já oferece exportação de telas HMI para `.lazecdashboard`. A fronteira de autoria é deliberada: o SlideFlow é um cliente de visualização e execução; não cria nem altera telas, bindings, HTML, CSS ou JavaScript. Toda mudança de definição é feita no VS Code/LasecSimul, exportada como uma nova versão e então importada/substituída no PPTX. O SlideFlow pode alterar estado de execução por bindings autorizados (por exemplo, setpoints), sem gravar essas alterações na definição do dashboard.
 
 Parte do Laboratório roda num bundle JS AMD inline de aproximadamente 365 KB, mas `LabEmbedHost`, `ProcessExperiment`, `TelemetryHub` e acesso ao Core nativo continuam no Extension Host/Core. O perfil `core-visual-v1` inclui o modelo e usa o Core instalado por meio do provider dedicado; o VS Code pode estar fechado durante a apresentação. `static-math-v1` é o modo de contingência sem simulação. Snapshot nunca pode ser apresentado como interação real. O perfil atual exporta bindings escalares e canais únicos, com leitura dinâmica, indicador, tendência em janela temporal e controles autorizados. A comparação controlada validou `graphics.value_display`, `graphics.math.trend` e slider; não demonstra paridade dos demais widgets. Bindings secundários, `vectorHistory`, atividades embutidas do Laboratório de Cálculo e dependências especiais continuam fora do perfil e devem ser rejeitados com erro explícito até receberem suporte.
+
+**Contêiner do PowerPoint:** o `.pptx` é o artefato persistente e autossuficiente. A importação pode usar um `.lazecdashboard` como formato de intercâmbio, mas o escritor grava o ZIP completo no Custom XML do próprio PPTX junto da referência da atividade; o add-in obtém esses bytes desse Custom XML e os passa ao processo SlideFlow por um arquivo JSON IPC temporário e privado. Não é criado nem exigido um arquivo `.lazecdashboard` ao lado da apresentação durante a execução. O estado IPC temporário é removido quando o add-in fecha.

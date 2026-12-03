@@ -66,6 +66,7 @@ class DashboardBridgeRequest {
     'simulation.pause',
     'simulation.reset',
     'simulation.step',
+    'lab.process',
   };
 }
 

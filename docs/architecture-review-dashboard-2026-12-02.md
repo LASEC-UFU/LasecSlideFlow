@@ -121,3 +121,11 @@ Apos o gate do contrato, testar ao menos duas outras familias prioritarias e dua
 ## Escopo que permanece fora desta decisao
 
 A visao de 75 partes do projeto inclui metas para Quiz, Python, agentes, Presenter/Kiosk, Moodle, comunicacao e add-in PowerPoint. Esta decisao nao afirma que elas estejam completas. As evidencias do Dashboard nao comprovam isolamento Python, API de agentes entre hosts, runtime PowerPoint, seguranca Moodle ou compatibilidade universal OOXML. Cada uma requer auditoria, experimento e criterio proprio. O primeiro passo, neste escopo, e finalizar o contrato de runtime Dashboard e o perfil de compatibilidade.
+
+## Atualização da prioridade: Laboratório no PowerPoint (3 dez. 2026)
+
+O foco atual é colocar o Laboratório de Cálculo funcionando no PowerPoint. Funções, Limites e Eixo usam o bundle oficial em modo offline. Tanque, Primeira ordem e Sensor agora incluem suas plantas incorporadas, canais de séries e parâmetros permitidos no pacote; o provider isolado aciona o Core instalado sem depender do VS Code em execução. Edição continua exclusiva no VS Code.
+
+Validações: Core real passou pelos cenários do Tanque (8), Primeira ordem/Sensor (5) e gravação de séries (3); o pacote de processo foi exportado e reproduzido no Core (111 amostras e evento de parâmetro); o provider Windows executou as três plantas; o WebView2 executou Run/slider do Tanque; e o add-in COM leu o Custom XML e enviou os bytes do PPTX sem arquivo externo.
+
+O botão de consentimento agora cabe em uma viewport de 320×180 e passou no teste de widget; a captura do probe COM confirmou o botão inteiro visível no slide. O probe também confirmou inicialização do viewer e transporte dos bytes do PPTX. Ainda não há aceite do clique nem dos controles no PowerPoint: o agente de automação não pode ativar a janela porque o PowerPoint tem nível de integridade Windows superior. O processo de teste foi fechado. Os testes Windows anteriores validaram Run, slider e comunicação WebView2/Core no harness de integração do SlideFlow, mas não substituem esse clique de superfície. Não declarar esse gate como aprovado até executar a confirmação em uma janela controlável.

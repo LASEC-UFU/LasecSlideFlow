@@ -296,6 +296,9 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
       case 'telemetry.get':
         _requireCapability('telemetry');
         return _forward(request);
+      case 'lab.process':
+        _requireCapability('lab-process');
+        return _forward(request);
       case 'fullscreen.request':
         await _setDashboardFullscreen(true);
         return _isDashboardFullScreen;
@@ -377,7 +380,9 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Não foi possível executar o comando do Dashboard: $error')),
+        SnackBar(
+            content: Text(
+                'Não foi possível executar o comando do Dashboard: $error')),
       );
     }
   }
@@ -422,6 +427,7 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
       getParameters: () => request('parameters.get'),
       setParameter: (name, value) => request('parameters.set', { name, value }),
       getTelemetry: () => request('telemetry.get'),
+      lab: Object.freeze({ request: message => request('lab.process', message) }),
       requestFullscreen: () => request('fullscreen.request'),
       exitFullscreen: () => request('fullscreen.exit'),
       simulation: Object.freeze({

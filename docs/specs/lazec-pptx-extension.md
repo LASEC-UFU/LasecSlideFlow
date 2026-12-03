@@ -4,7 +4,7 @@ Status: **implemented with PresentationML custom XML parts; end-to-end round-tri
 
 ## Compatibility rule
 
-A conforming file remains an ordinary OPC/Open XML PresentationML package. Lazec data is stored in standard custom XML data parts associated with the Presentation part. Dashboard archives are carried as base64 text in their own custom XML data parts. No Lazec executable content is written into slide XML. A host without Lazec continues to display the ordinary picture fallback; interactive execution requires an explicit Lazec host action.
+A conforming file remains an ordinary OPC/Open XML PresentationML package. Lazec data is stored in standard custom XML data parts associated with the Presentation part. Dashboard archives are carried as base64 text in their own custom XML data parts, so the `.pptx` is self-contained and does not need a sibling `.lazecdashboard` at open or run time. No Lazec executable content is written into slide XML. A host without Lazec continues to display the ordinary picture fallback; interactive execution requires an explicit Lazec host action.
 
 ## Parts and relationships
 
