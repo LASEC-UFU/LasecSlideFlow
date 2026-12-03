@@ -192,8 +192,8 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
                                             ? 'Verificando o Core local…'
                                             : !_runtimeAvailable
                                                 ? compact
-                                                    ? 'Runtime LasecSimul não encontrado.'
-                                                    : 'Runtime LasecSimul não encontrado. Instale a extensão LasecSimul ou configure LASECSIMUL_CORE_PATH.'
+                                                    ? 'Core LasecSimul não encontrado ou incompatível.'
+                                                    : 'Core LasecSimul não encontrado ou incompatível. Instale uma versão compatível da extensão ou configure LASECSIMUL_CORE_PATH.'
                                                 : compact
                                                     ? 'Sessão local do Core LasecSimul.'
                                                     : 'Este pacote abrirá uma sessão isolada do Core LasecSimul neste computador.',

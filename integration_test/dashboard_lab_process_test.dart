@@ -23,6 +23,8 @@ void main() {
       markTestSkipped('The native LasecSimul Core bridge is Windows-only.');
       return;
     }
+    expect(await DashboardCoreProvider.isRuntimeAvailable(), isTrue,
+        reason: 'PowerPoint should enable Run only for a compatible Core.');
     final packageBytes = await File(
             'integration_test/fixtures/calculus-lab-tank-process.lazecdashboard')
         .readAsBytes();

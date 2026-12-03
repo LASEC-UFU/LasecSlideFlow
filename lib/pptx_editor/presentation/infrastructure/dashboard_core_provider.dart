@@ -19,10 +19,29 @@ class DashboardCoreProvider {
 
   static Future<bool> isRuntimeAvailable() async {
     if (!Platform.isWindows) return false;
+    String? executable;
     try {
-      return await _findCoreExecutable() != null;
+      executable = await _findCoreExecutable();
     } catch (_) {
       return false;
+    }
+    if (executable == null) return false;
+
+    // A file can exist while carrying an old or incompatible Core. Probe the
+    // same handshake used by a real session so the PowerPoint consent screen
+    // does not advertise a runtime that will fail only after the presenter
+    // clicks Run.
+    final connection = _DashboardCoreConnection(
+      executablePath: executable,
+      pipeName: 'lasec-dashboard-probe-${_randomToken(24)}',
+    );
+    try {
+      await connection.open();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      await connection.close(timeout: const Duration(seconds: 3));
     }
   }
 
@@ -207,7 +226,9 @@ class _DashboardCoreConnection {
       throw StateError('O canal nativo abriu uma sessão inesperada.');
     }
     _opened = true;
-    final hello = await request('hello', {'clientVersion': '0.1.0'});
+    final hello = await request(
+        'hello', {'clientVersion': '0.1.0'},
+        timeout: const Duration(seconds: 5));
     if (hello is! Map) {
       throw StateError('O LasecSimul Core retornou um handshake inválido.');
     }
@@ -272,10 +293,10 @@ class _DashboardCoreConnection {
     }
   }
 
-  Future<void> close() async {
+  Future<void> close({Duration timeout = const Duration(seconds: 120)}) async {
     if (!_opened) return;
     try {
-      await request('shutdown', const {});
+      await request('shutdown', const {}, timeout: timeout);
     } catch (_) {/* Core may already have exited. */}
     _opened = false;
     await DashboardCoreProvider._channel

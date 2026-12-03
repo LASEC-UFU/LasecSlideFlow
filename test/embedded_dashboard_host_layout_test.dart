@@ -46,7 +46,11 @@ void main() {
       final retryAction = find.text('Verificar Core novamente');
       final action = coreAvailable ? runAction : retryAction;
       expect(action, findsOneWidget);
-      if (!coreAvailable) expect(runAction, findsNothing);
+      if (!coreAvailable) {
+        expect(runAction, findsNothing);
+        expect(find.textContaining('não encontrado ou incompatível'),
+            findsOneWidget);
+      }
 
       final actionRect = tester.getRect(action);
       expect(actionRect.overlaps(const Rect.fromLTWH(0, 0, 320, 180)), isTrue);
