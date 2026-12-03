@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lançamento oblíquo</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Lançamento oblíquo</h1>
+      <p>Ajuste o ângulo e a velocidade inicial. Sem resistência do ar.</p>
+    </header>
+
+    <section class="controls">
+      <label>
+        Ângulo <output id="angulo-valor">45°</output>
+        <input id="angulo" type="range" min="5" max="85" step="1" value="45">
+      </label>
+      <label>
+        Velocidade <output id="velocidade-valor">20 m/s</output>
+        <input id="velocidade" type="range" min="5" max="40" step="1" value="20">
+      </label>
+      <label>
+        Gravidade
+        <select id="gravidade">
+          <option value="9.81">Terra (9,81 m/s²)</option>
+          <option value="1.62">Lua (1,62 m/s²)</option>
+          <option value="3.71">Marte (3,71 m/s²)</option>
+        </select>
+      </label>
+      <button id="lancar" type="button">Lançar</button>
+    </section>
+
+    <canvas id="grafico" width="900" height="380"
+            aria-label="Trajetória do projétil"></canvas>
+
+    <section class="results">
+      <div><span>Alcance</span><strong id="alcance">–</strong></div>
+      <div><span>Altura máxima</span><strong id="altura">–</strong></div>
+      <div><span>Tempo de voo</span><strong id="tempo">–</strong></div>
+    </section>
+  </main>
+</body>
+</html>
