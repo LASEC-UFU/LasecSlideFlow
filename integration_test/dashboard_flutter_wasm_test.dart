@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -398,6 +399,68 @@ Promise.all([
       expect(state['bridge'], isTrue);
       await page.tapButton('Aumentar c');
       expect((await page.state(until: (s) => s['c'] == -2.0))['c'], -2.0);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets(
+      'mouse clicks through the native WebView2 input path count from the '
+      'first one', (tester) async {
+    if (!webView) return markTestSkipped('WebView2 Runtime not available.');
+    final package = DashboardPackage.decode(
+        Uint8List.fromList(await File(_fixture).readAsBytes()));
+    final ready = Completer<InAppWebViewController>();
+    final trace = <String>[];
+    final page = await _open(
+        tester,
+        MaterialApp(
+          home: DashboardRuntimeView(
+            package: package,
+            onDiagnostic: (event) {
+              if (event.startsWith('console:')) trace.add(event);
+            },
+            onControllerAvailable: (c) {
+              if (!ready.isCompleted) ready.complete(c);
+            },
+          ),
+        ),
+        ready);
+    try {
+      expect((await page.state())['c'], -3.0);
+      final rect = jsonDecode(await page.poll('''
+        (() => {
+          const node = [...document.querySelectorAll('flt-semantics')]
+            .find(e => e.getAttribute('aria-label') === 'Aumentar c' ||
+                       e.textContent === 'Aumentar c');
+          if (!node) return null;
+          const r = node.getBoundingClientRect();
+          return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]);
+        })()''', (v) => v is String) as String) as List;
+      final target = tester.getTopLeft(find.byType(InAppWebView)) +
+          Offset((rect[0] as num).toDouble(), (rect[1] as num).toDouble());
+
+      // A real mouse: it enters, hovers, then presses and releases.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: target - const Offset(40, 40));
+      await mouse.moveTo(target);
+      await tester.pump(const Duration(milliseconds: 100));
+      final counts = <double>[];
+      for (var i = 0; i < 3; i++) {
+        await mouse.down(target);
+        await tester.pump(const Duration(milliseconds: 60));
+        await mouse.up();
+        final expected = -3.0 + i + 1;
+        final s = await page.state(until: (s) => s['c'] == expected);
+        counts.add((s['c'] as num).toDouble());
+        await tester.pump(const Duration(milliseconds: 300));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      await mouse.removePointer();
+      // ignore: avoid_print
+      print('input trace:\n${trace.join('\n')}');
+      expect(counts, [-2.0, -1.0, 0.0],
+          reason: 'every click counts, the first one included');
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
     }

@@ -76,9 +76,14 @@ O probe:
 4. grava uma edição de código Python vinda do viewer e confere a Activity no
    PPTX, a prévia substituída e o código novo na apresentação;
 5. com `-Interact`, clica de verdade no modo de edição: Executar →
-   confirmação → **Executar agora** no Python, `+` no Flutter e o controle
-   de ângulo no HTML;
-6. salva o deck. O deck salvo é o fixture
+   confirmação → **Executar agora** no Python, `+` três vezes no Flutter e,
+   no HTML, **Lançar** e depois o controle de ângulo. Só clica se o ponto
+   pertencer ao viewer (outra janela por cima faria o clique cair nela);
+6. com `-ShowCycles N`, abre a apresentação N vezes, chega ao Quiz vindo de
+   um slide comum, de um slide web e de trás para frente, sai com Esc e
+   confere o Quiz sobre o slide a cada vez, inclusive no modo de edição
+   depois de sair;
+7. salva o deck. O deck salvo é o fixture
    `integration_test/fixtures/powerpoint-interactive-slides.pptx`, aberto
    por `test/powerpoint_authored_deck_test.dart` (Activities, código editado,
    pacotes, salvar de novo no SlideFlow) e pelo último teste de
@@ -98,13 +103,32 @@ com escala de 125% e apresentação em um segundo monitor:
   (Python 3.12.5);
 - no modo de edição, o ângulo do HTML foi para 19° e a trajetória mudou.
 
+Em 4 dez. 2026, mesma máquina:
+
+- cliques reais no modo de edição: 3 de 3 no Flutter (c de −3 para 0) e
+  2 de 2 no HTML (Lançar, depois ângulo 19°);
+- `-ShowCycles 3`: o Quiz apareceu sobre o slide nas 9 chegadas durante a
+  apresentação e de volta no modo de edição depois de cada Esc.
+
+### Clique perdido em slides web (corrigido)
+
+Antes de 4 dez. 2026, num slide HTML ou Flutter WASM, um clique em cada
+dois se perdia depois do primeiro. O viewer é uma janela filha do
+PowerPoint, mas o foco do teclado fica dentro do WebView2, que é outro
+processo. No clique seguinte o Windows perguntava ao PowerPoint, via
+`WM_MOUSEACTIVATE`, o que fazer, e o PowerPoint ativava a própria janela e
+descartava o clique. O viewer agora responde sozinho (`MA_ACTIVATE`,
+[windows/runner/flutter_window.cpp](../windows/runner/flutter_window.cpp)).
+Com a variável `LASEC_SLIDE_FLOW_DASHBOARD_DIAGNOSTICS` apontando para um
+arquivo, o viewer registra os eventos de ponteiro nativos e os eventos de
+entrada e foco da página.
+
+O add-in instalado pelo MSI precisa ser atualizado para ter estas
+correções: versões anteriores do add-in continuam carregando o viewer
+antigo.
+
 ## Limitações conhecidas
 
-- **Primeiro clique no Flutter WASM dentro do PowerPoint.** Com cliques
-  simulados, o primeiro clique num slide Flutter WASM recém-aberto não teve
-  efeito; os seguintes sim (3 cliques → 2 efetivos). O mesmo app no Edge
-  conta os 3 cliques. Slides HTML e Python reagiram ao primeiro clique. Não
-  foi testado com mouse físico.
 - **Firewall do Windows.** Na primeira vez que um executável do
   LasecSlideFlow abre um Quiz, o Windows pergunta se ele pode usar a rede. É
   o servidor local do Quiz, que os alunos acessam pelo QR. Os slides web
