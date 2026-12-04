@@ -1,5 +1,17 @@
 # Lazec Interactive Dashboard Package — proposta normativa v1
 
+> **Simulação do LasecSimul suspensa nesta versão.** Pacotes no modo
+> `lasecsimul-core` (simulação ligada ao Core) não são importados e, em decks
+> existentes, mostram só a prévia, no SlideFlow e no PowerPoint. O Core nunca
+> é procurado nem iniciado. O bloqueio está em
+> `lib/pptx_editor/presentation/domain/lasecsimul_simulation_gate.dart`.
+> O trabalho de integração foi preservado na ramificação
+> `feature/lasecsimul-powerpoint-simulation`. Pacotes `offline-interactive`
+> (HTML/JS/CSS e Flutter Web WASM) continuam suportados; ver
+> [dashboard-html-package.md](dashboard-html-package.md). O restante deste
+> documento descreve o contrato completo e o estado registrado até a
+> suspensão.
+
 ## Atualização de integração do Laboratório de Cálculo (3 dez. 2026)
 
 O caminho de atividades de processo foi implementado no pacote e no provider: o PPTX carrega modelo Core, definições de subcircuito, bundle oficial do Laboratório, canais e allowlist de parâmetros. O host instancia o Core instalado quando a apresentação executa a atividade; Run/Pause/Reiniciar e mudanças de parâmetros passam pelo bridge validado, e o runtime entrega deltas de séries ao modo aluno do Laboratório. Pacotes com o contrato `lab-process` inválido são recusados antes de iniciar o Core.

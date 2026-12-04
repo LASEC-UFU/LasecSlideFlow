@@ -11,6 +11,7 @@ import '../../pptx_editor/presentation/domain/dashboard_runtime_bridge.dart';
 import '../../pptx_editor/presentation/infrastructure/dashboard_core_provider.dart';
 import '../../pptx_editor/presentation/infrastructure/dashboard_package.dart';
 import '../../pptx_editor/presentation/ui/dashboard_runtime_view.dart';
+import '../../pptx_editor/presentation/domain/lasecsimul_simulation_gate.dart';
 
 /// PowerPoint COM starts this isolated viewer with a package extracted from the
 /// presentation's Lazec Custom XML part. The package is validated again here.
@@ -119,7 +120,8 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   void initState() {
     super.initState();
     _recordDiagnostic('embedded-dashboard-initialized:${widget.package.mode}');
-    if (widget.package.mode == 'lasecsimul-core') {
+    if (widget.package.mode == 'lasecsimul-core' &&
+        !LasecSimulSimulationGate.blocksMode(widget.package.mode)) {
       _checkingRuntime = true;
       unawaited(_probeRuntime());
     }
@@ -192,7 +194,9 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
         debugShowCheckedModeBanner: false,
-        home: _session != null || widget.package.mode == 'offline-interactive'
+        home: LasecSimulSimulationGate.blocksMode(widget.package.mode)
+            ? _SuspendedSimulation(widget.package)
+            : _session != null || widget.package.mode == 'offline-interactive'
             ? DashboardRuntimeView(
                 package: widget.package,
                 sessionId: _session?.sessionId,
@@ -307,5 +311,32 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
                   ),
                 ),
               ),
+      );
+}
+
+/// Pacote de simulação LasecSimul com a simulação suspensa: mostra a prévia
+/// do pacote e o motivo, sem procurar nem iniciar o Core.
+class _SuspendedSimulation extends StatelessWidget {
+  const _SuspendedSimulation(this.package);
+  final DashboardPackage package;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: const Color(0xff101820),
+        body: Stack(fit: StackFit.expand, children: [
+          if (package.preview != null)
+            Image.memory(package.preview!, fit: BoxFit.contain),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              width: double.infinity,
+              color: const Color(0xcc101820),
+              padding: const EdgeInsets.all(12),
+              child: const Text(LasecSimulSimulationGate.message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white)),
+            ),
+          ),
+        ]),
       );
 }

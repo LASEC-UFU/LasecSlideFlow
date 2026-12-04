@@ -1,0 +1,114 @@
+# Slides interativos no PowerPoint e no LasecSlideFlow
+
+Quatro tipos de conteúdo interativo são **slides**: Quiz, Python, projeto web
+(HTML/JS/CSS) e Flutter Web compilado para WebAssembly. Cada slide tem **uma
+Activity** guardada no próprio PPTX (Custom XML `urn:lazec:presentation-metadata:v1`;
+pacotes web em `urn:lazec:dashboard-package:v1`) e uma **prévia nativa**
+(imagem) que qualquer visualizador mostra. A mesma Activity é usada no modo
+de edição, na apresentação e no modo do apresentador: não existem versões
+separadas para cada modo.
+
+A simulação do LasecSimul (pacotes `lasecsimul-core`) está suspensa nesta
+versão: ver [lazec-interactive-dashboard-package.md](lazec-interactive-dashboard-package.md).
+
+## Inserir
+
+| Onde | Quiz | Python | Projeto web / Flutter WASM |
+|---|---|---|---|
+| LasecSlideFlow, aba **LasecFlow** | **Inserir Quiz** | **Inserir Python** | **Inserir projeto web** (`.lazecdashboard`) |
+| PowerPoint, aba **LasecFlow** (add-in) | **Inserir Quiz** | **Inserir Python** | **Inserir projeto web** |
+
+Cada botão cria um slide novo depois do atual. Para empacotar um projeto
+web ou Flutter, ver [dashboard-html-package.md](dashboard-html-package.md).
+
+## No PowerPoint
+
+O add-in não executa nada dentro do processo do PowerPoint. Ao selecionar um
+slide interativo, ele abre um processo isolado do LasecSlideFlow, coloca a
+janela desse processo exatamente sobre a área do slide e a fecha ao sair do
+slide.
+
+- **Modo de edição** (modo normal): a janela cobre o slide no painel de
+  edição e é interativa.
+  - Quiz: painel com QR, questão, tempo e controles (Gerenciar questões,
+    Importar XML, Senha dos alunos, Local/Moodle).
+  - Python: editor de código, **Executar** e saída.
+  - Projeto web e Flutter: a tela rodando.
+- **Apresentação**: a mesma Activity, agora na janela de apresentação, em
+  tela cheia.
+- Um slide comum não tem janela por cima.
+
+Python no PowerPoint:
+
+- editar o código no slide grava a Activity no PPTX (o arquivo continua
+  sendo a única fonte) e atualiza a prévia nativa;
+- **Executar** sempre pede confirmação e mostra o Python usado, o tempo
+  limite e o limite de memória. O código roda no Python instalado no
+  computador, num processo separado, nunca no PowerPoint;
+- abrir o deck nunca executa código nem instala dependências.
+
+Projetos web e Flutter rodam offline, no sandbox descrito em
+[dashboard-html-package.md](dashboard-html-package.md): sem internet, sem
+outras portas locais, sem arquivos do disco e sem dispositivos.
+
+## Verificação
+
+`tool/quiz_host_probe/Test-PowerPointInteractiveSlides.ps1` automatiza o
+PowerPoint real (feche o PowerPoint antes):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool\quiz_host_probe\Test-PowerPointInteractiveSlides.ps1 `
+  -AddinDll office-addin\windows-com\bin\Release\net48\LasecSlideFlow.PowerPointAddin.dll `
+  -SlideFlowExecutable build\windows\x64\runner\Release\LasecSlideFlow.exe `
+  -HtmlPackage lancamento.lazecdashboard `
+  -FlutterPackage integration_test\fixtures\parabola-wasm.lazecdashboard `
+  -OutputDirectory saida -Interact -ConfirmAt "0.651;0.657"
+```
+
+O probe:
+
+1. insere Quiz, Python, HTML e Flutter pelos mesmos métodos dos botões da
+   faixa e confere as Activities e os pacotes no PPTX;
+2. em cada slide, no modo de edição e na apresentação, confere que o viewer
+   isolado está vivo, dentro de uma janela do PowerPoint e sobre a área do
+   slide, e salva uma captura;
+3. confere que um slide comum fica sem viewer;
+4. grava uma edição de código Python vinda do viewer e confere a Activity no
+   PPTX, a prévia substituída e o código novo na apresentação;
+5. com `-Interact`, clica de verdade no modo de edição: Executar →
+   confirmação → **Executar agora** no Python, `+` no Flutter e o controle
+   de ângulo no HTML;
+6. salva o deck. O deck salvo é o fixture
+   `integration_test/fixtures/powerpoint-interactive-slides.pptx`, aberto
+   por `test/powerpoint_authored_deck_test.dart` (Activities, código editado,
+   pacotes, salvar de novo no SlideFlow) e pelo último teste de
+   `integration_test/dashboard_flutter_wasm_test.dart` (o slide Flutter roda
+   no player do SlideFlow).
+
+Se o add-in LasecSlideFlow já estiver instalado, o probe o desconecta só
+durante a sessão de teste, para não haver dois hosts sobre o mesmo slide, e
+o reconecta no fim.
+
+Resultado em 3 dez. 2026, PowerPoint 16.0 build 20527, Windows 11, monitor
+com escala de 125% e apresentação em um segundo monitor:
+
+- todas as verificações passaram, nos dois modos;
+- capturas mostram os quatro conteúdos sobre o slide;
+- no modo de edição, o Python executou `factorial` depois da confirmação
+  (Python 3.12.5);
+- no modo de edição, o ângulo do HTML foi para 19° e a trajetória mudou.
+
+## Limitações conhecidas
+
+- **Primeiro clique no Flutter WASM dentro do PowerPoint.** Com cliques
+  simulados, o primeiro clique num slide Flutter WASM recém-aberto não teve
+  efeito; os seguintes sim (3 cliques → 2 efetivos). O mesmo app no Edge
+  conta os 3 cliques. Slides HTML e Python reagiram ao primeiro clique. Não
+  foi testado com mouse físico.
+- **Firewall do Windows.** Na primeira vez que um executável do
+  LasecSlideFlow abre um Quiz, o Windows pergunta se ele pode usar a rede. É
+  o servidor local do Quiz, que os alunos acessam pelo QR. Os slides web
+  usam apenas `127.0.0.1`.
+- Não verificado: exportação para PDF/vídeo e impressão. A janela
+  interativa é de outro processo e não faz parte do arquivo, então o
+  esperado é que saia a prévia nativa do slide.

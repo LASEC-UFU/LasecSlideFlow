@@ -126,7 +126,7 @@ namespace LasecSlideFlow.PowerPointAddin
                             var answers = q.Elements("answer").ToList();
                             var html = (string)q.Element("questiontext")?.Element("text") ?? "";
                             var text = System.Net.WebUtility.HtmlDecode(Regex.Replace(html,"<[^>]+>"," "));
-                            var payload = new Dictionary<string,object> { ["schemaVersion"]=1, ["mode"]="local", ["type"]=(string)q.Attribute("type"), ["question"]=text, ["choices"]=answers.Select(a => (string)a.Element("text") ?? "").ToArray(), ["correctIndex"]=Math.Max(0, answers.FindIndex(a => (string)a.Attribute("fraction") == "100")), ["moodleXml"]=new XElement("quiz",new XElement(q)).ToString(), ["studentPassword"]=_studentPassword.Text, ["points"]=1, ["durationSeconds"]=30, ["showFeedback"]=true };
+                            var payload = new Dictionary<string,object> { ["schemaVersion"]=1, ["mode"]="local", ["type"]=(string)q.Attribute("type"), ["question"]=text, ["choices"]=answers.Select(a => (string)a.Element("text") ?? "").ToArray(), ["correctIndex"]=Math.Max(0, answers.FindIndex(a => (string)a.Attribute("fraction") == "100")), ["moodleXml"]=new XElement("quiz",new XElement(q)).ToString(), ["points"]=1, ["durationSeconds"]=30, ["showFeedback"]=true };
                             payload["moodleXml"] = new XElement("quiz", group.Select(item => new XElement(item))).ToString();
                             if (singleQuiz.Checked) { payload["question"] = System.IO.Path.GetFileNameWithoutExtension(picker.FileName); text = Convert.ToString(payload["question"]); }
                             entry.Shape.AlternativeText = Encode(payload, "");

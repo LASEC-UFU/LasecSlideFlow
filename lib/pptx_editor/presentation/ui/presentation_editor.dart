@@ -47,6 +47,7 @@ import '../infrastructure/public_display_placement.dart';
 import '../domain/presentation_session.dart';
 import '../../../presentation/controllers/auth_controller.dart';
 import '../../../presentation/controllers/professor_controller.dart';
+import '../domain/lasecsimul_simulation_gate.dart';
 
 /// First editor increment: in-memory editing over the rich imported model.
 class PresentationEditor extends StatefulWidget {
@@ -494,7 +495,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         builder: (dialogContext) => AlertDialog(
           title: const Text('Preview copiado sem o pacote Dashboard'),
           content: const Text(
-            'O PowerPoint copiou a imagem estática, mas não transferiu os dados do Dashboard armazenados no PPTX original. O preview continua visível, porém este slide não pode executar a simulação. Reimporte a exportação original do LasecSimul para restaurar a interatividade.',
+            'O PowerPoint copiou a imagem estática, mas não transferiu os dados do Dashboard armazenados no PPTX original. O preview continua visível, porém este slide não pode executar o conteúdo interativo. Reimporte o pacote original para restaurar a interatividade.',
           ),
           actions: [
             TextButton(
@@ -519,6 +520,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
     final webViewAvailable = await DashboardRuntimeView.isRuntimeAvailable();
     final coreAvailable = package?.mode != 'lasecsimul-core' ||
         await DashboardCoreProvider.isRuntimeAvailable();
+    final simulationSuspended =
+        package != null && LasecSimulSimulationGate.blocksMode(package.mode);
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -533,7 +536,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
             'Versão: ${package?.manifest['version'] ?? 'indisponível'}',
             'SHA-256: ${hash is String ? hash : 'inválido'}',
             'WebView2: ${webViewAvailable ? 'disponível' : 'não encontrado'}',
-            'Core LasecSimul: ${package?.mode != 'lasecsimul-core' ? 'não requerido' : coreAvailable ? 'executável encontrado' : 'não encontrado'}',
+            'Core LasecSimul: ${simulationSuspended ? 'simulação desativada nesta versão' : package?.mode != 'lasecsimul-core' ? 'não requerido' : coreAvailable ? 'executável encontrado' : 'não encontrado'}',
+            'Sandbox: ${package?.allowsWebAssembly == true ? 'WebAssembly (Flutter Web)' : 'estrito'}',
             'Bridge: ${package == null ? 'indisponível' : 'será criado com token de sessão ao executar'}',
             'Atividade: ${activity.id}',
           ].join('\n')),
@@ -1129,6 +1133,35 @@ class _PresentationEditorState extends State<PresentationEditor> {
         origin: CommandOrigin.ui);
     if (result['ok'] != true) return;
     bus.selectSlide(bus.document.slides[index].id);
+  }
+
+  int get _insertionIndex =>
+      _currentIndex < 0 ? bus.document.slides.length : _currentIndex + 1;
+
+  Future<void> _insertPythonSlide() async {
+    final result = tools.call('python.insert', {'index': _insertionIndex},
+        origin: CommandOrigin.ui);
+    if (result['ok'] == true) bus.selectSlide(result['slideId'] as String);
+  }
+
+  Future<void> _insertWebSlide() async {
+    final selected = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['lazecdashboard'],
+      withData: true,
+    );
+    final bytes = selected?.files.single.bytes;
+    if (!mounted || bytes == null) return;
+    final result = tools.call(
+        'dashboard.insert', {'index': _insertionIndex, 'base64': base64Encode(bytes)},
+        origin: CommandOrigin.ui);
+    if (result['ok'] == true) {
+      bus.selectSlide(result['slideId'] as String);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              'Não foi possível inserir o projeto: ${result['error'] ?? result}')));
+    }
   }
 
   Future<void> _importQuizXml() async {
@@ -2109,6 +2142,16 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   : null,
             ),
           ]),
+          _RibbonGroup('Slides interativos', [
+            _RibbonButton(Icons.terminal_rounded, 'Inserir Python',
+                _insertPythonSlide,
+                tooltip:
+                    'Insere um slide com editor de código Python e resultado. A execução usa o Python instalado neste computador e pede confirmação a cada vez.'),
+            _RibbonButton(Icons.web_rounded, 'Inserir projeto web',
+                _insertWebSlide,
+                tooltip:
+                    'Insere um slide com um projeto HTML/JS/CSS ou Flutter Web (WASM) empacotado como .lazecdashboard. Roda offline e em sandbox.'),
+          ]),
           _RibbonGroup('Acesso dos alunos', [
             _RibbonButton(Icons.password_rounded, 'Senha dos alunos',
                 _studentPasswordDialog),
@@ -2148,32 +2191,23 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   ? 'Atualizar pacote'
                   : hasOrphanPreview
                       ? 'Reimportar pacote'
-                      : 'Importar do LasecSimul',
+                      : 'Importar pacote web',
               hasSlide ? _importDashboardPackage : null,
               tooltip:
-                  'Importe uma exportação do LasecSimul. O pacote fica armazenado dentro do PPTX; não é necessário manter um arquivo externo para abrir ou executar. Edite no VS Code/LasecSimul e importe novamente para atualizar.',
+                  'Importe um .lazecdashboard (HTML/JS/CSS ou Flutter Web WASM, gerado por tool/pack_dashboard.dart). O pacote fica armazenado dentro do PPTX e roda offline, em sandbox. Para atualizar, gere o pacote de novo e reimporte.',
             ),
             _RibbonButton(
               Icons.info_outline,
               'Integridade e preview',
               hasDashboard || hasOrphanPreview ? _showDashboardDetails : null,
               tooltip: hasOrphanPreview
-                  ? 'A cópia do PowerPoint preservou o preview, mas não transferiu os dados internos do Dashboard. Reimporte a exportação original do LasecSimul para executar.'
+                  ? 'A cópia do PowerPoint preservou o preview, mas não transferiu os dados internos do Dashboard. Reimporte o pacote original para executar.'
                   : 'Verifica hash e estrutura e abre a imagem de preview.',
             ),
             _RibbonButton(
               Icons.delete_outline,
               'Remover Dashboard',
               hasDashboard ? _removeCurrentDashboard : null,
-            ),
-          ]),
-          _RibbonGroup('Autoria', [
-            _RibbonButton(
-              Icons.code,
-              'Editar no VS Code',
-              null,
-              tooltip:
-                  'A autoria e a edição acontecem no VS Code com LasecSimul. Reimporte a nova exportação para atualizar.',
             ),
           ]),
         ];

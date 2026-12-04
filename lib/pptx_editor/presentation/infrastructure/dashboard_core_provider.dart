@@ -10,6 +10,7 @@ import '../domain/dashboard_runtime_bridge.dart';
 import 'dashboard_core_compatibility.dart';
 import 'dashboard_core_readout.dart';
 import 'dashboard_package.dart';
+import '../domain/lasecsimul_simulation_gate.dart';
 
 /// Starts a private, per-dashboard Core process. The native Windows channel
 /// transports NDJSON; this layer owns protocol versioning and package allowlists.
@@ -18,6 +19,7 @@ class DashboardCoreProvider {
   static bool get isSupportedPlatform => Platform.isWindows;
 
   static Future<bool> isRuntimeAvailable() async {
+    if (!LasecSimulSimulationGate.enabled) return false;
     if (!Platform.isWindows) return false;
     String? executable;
     try {
@@ -51,6 +53,7 @@ class DashboardCoreProvider {
     required DashboardActivity activity,
     required DashboardPackage package,
   }) async {
+    if (LasecSimulSimulationGate.blocksMode(package.mode)) return null;
     if (!Platform.isWindows || package.mode != 'lasecsimul-core') return null;
     final executable = await _findCoreExecutable();
     if (executable == null) {

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'core/bootstrap/default_app_factory.dart';
 import 'core/bootstrap/embedded_quiz_host.dart';
 import 'core/bootstrap/embedded_dashboard_host.dart';
+import 'core/bootstrap/embedded_python_host.dart';
 import 'pptx_editor/presentation/ui/public_presentation_app.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -21,6 +22,11 @@ Future<void> main(List<String> arguments) async {
   final embeddedHost = await buildEmbeddedQuizHost(arguments);
   if (embeddedHost != null) {
     runApp(embeddedHost);
+    return;
+  }
+  final embeddedPython = await buildEmbeddedPythonHost(arguments);
+  if (embeddedPython != null) {
+    runApp(embeddedPython);
     return;
   }
   final embeddedDashboard = await buildEmbeddedDashboardHost(arguments);

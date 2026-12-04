@@ -29,7 +29,10 @@ Uint8List makePackage({
   bool omitDeclaredFile = false,
   bool duplicateDeclaredFile = false,
   bool absoluteDeclaredPath = false,
+  /// A web package (`offline-interactive`) without LasecSimul simulation.
+  bool offline = false,
 }) {
+  if (offline) includeModel = false;
   final previewBytes = Uint8List.fromList(
     image.encodePng(image.Image(width: 2, height: 2)),
   );
@@ -56,8 +59,10 @@ Uint8List makePackage({
         ? 'unknown-mode'
         : previewOnlyWithoutPreview
             ? 'preview-only'
-            : 'lasecsimul-core',
-    'simulation': {
+            : offline
+                ? 'offline-interactive'
+                : 'lasecsimul-core',
+    if (!offline) 'simulation': {
       'provider': 'lasecsimul-core',
       'minimumProtocolVersion': 2,
       if (coreModelSchemaVersion != null)

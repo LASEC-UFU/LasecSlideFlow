@@ -17,6 +17,32 @@ class DashboardWebContentServer {
   String get origin => 'http://127.0.0.1:${_server!.port}';
   String get entryUri => '$origin/d/$_token/${_encodePath(package.entryPoint)}';
 
+  /// Strict profile: scripts and assets from the package only, no network,
+  /// no WebAssembly, no workers. WebAssembly profile: same, plus
+  /// `wasm-unsafe-eval` (compile WebAssembly, never JS `eval`), `fetch` of
+  /// this origin (the loopback server answers only the package's files under
+  /// the session token) and `blob:` images. Workers stay blocked in both
+  /// profiles. Nothing reaches the network.
+  String get contentSecurityPolicy {
+    final wasm = package.allowsWebAssembly;
+    return [
+      "default-src 'none'",
+      wasm ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      wasm ? "img-src 'self' data: blob:" : "img-src 'self' data:",
+      "font-src 'self'",
+      "media-src 'self'",
+      wasm ? "connect-src 'self'" : "connect-src 'none'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-src 'none'",
+      "worker-src 'none'",
+      "manifest-src 'none'",
+      "frame-ancestors 'none'",
+    ].join('; ');
+  }
+
   bool isAllowedUrl(Uri url) =>
       _server != null &&
       url.scheme == 'http' &&
@@ -50,8 +76,10 @@ class DashboardWebContentServer {
     response.headers.set('X-Frame-Options', 'DENY');
     response.headers.set('Permissions-Policy',
         'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()');
-    response.headers.set('Content-Security-Policy',
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; frame-ancestors 'none'");
+    response.headers.set('Content-Security-Policy', contentSecurityPolicy);
+    // No cross-origin isolation on purpose: without it Flutter runs the
+    // single-threaded skwasm renderer, so the page needs no workers at all
+    // (the multi-threaded one spawns a blob: worker). worker-src stays 'none'.
 
     if (request.method != 'GET' && request.method != 'HEAD') {
       response.statusCode = HttpStatus.methodNotAllowed;

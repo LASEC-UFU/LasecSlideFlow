@@ -5,108 +5,79 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/bootstrap/embedded_dashboard_host_io.dart';
-import 'package:lasec_slide_flow/pptx_editor/presentation/domain/dashboard_runtime_bridge.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/domain/lasecsimul_simulation_gate.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/dashboard_runtime_view.dart';
+
+File _stateFile(String fixture, String tag) {
+  final packageBytes =
+      File('integration_test/fixtures/$fixture.lazecdashboard')
+          .readAsBytesSync();
+  final file = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}dashboard-host-$tag-$pid.json');
+  file.writeAsStringSync(jsonEncode({
+    'packageBase64': base64Encode(packageBytes),
+    'packageSha256': sha256.convert(packageBytes).toString(),
+    'activityId': '$tag-activity',
+    'slideId': '$tag-slide',
+  }));
+  return file;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final coreAvailable in [false, true]) {
-    testWidgets(
-        'PowerPoint consent stays visible at 320x180 with Core '
-        '${coreAvailable ? 'available' : 'missing'}', (tester) async {
-      final packageBytes = File(
-              'integration_test/fixtures/calculus-lab-tank-process.lazecdashboard')
-          .readAsBytesSync();
-      final digest = sha256.convert(packageBytes).toString();
-      final stateFile = File(
-          '${Directory.systemTemp.path}${Platform.pathSeparator}dashboard-host-layout-$pid-$coreAvailable.json');
-      stateFile.writeAsStringSync(jsonEncode({
-        'packageBase64': base64Encode(packageBytes),
-        'packageSha256': digest,
-        'activityId': 'layout-test-activity',
-        'slideId': 'layout-test-slide',
-      }));
+  testWidgets(
+      'a web package runs directly in the PowerPoint slide area '
+      '(edit and slide show), without native fullscreen', (tester) async {
+    final stateFile = _stateFile('parabola-wasm', 'web');
+    addTearDown(() {
+      if (stateFile.existsSync()) stateFile.deleteSync();
+    });
+    var coreProbed = false;
+    final app = await tester.runAsync(() => buildEmbeddedDashboardHost(
+          ['--dashboard-state', stateFile.path],
+          runtimeAvailability: () async => coreProbed = true,
+        ));
+    await tester.pumpWidget(app!);
+    await tester.pump();
 
+    final viewer = tester.widget<DashboardRuntimeView>(
+      find.byType(DashboardRuntimeView),
+    );
+    expect(viewer.package.allowsWebAssembly, isTrue);
+    expect(viewer.presentationMode, isTrue);
+    expect(viewer.fullScreen, isFalse);
+    expect(coreProbed, isFalse, reason: 'web packages never need the Core');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final fixture in [
+    'lasecsimul-core-dashboard',
+    'calculus-lab-tank-process',
+  ]) {
+    testWidgets('LasecSimul simulation stays suspended in PowerPoint: $fixture',
+        (tester) async {
+      final stateFile = _stateFile(fixture, 'suspended');
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
         if (stateFile.existsSync()) stateFile.deleteSync();
       });
-      tester.view.physicalSize = const Size(320, 180);
+      tester.view.physicalSize = const Size(640, 360);
       tester.view.devicePixelRatio = 1;
-
+      var coreProbed = false;
       final app = await tester.runAsync(() => buildEmbeddedDashboardHost(
             ['--dashboard-state', stateFile.path],
-            runtimeAvailability: () async => coreAvailable,
+            runtimeAvailability: () async => coreProbed = true,
           ));
-      expect(app, isNotNull);
       await tester.pumpWidget(app!);
       await tester.pumpAndSettle();
 
-      final runAction = find.text('Executar no PowerPoint');
-      final retryAction = find.text('Verificar Core novamente');
-      final action = coreAvailable ? runAction : retryAction;
-      expect(action, findsOneWidget);
-      if (!coreAvailable) {
-        expect(runAction, findsNothing);
-        expect(find.textContaining('não encontrado ou incompatível'),
-            findsOneWidget);
-      }
-
-      final actionRect = tester.getRect(action);
-      expect(actionRect.overlaps(const Rect.fromLTWH(0, 0, 320, 180)), isTrue);
-      expect(actionRect.bottom, lessThanOrEqualTo(180));
+      expect(find.text(LasecSimulSimulationGate.message), findsOneWidget);
+      expect(find.byType(DashboardRuntimeView), findsNothing);
+      expect(find.text('Executar no PowerPoint'), findsNothing);
+      expect(find.byType(Image), findsOneWidget, reason: 'native preview');
+      expect(coreProbed, isFalse, reason: 'the Core is never searched');
     });
   }
-
-  testWidgets(
-      'embedded PowerPoint runtime fills the host slide without native fullscreen',
-      (tester) async {
-    final packageBytes = File(
-            'integration_test/fixtures/calculus-lab-tank-process.lazecdashboard')
-        .readAsBytesSync();
-    final stateFile = File(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}dashboard-host-embed-$pid.json');
-    stateFile.writeAsStringSync(jsonEncode({
-      'packageBase64': base64Encode(packageBytes),
-      'packageSha256': sha256.convert(packageBytes).toString(),
-      'activityId': 'embedded-host-test',
-      'slideId': 'embedded-slide-test',
-    }));
-    var sessionClosed = false;
-    addTearDown(() {
-      if (stateFile.existsSync()) stateFile.deleteSync();
-    });
-
-    final app = await tester.runAsync(() => buildEmbeddedDashboardHost(
-          ['--dashboard-state', stateFile.path],
-          runtimeAvailability: () async => true,
-          runtimeFactory: ({
-            required activityId,
-            required slideId,
-            required activity,
-            required package,
-          }) async =>
-              DashboardRuntimeBridgeSession(
-            sessionId: 'embedded-host-test-session',
-            handle: (_) async => null,
-            close: () async => sessionClosed = true,
-          ),
-        ));
-    await tester.pumpWidget(app!);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Executar no PowerPoint'));
-    await tester.pumpAndSettle();
-
-    final viewer = tester.widget<DashboardRuntimeView>(
-      find.byType(DashboardRuntimeView),
-    );
-    expect(viewer.presentationMode, isTrue);
-    expect(viewer.fullScreen, isFalse);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-    expect(sessionClosed, isTrue);
-  });
 }

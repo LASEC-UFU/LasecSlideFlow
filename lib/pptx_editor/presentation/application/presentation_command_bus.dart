@@ -16,6 +16,9 @@ import '../infrastructure/legacy_adapter.dart';
 import '../infrastructure/native_codec.dart';
 import '../infrastructure/dashboard_package.dart';
 import 'package:crypto/crypto.dart';
+import '../domain/lasecsimul_simulation_gate.dart';
+import '../domain/python_activity.dart';
+import '../infrastructure/python_slide_preview.dart';
 
 enum CommandOrigin { ui, agent }
 
@@ -248,6 +251,74 @@ class PresentationCommandBus extends ChangeNotifier {
       );
       return d.withSlides(slides);
     }
+    if (c.name == 'python.insert' || c.name == 'dashboard.insert') {
+      // Each interactive resource is slide content: a new slide carries the
+      // Activity (PPTX metadata) and a native fallback image for viewers
+      // without LasecSlideFlow.
+      final index = a['index'];
+      if (index is! int || index < 0 || index > slides.length) {
+        throw const CommandFailure(
+            'invalid_input', 'Posição de slide inválida.');
+      }
+      final slideId = _id(d);
+      slides.insert(
+          index,
+          PresentationSlide(
+            id: slideId,
+            source: const SlideData(index: -1, elements: []),
+            layers: const [],
+          ));
+      final withSlide = d.withSlides(slides);
+      if (c.name == 'dashboard.insert') {
+        return _apply(
+            withSlide,
+            PresentationCommand('dashboard.import', {
+              'slideId': slideId,
+              'packageBytes': a['packageBytes'],
+              if (a['displayMode'] != null) 'displayMode': a['displayMode'],
+            }));
+      }
+      final rawCode = a['code'] ?? PythonActivity.starterCode;
+      if (rawCode is! String) {
+        throw const CommandFailure('invalid_input', 'Código Python inválido.');
+      }
+      final activityId = _id(withSlide);
+      final activity =
+          PythonActivity(code: rawCode).toActivity(id: activityId, slideId: slideId);
+      final slideWidth = d.source.canvasWidth;
+      final slideHeight = d.source.canvasHeight;
+      final previewLayer = PresentationLayer(
+        id: '$activityId-preview',
+        content: ImageElement(
+          xEmu: 0,
+          yEmu: 0,
+          cxEmu: 1,
+          cyEmu: 1,
+          zOrder: 0,
+          imageBytes: PythonSlidePreview.render(rawCode),
+          mimeType: 'image/png',
+          altText: PythonSlidePreview.altText(activityId),
+        ),
+        x: 0,
+        y: 0,
+        width: slideWidth,
+        height: slideHeight,
+        locked: true,
+      );
+      final withPreview = withSlide.withSlides([
+        for (final item in withSlide.slides)
+          if (item.id == slideId) item.copyWith(layers: [previewLayer]) else item,
+      ]);
+      final metadata = PresentationMetadataStore(
+        presentationId: d.metadata.presentationId,
+        activities: [...d.metadata.activities, activity],
+        settings: d.metadata.settings,
+      ).validateForSlides(
+        withPreview.slides.map((slide) => slide.id),
+        registry: createInteractiveActivityRegistry(),
+      );
+      return withPreview.withMetadata(metadata);
+    }
     if (c.name == 'dashboard.import') {
       final slideId = _string(a, 'slideId');
       if (!slides.any((slide) => slide.id == slideId)) {
@@ -260,6 +331,10 @@ class PresentationCommandBus extends ChangeNotifier {
       }
       final bytes = Uint8List.fromList(rawBytes.cast<int>());
       final dashboard = DashboardPackage.decode(bytes);
+      if (LasecSimulSimulationGate.blocksMode(dashboard.mode)) {
+        throw const CommandFailure(
+            'unsupported', LasecSimulSimulationGate.message);
+      }
       final hash = sha256.convert(bytes).toString();
       final replaceActivityId = a['replaceActivityId'];
       if (replaceActivityId != null && replaceActivityId is! String) {
@@ -406,7 +481,28 @@ class PresentationCommandBus extends ChangeNotifier {
         slides.map((slide) => slide.id),
         registry: createInteractiveActivityRegistry(),
       );
-      return d.withMetadata(store);
+      final code = activity.data['code'];
+      if (activity.type != 'python' || code is! String) {
+        return d.withMetadata(store);
+      }
+      // Keep the native fallback image in step with the Python Activity.
+      final prefix = '${PythonSlidePreview.altTextPrefix}$id:';
+      Uint8List? preview;
+      final refreshed = [
+        for (final slide in slides)
+          slide.copyWith(layers: [
+            for (final layer in slide.layers)
+              if (layer.content is ImageElement &&
+                  ((layer.content as ImageElement).altText?.startsWith(prefix) ??
+                      false))
+                layer.copyWith(
+                    content: (layer.content as ImageElement).copyWith(
+                        imageBytes: preview ??= PythonSlidePreview.render(code)))
+              else
+                layer,
+          ]),
+      ];
+      return d.withSlides(refreshed).withMetadata(store);
     }
     if (c.name == 'activity.remove') {
       final id = _string(a, 'activityId');
