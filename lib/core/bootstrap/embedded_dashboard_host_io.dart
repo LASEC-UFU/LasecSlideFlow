@@ -83,6 +83,7 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   bool _checkingRuntime = false;
   bool _runtimeAvailable = false;
   String? _error;
+  AppLifecycleListener? _lifecycle;
 
   String? get _diagnosticPath {
     final path = Platform.environment['LASEC_SLIDE_FLOW_DASHBOARD_DIAGNOSTICS'];
@@ -98,6 +99,7 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
       file.writeAsStringSync(
         '${jsonEncode({
               'time': DateTime.now().toIso8601String(),
+              'pid': pid,
               'event': event
             })}\n',
         mode: FileMode.append,
@@ -107,6 +109,11 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
       // Diagnostics are optional and must not affect the presentation host.
     }
   }
+
+  void _recordPointer(String kind, PointerEvent event) => _recordDiagnostic(
+      'native-pointer:$kind:${event.kind.name}:${event.pointer}:'
+      'buttons=${event.buttons}:${event.localPosition.dx.toStringAsFixed(1)},'
+      '${event.localPosition.dy.toStringAsFixed(1)}');
 
   Future<void> _saveDiagnosticScreenshot(Uint8List screenshot) async {
     final path = _diagnosticPath;
@@ -120,6 +127,10 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   void initState() {
     super.initState();
     _recordDiagnostic('embedded-dashboard-initialized:${widget.package.mode}');
+    if (_diagnosticPath != null) {
+      _lifecycle = AppLifecycleListener(
+          onStateChange: (state) => _recordDiagnostic('lifecycle:${state.name}'));
+    }
     if (widget.package.mode == 'lasecsimul-core' &&
         !LasecSimulSimulationGate.blocksMode(widget.package.mode)) {
       _checkingRuntime = true;
@@ -186,6 +197,7 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     final session = _session;
     if (session != null) unawaited(session.close());
     super.dispose();
@@ -194,6 +206,17 @@ class _EmbeddedDashboardAppState extends State<_EmbeddedDashboardApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
         debugShowCheckedModeBanner: false,
+        // Diagnostics only: what the native window delivers to Flutter, to
+        // compare with the page's own input trace.
+        builder: _diagnosticPath == null
+            ? null
+            : (context, child) => Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (e) => _recordPointer('down', e),
+                  onPointerUp: (e) => _recordPointer('up', e),
+                  onPointerCancel: (e) => _recordPointer('cancel', e),
+                  child: child,
+                ),
         home: LasecSimulSimulationGate.blocksMode(widget.package.mode)
             ? _SuspendedSimulation(widget.package)
             : _session != null || widget.package.mode == 'offline-interactive'

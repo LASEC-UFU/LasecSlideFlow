@@ -207,6 +207,13 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
                             UserScriptInjectionTime.AT_DOCUMENT_START,
                         forMainFrameOnly: true,
                       ),
+                      if (widget.onDiagnostic != null)
+                        UserScript(
+                          source: _inputTraceScript,
+                          injectionTime:
+                              UserScriptInjectionTime.AT_DOCUMENT_START,
+                          forMainFrameOnly: true,
+                        ),
                     ]),
                     onWebViewCreated: (controller) {
                       _controller = controller;
@@ -523,3 +530,26 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
 '''
       .replaceAll('__LAZEC_SESSION_ID__', jsonEncode(sessionId));
 }
+
+/// Diagnostics only: logs, through the console, every input and focus event
+/// the page receives (capture phase, before the app sees it).
+const _inputTraceScript = r'''(() => {
+  const t0 = performance.now();
+  let hovers = 0;
+  const log = (e) => console.log('input:' + JSON.stringify({
+    t: Math.round(performance.now() - t0), type: e.type, trusted: e.isTrusted,
+    pointer: e.pointerType, id: e.pointerId, button: e.button, buttons: e.buttons,
+    x: e.clientX, y: e.clientY,
+    target: e.target && (e.target.tagName || (e.target === window ? 'window' : '?')),
+    focus: document.hasFocus(), active: document.activeElement && document.activeElement.tagName,
+  }));
+  for (const type of ['pointerover','pointerenter','pointerdown','pointermove','pointerup',
+      'pointercancel','pointerleave','gotpointercapture','lostpointercapture',
+      'mousedown','mouseup','click','focus','blur','focusin','focusout',
+      'visibilitychange']) {
+    window.addEventListener(type, (e) => {
+      if (type === 'pointermove' && e.buttons === 0 && ++hovers > 3) return;
+      log(e);
+    }, true);
+  }
+})();''';

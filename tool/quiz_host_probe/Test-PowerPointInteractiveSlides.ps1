@@ -24,7 +24,11 @@ param(
     [switch]$Interact,
     # "x;y" fractions of the slide where the run confirmation's
     # "Executar agora" button is (e.g. "0.651;0.657"); clicked after Run.
-    [string]$ConfirmAt
+    [string]$ConfirmAt,
+    # Extra slide show sessions: each starts the show, reaches the Quiz slide
+    # from different neighbours (plain, web, back) and ends with Esc,
+    # checking that the Quiz is over the slide every time.
+    [int]$ShowCycles = 0
 )
 $ErrorActionPreference = 'Stop'
 if (Get-Process -Name POWERPNT -ErrorAction SilentlyContinue) {
@@ -46,6 +50,19 @@ public static class SlideProbeNative {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out RECT rect);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  // Windows only lets the foreground process hand the foreground over; a
+  // synthetic Alt press makes this process eligible (documented exception).
+  public static bool BringToFront(IntPtr window) {
+    if (GetAncestor(GetForegroundWindow(), 2) == window) return true;
+    keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    ShowWindow(window, 9);
+    SetForegroundWindow(window);
+    System.Threading.Thread.Sleep(300);
+    return GetAncestor(GetForegroundWindow(), 2) == window;
+  }
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -180,6 +197,9 @@ try {
     $window.Left = 0; $window.Top = 0; $window.Width = 1100; $window.Height = 720
     $window.ViewType = 9 # ppViewNormal
     $window.View.GotoSlide(1)
+    if (-not [SlideProbeNative]::BringToFront([IntPtr]$office.HWND)) {
+        Write-Output 'AVISO: o PowerPoint não ficou em primeiro plano; capturas podem mostrar outra janela'
+    }
 
     # Insert through the same code paths as the ribbon buttons.
     $editor = [Activator]::CreateInstance($editorType, $instance, $null, @($office), $null)
@@ -231,6 +251,13 @@ try {
             $target = [SlideProbeNative]::WindowFromPoint($point)
             [uint32]$targetPid = 0; [void][SlideProbeNative]::GetWindowThreadProcessId($target, [ref]$targetPid)
             $class = New-Object Text.StringBuilder 256; [void][SlideProbeNative]::GetClassName($target, $class, 256)
+            # Never click anything but the viewer: another window on top
+            # (an editor, a notification) would receive the click instead.
+            $viewerPid = (HostField '_process').Id
+            if ($targetPid -ne $viewerPid) {
+                Fail ("interação: o ponto ({0},{1}) pertence a {2} (pid {3}), não ao viewer (pid {4}); clique não enviado" -f $x, $y, $class, $targetPid, $viewerPid)
+                return
+            }
             [SlideProbeNative]::Click($x, $y)
             $cursor = New-Object SlideProbeNative+POINT; [void][SlideProbeNative]::GetCursorPos([ref]$cursor)
             Write-Output ("  clique ({0},{1}) cursor=({2},{3}) janela={4} classe={5} pid={6} viewer={7}" -f $x, $y, $cursor.X, $cursor.Y, $target, $class, $targetPid, (HostField '_process').Id)
@@ -242,11 +269,16 @@ try {
         $steps = @(
             @{ index = 3; flag = '--python-state'; name = 'Python-executar'; clicks = @(,@(0.25, 0.945)) },
             @{ index = 5; flag = '--dashboard-state'; name = 'Flutter-mais-c'; clicks = @(@(0.528, 0.208), @(0.528, 0.208), @(0.528, 0.208)) },
-            @{ index = 4; flag = '--dashboard-state'; name = 'HTML-angulo'; clicks = @(,@(0.12, 0.29)) }
+            # First click on a fresh HTML viewer is a <button> (needs a complete
+            # down/up/click, like a Flutter button), then the angle slider.
+            @{ index = 4; flag = '--dashboard-state'; name = 'HTML-lancar-angulo'; clicks = @(@(0.868, 0.275), @(0.12, 0.29)) }
         )
         foreach ($step in $steps) {
             $window.View.GotoSlide($step.index)
             $window.Activate()
+            if (-not [SlideProbeNative]::BringToFront([IntPtr]$office.HWND)) {
+                Fail "interação/$($step.name): o PowerPoint não ficou em primeiro plano"
+            }
             [void](Wait-Until { (HostField '_activeLaunchFlag') -eq $step.flag -and [IntPtr](HostField '_handle') -ne [IntPtr]::Zero } 60)
             Pump $RenderSeconds
             $hostRect = HostField '_cachedSlideRect'
@@ -309,6 +341,21 @@ try {
     else { Fail 'apresentação/Python não recebeu o código editado' }
     $show.View.Exit()
     Pump 2
+
+    $quiz = $slides | Where-Object { $_.index -eq 2 }
+    for ($cycle = 1; $cycle -le $ShowCycles; $cycle++) {
+        $show = $deck.SlideShowSettings.Run()
+        Pump 2
+        foreach ($route in @(@(1, 2), @(4, 2), @(5, 3, 2))) {
+            foreach ($index in $route) { $show.View.GotoSlide($index); Pump 1.5 }
+            Assert-Viewer ("apresentação {0}/{1}: Quiz vindo de {2}" -f $cycle, $ShowCycles, ($route -join '>')) $quiz.flag $quiz.check $null "cycle-$cycle-$($route -join '-')"
+        }
+        $show.View.Exit()
+        Pump 2
+        # Back in the editor (same layout as the edit checks above).
+        $window.View.GotoSlide(2)
+        Assert-Viewer "edição depois da apresentação $cycle`: Quiz" $quiz.flag $quiz.check $slideRect "cycle-$cycle-edit"
+    }
 
     $deckPath = Join-Path $OutputDirectory 'powerpoint-interactive-slides.pptx'
     if (Test-Path -LiteralPath $deckPath) { Remove-Item -LiteralPath $deckPath }

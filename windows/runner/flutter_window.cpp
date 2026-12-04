@@ -115,6 +115,15 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Embedded in PowerPoint (a child window of another process): answer mouse
+  // activation here. Left to DefWindowProc it climbs to PowerPoint, which
+  // answers "activate and eat" once focus is inside WebView2 (its own
+  // process), so a click on an HTML or Flutter WASM slide was lost every
+  // other time. MA_ACTIVATE still activates PowerPoint and keeps the click.
+  if (embedded_parent_ != nullptr && message == WM_MOUSEACTIVATE) {
+    return MA_ACTIVATE;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
