@@ -36,7 +36,21 @@ const dashboardMediaTypes = <String, String>{
   'wav': 'audio/wav',
   'mp4': 'video/mp4',
   'webm': 'video/webm',
+  // Somente no perfil `webassembly` (builds Flutter Web --wasm).
+  'wasm': 'application/wasm',
+  'bin': 'application/octet-stream',
+  'frag': 'application/octet-stream',
+  'symbols': 'text/plain',
 };
+
+/// Arquivos sem extensão aceitos (gerados pelo Flutter).
+const dashboardExtensionlessFiles = {'notices': 'text/plain'};
+
+String? dashboardMediaTypeFor(String path) {
+  final name = path.split('/').last.toLowerCase();
+  if (!name.contains('.')) return dashboardExtensionlessFiles[name];
+  return dashboardMediaTypes[name.split('.').last];
+}
 
 /// Capabilities que fazem sentido sem o Core do LasecSimul.
 const offlineCapabilities = {'state', 'dashboard-events'};
@@ -71,7 +85,13 @@ class DashboardPacker {
     required String name,
     String entryPoint = 'index.html',
     List<String> capabilities = const [],
+    bool flutter = false,
+    bool flutterKeepAll = false,
   }) {
+    if (flutter) files = prepareFlutterBuild(files, keepAll: flutterKeepAll);
+    final sandbox = flutter
+        ? DashboardPackage.webAssemblySandbox
+        : DashboardPackage.strictSandbox;
     final issues = <DashboardPackIssue>[];
     void error(String path, String message) =>
         issues.add(DashboardPackIssue(path, message, blocking: true));
@@ -104,12 +124,15 @@ class DashboardPacker {
         continue;
       }
       final extension = lower.contains('.') ? lower.split('.').last : '';
-      if (extension == 'wasm') {
-        error(path, 'WASM não é permitido pelo perfil atual do dashboard');
+      if (extension == 'wasm' && !flutter) {
+        error(path,
+            'WASM só é aceito em build Flutter Web (use --flutter)');
         continue;
       }
-      if (!dashboardMediaTypes.containsKey(extension)) {
-        error(path, 'extensão ".$extension" não suportada');
+      if (dashboardMediaTypeFor(path) == null) {
+        error(path, extension.isEmpty
+            ? 'arquivo sem extensão não suportado'
+            : 'extensão ".$extension" não suportada');
         continue;
       }
       if (content.keys.any((p) => p.toLowerCase() == lower)) {
@@ -121,8 +144,7 @@ class DashboardPacker {
 
     if (!content.containsKey(entryPoint)) {
       error(entryPoint, 'ponto de entrada não encontrado');
-    } else if (dashboardMediaTypes[entryPoint.split('.').last.toLowerCase()] !=
-        'text/html') {
+    } else if (dashboardMediaTypeFor(entryPoint) != 'text/html') {
       error(entryPoint, 'o ponto de entrada deve ser .html');
     }
 
@@ -139,7 +161,31 @@ class DashboardPacker {
       error('preview.png', 'não é um PNG válido');
     }
 
+    if (flutter) {
+      for (final required in const [
+        'flutter_bootstrap.js',
+        'main.dart.wasm',
+        'main.dart.mjs',
+        'canvaskit/skwasm.js',
+        'canvaskit/skwasm.wasm',
+      ]) {
+        if (!content.containsKey(required)) {
+          error(required,
+              'não é um build Flutter Web WASM (rode: flutter build web --wasm --no-web-resources-cdn)');
+        }
+      }
+      final bootstrap = content['flutter_bootstrap.js'];
+      if (bootstrap != null &&
+          !utf8.decode(bootstrap, allowMalformed: true)
+              .contains('"useLocalCanvasKit":true')) {
+        error('flutter_bootstrap.js',
+            'o build usa a CDN do Google para o renderer; recompile com --no-web-resources-cdn');
+      }
+    }
     for (final entry in content.entries) {
+      // O JavaScript gerado pelo Flutter não é código do autor; o CSP é que
+      // garante o sandbox. Só o HTML de entrada é verificado nesse caso.
+      if (flutter && !entry.key.toLowerCase().endsWith('.html')) continue;
       _lint(entry.key, entry.value, error, warn);
     }
 
@@ -169,6 +215,7 @@ class DashboardPacker {
       'name': name,
       'entryPoint': entryPoint,
       'mode': 'offline-interactive',
+      if (flutter) 'sandbox': sandbox,
       if (capabilities.isNotEmpty) 'capabilities': capabilities,
       'files': [
         for (final path in paths)
@@ -176,8 +223,7 @@ class DashboardPacker {
             'path': path,
             'sha256': sha256.convert(content[path]!).toString(),
             'size': content[path]!.length,
-            'mediaType':
-                dashboardMediaTypes[path.split('.').last.toLowerCase()]!,
+            'mediaType': dashboardMediaTypeFor(path)!,
           }
       ],
     };
@@ -196,6 +242,55 @@ class DashboardPacker {
       error('pacote', 'recusado pelo validador do SlideFlow: ${e.message}');
       return DashboardPackResult(null, null, issues);
     }
+  }
+
+  /// Ajusta a saída de `flutter build web` para o sandbox do host:
+  /// - remove o manifest PWA, o service worker (descontinuado e bloqueado
+  ///   pelo host) e o version.json;
+  /// - remove `<base href>` e `<link rel="manifest">` do index.html: o app é
+  ///   servido num caminho com token, e os caminhos relativos já resolvem.
+  /// - sem [keepAll], remove o que o host (WebView2, Chromium com WasmGC)
+  ///   nunca carrega: o fallback dart2js (`main.dart.js` + CanvasKit), as
+  ///   variantes `skwasm_heavy` (navegadores sem os codecs do Chromium) e
+  ///   `wimp` (só com `enableWimp`), e os `.symbols` de depuração.
+  /// O que fica (bootstrap, `main.dart.wasm`/`.mjs`, `skwasm`, assets,
+  /// fontes, `NOTICES`) vai sem alteração.
+  static Map<String, List<int>> prepareFlutterBuild(
+      Map<String, List<int>> files,
+      {bool keepAll = false}) {
+    const dropped = {
+      'manifest.json',
+      'flutter_service_worker.js',
+      'version.json',
+    };
+    bool unusedByHost(String path) {
+      if (keepAll) return false;
+      final lower = path.toLowerCase();
+      if (lower.endsWith('.symbols') || lower == 'main.dart.js') return true;
+      if (!lower.startsWith('canvaskit/')) return false;
+      final rest = lower.substring('canvaskit/'.length);
+      return rest != 'skwasm.js' && rest != 'skwasm.wasm';
+    }
+
+    final result = <String, List<int>>{};
+    for (final entry in files.entries) {
+      final path = entry.key.replaceAll(r'\', '/');
+      if (dropped.contains(path.toLowerCase()) || unusedByHost(path)) continue;
+      if (path.toLowerCase() == 'index.html') {
+        final html = utf8
+            .decode(entry.value, allowMalformed: true)
+            .replaceAll(
+                RegExp(r'<base\b[^>]*>\s*', caseSensitive: false), '')
+            .replaceAll(
+                RegExp(r'''<link\b[^>]*rel\s*=\s*["']manifest["'][^>]*>\s*''',
+                    caseSensitive: false),
+                '');
+        result[path] = utf8.encode(html);
+        continue;
+      }
+      result[path] = entry.value;
+    }
+    return result;
   }
 
   /// Lê todos os arquivos de [directory], ignorando arquivos/pastas ocultos.

@@ -13,6 +13,7 @@ import '../presentation/domain/python_activity.dart';
 import '../presentation/domain/python_runtime.dart';
 import '../presentation/infrastructure/dashboard_package.dart';
 import '../render/element_views.dart';
+import '../presentation/domain/lasecsimul_simulation_gate.dart';
 
 typedef PythonActivityCodeChanged = void Function(
     String activityId, String slideId, String code);
@@ -1091,6 +1092,9 @@ class _DashboardPreviewOverlay extends StatelessWidget {
                   ? 'Pronto para executar no LasecSimul Core'
                   : package?.mode == 'preview-only'
                       ? 'Somente visualização'
+                      : package != null &&
+                              LasecSimulSimulationGate.blocksMode(package.mode)
+                          ? LasecSimulSimulationGate.message
                       : package?.mode == 'lasecsimul-core' &&
                               !dashboardCoreAvailable
                           ? 'Runtime LasecSimul não encontrado'

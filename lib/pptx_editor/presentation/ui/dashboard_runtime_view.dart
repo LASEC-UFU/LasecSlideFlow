@@ -217,6 +217,10 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
                       );
                       widget.onControllerAvailable?.call(controller);
                     },
+                    onConsoleMessage: widget.onDiagnostic == null
+                        ? null
+                        : (controller, message) => widget.onDiagnostic!(
+                            'console:${message.messageLevel}:${message.message}'),
                     onLoadStart: (controller, url) {
                       widget.onDiagnostic?.call('load-start:${url ?? ''}');
                     },
@@ -232,7 +236,12 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
                             elementCount: document.getElementsByTagName('*').length,
                             viewport: [innerWidth, innerHeight],
                             svgCount: document.querySelectorAll('svg').length,
-                            canvasCount: document.querySelectorAll('canvas').length
+                            canvasCount: document.querySelectorAll('canvas').length,
+                            crossOriginIsolated: self.crossOriginIsolated,
+                            flutterLoader: typeof window._flutter,
+                            flutterView: document.querySelectorAll('flutter-view, flt-glass-pane').length,
+                            resources: performance.getEntriesByType('resource')
+                              .map(e => e.name.split('/').slice(5).join('/') + ':' + e.responseStatus)
                           })''',
                         );
                         widget.onDiagnostic?.call('dom:$probe');
@@ -255,6 +264,31 @@ class _DashboardRuntimeViewState extends State<DashboardRuntimeView> {
                           widget.onDiagnostic
                               ?.call('webview-screenshot-error:$error');
                         }
+                      }
+                      try {
+                        // With a diagnostics file configured, probe again once
+                        // late renderers (Flutter WASM) had time to paint.
+                        if (widget.onDiagnosticScreenshot != null) {
+                          await Future<void>.delayed(
+                              const Duration(seconds: 8));
+                          if (!mounted) return;
+                          widget.onDiagnostic?.call(
+                              'dom+8s:${await controller.evaluateJavascript(source: '''JSON.stringify({
+                          flutterView: document.querySelectorAll('flutter-view, flt-glass-pane').length,
+                          canvasCount: document.querySelectorAll('canvas').length,
+                          resources: performance.getEntriesByType('resource')
+                            .map(e => e.name.split('/').slice(5).join('/') + ':' + e.responseStatus)
+                        })''')}');
+                          final late = await controller.takeScreenshot();
+                          if (late != null &&
+                              widget.onDiagnosticScreenshot != null) {
+                            await widget.onDiagnosticScreenshot!(late);
+                            widget.onDiagnostic
+                                ?.call('webview-screenshot+8s:${late.length}');
+                          }
+                        }
+                      } catch (error) {
+                        widget.onDiagnostic?.call('late-probe-error:$error');
                       }
                     },
                     shouldOverrideUrlLoading: (controller, action) async {

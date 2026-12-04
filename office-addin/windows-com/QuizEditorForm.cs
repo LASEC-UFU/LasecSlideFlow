@@ -31,7 +31,6 @@ namespace LasecSlideFlow.PowerPointAddin
         private readonly ComboBox _correct = new ComboBox();
         private readonly NumericUpDown _points = new NumericUpDown();
         private readonly NumericUpDown _duration = new NumericUpDown();
-        private readonly TextBox _studentPassword = new TextBox();
         private readonly CheckBox _feedback = new CheckBox();
         private readonly CheckBox _developerMode = new CheckBox();
         private readonly CheckBox _startOnFirst = new CheckBox();
@@ -111,11 +110,6 @@ namespace LasecSlideFlow.PowerPointAddin
             _duration.Maximum = 86400;
             _duration.Value = 30;
             AddControl(quiz, _duration);
-
-            AddLabel(quiz, "Senha dos alunos");
-            _studentPassword.Text = "123456";
-            _studentPassword.UseSystemPasswordChar = true;
-            AddControl(quiz, _studentPassword);
 
             AddLabel(quiz, "Opções");
             var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown };
@@ -256,7 +250,7 @@ namespace LasecSlideFlow.PowerPointAddin
                 shape.AlternativeText = Encode(new Dictionary<string, object> {
                     ["schemaVersion"] = 1, ["type"] = "multichoice", ["mode"] = "local",
                     ["question"] = "", ["choices"] = new string[] { "", "", "", "" },
-                    ["studentPassword"] = "123456", ["durationSeconds"] = 30,
+                    ["durationSeconds"] = 30,
                     ["startOnFirstResponse"] = true,
                 }, "");
                 shape.TextFrame.TextRange.Text = "Novo Quiz\r\n\r\nConfigure a pergunta pela aba LasecFlow.";
@@ -293,7 +287,6 @@ namespace LasecSlideFlow.PowerPointAddin
                 _correct.SelectedIndex = ClampInt(GetInt(payload, "correctIndex", 0), 0, 3);
                 _points.Value = ClampDecimal(GetInt(payload, "points", 1), 0, 100000);
                 _duration.Value = ClampDecimal(GetInt(payload, "durationSeconds", 30), 0, 86400);
-                _studentPassword.Text = GetString(payload, "studentPassword", "123456");
                 _feedback.Checked = GetBool(payload, "showFeedback", true);
                 _developerMode.Checked = GetBool(payload, "developerMode", false);
                 _startOnFirst.Checked = GetBool(payload, "startOnFirstResponse", false);
@@ -345,9 +338,6 @@ namespace LasecSlideFlow.PowerPointAddin
                 ["points"] = Decimal.ToInt32(_points.Value),
                 ["showFeedback"] = _feedback.Checked,
                 ["durationSeconds"] = Decimal.ToInt32(_duration.Value),
-                ["studentPassword"] = string.IsNullOrWhiteSpace(_studentPassword.Text)
-                    ? "123456"
-                    : _studentPassword.Text.Trim(),
                 ["developerMode"] = _developerMode.Checked,
                 ["startOnFirstResponse"] = _startOnFirst.Checked,
             };
@@ -391,7 +381,6 @@ namespace LasecSlideFlow.PowerPointAddin
                 _correct.SelectedIndex = 0;
                 _points.Value = 1;
                 _duration.Value = 30;
-                _studentPassword.Text = "123456";
                 _feedback.Checked = true;
                 _developerMode.Checked = false;
                 _startOnFirst.Checked = false;

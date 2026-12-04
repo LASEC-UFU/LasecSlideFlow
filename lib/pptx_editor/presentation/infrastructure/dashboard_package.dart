@@ -36,6 +36,18 @@ class DashboardPackage {
   String get name => manifest['name']! as String;
   String get entryPoint => manifest['entryPoint']! as String;
   String get mode => manifest['mode']! as String;
+
+  /// Sandbox profile requested by the package. `strict` (default) is the v1
+  /// policy; `webassembly` additionally lets the page compile WebAssembly,
+  /// fetch its *own* package files and start same-origin workers (needed by
+  /// Flutter Web builds). Network, storage and device access stay blocked in
+  /// both, and only `offline-interactive` packages may ask for it.
+  String get sandboxProfile =>
+      manifest['sandbox'] is String ? manifest['sandbox']! as String : strictSandbox;
+  bool get allowsWebAssembly => sandboxProfile == webAssemblySandbox;
+
+  static const strictSandbox = 'strict';
+  static const webAssemblySandbox = 'webassembly';
   Uint8List? get preview => readFile('preview.png');
   Uint8List? get simulationModel => readFile('simulation/model.lsproj');
   Uint8List? get resolvedCoreModel => readFile('simulation/core-model.json');
@@ -278,6 +290,22 @@ class DashboardPackage {
       throw const FormatException('Dashboard capabilities are invalid.');
     }
     _validateLabProcessContract(manifest, rawCapabilities);
+
+    final sandbox = manifest['sandbox'] ?? strictSandbox;
+    if (sandbox != strictSandbox && sandbox != webAssemblySandbox) {
+      throw const FormatException('Dashboard sandbox profile is unsupported.');
+    }
+    if (sandbox == webAssemblySandbox &&
+        manifest['mode'] != 'offline-interactive') {
+      throw const FormatException(
+          'The WebAssembly sandbox is only available to offline packages.');
+    }
+    final wasmFiles =
+        declaredPaths.where((path) => path.endsWith('.wasm')).toList();
+    if (sandbox == strictSandbox && wasmFiles.isNotEmpty) {
+      throw const FormatException(
+          'WebAssembly files require the webassembly sandbox profile.');
+    }
 
     // This runtime currently grants no external permission. A package asking
     // for network, filesystem, native APIs or unknown permissions is rejected

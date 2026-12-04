@@ -41,6 +41,8 @@ class PresentationTools {
     },
     'activity.remove': {'activityId': 'string'},
     'dashboard.import': {'slideId': 'string', 'base64': 'string'},
+    'dashboard.insert': {'index': 'integer', 'base64': 'string'},
+    'python.insert': {'index': 'integer'},
     'quiz.insert': {'marker': 'string', 'index': 'integer'},
     'quiz.configure': {'slideId': 'string', 'marker': 'string'},
     'quiz.importXml': {'xml': 'string', 'index': 'integer'},
@@ -423,6 +425,8 @@ class PresentationTools {
       'displayMode': 'string',
       'replaceActivityId': 'string',
     },
+    'dashboard.insert': {'displayMode': 'string'},
+    'python.insert': {'code': 'string'},
     'quiz.importXml': {'layout': 'string'},
     'text.create': {'description': 'string'},
     'connector.create': {
@@ -549,6 +553,29 @@ class PresentationTools {
     try {
       _validate(name, input);
       switch (name) {
+        case 'dashboard.insert':
+        case 'python.insert':
+          final before = bus.document.slides.map((s) => s.id).toSet();
+          bus.execute(
+              PresentationCommand(name, {
+                'index': input['index'],
+                if (name == 'dashboard.insert')
+                  'packageBytes': base64Decode(input['base64'] as String),
+                if (input['displayMode'] != null)
+                  'displayMode': input['displayMode'],
+                if (input['code'] != null) 'code': input['code'],
+              }),
+              origin: origin);
+          final slide =
+              bus.document.slides.firstWhere((s) => !before.contains(s.id));
+          final activity = bus.document.metadata.activities
+              .lastWhere((item) => item.slideId == slide.id);
+          return {
+            'ok': true,
+            'slideId': slide.id,
+            'activityId': activity.id,
+            'type': activity.type,
+          };
         case 'dashboard.import':
           final packageBytes = base64Decode(input['base64'] as String);
           final package = DashboardPackage.decode(packageBytes);

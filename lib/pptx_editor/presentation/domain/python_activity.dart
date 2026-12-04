@@ -9,6 +9,14 @@ import 'interactive_activity.dart';
 /// never installed automatically when a presentation is opened.
 class PythonActivity {
   static const schemaVersion = 1;
+
+  /// Code of a newly inserted Python slide.
+  static const starterCode =
+      '# Python interativo: edite o código e clique em Executar.\n'
+      'import math\n'
+      '\n'
+      'for n in range(1, 6):\n'
+      '    print(n, math.factorial(n))\n';
   static const maxCodeBytes = 1024 * 1024;
   static const maxDependencies = 64;
 

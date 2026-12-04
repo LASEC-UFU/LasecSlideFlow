@@ -20,12 +20,36 @@ import 'package:lasec_slide_flow/pptx_editor/models/pptx_models.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_document.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/interactive_activity.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_metadata_store.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/domain/python_activity.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/python_slide_preview.dart';
 import 'package:xml/xml.dart';
 import 'dashboard_package_test.dart' show makePackage;
 
 void main() {
+  test('LasecSimul simulation packages are refused while suspended', () async {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    addTearDown(bus.dispose);
+    for (final fixture in [
+      'lasecsimul-core-dashboard',
+      'calculus-lab-tank-process',
+    ]) {
+      final result = PresentationTools(bus).call('dashboard.import', {
+        'slideId': bus.document.slides.single.id,
+        'base64': base64Encode(await File(
+                'integration_test/fixtures/$fixture.lazecdashboard')
+            .readAsBytes()),
+      });
+      expect(result['ok'], isFalse, reason: fixture);
+      expect('$result', contains('simulação do LasecSimul está desativada'));
+    }
+    expect(bus.document.metadata.activities, isEmpty);
+  });
+
   test(
-      'imports a LasecSimul-exported dashboard and preserves it through PPTX round trip',
+      'imports a Flutter WASM web package and preserves it through PPTX round trip',
       () async {
     final original = _pptx();
     final bus = PresentationCommandBus(
@@ -34,7 +58,7 @@ void main() {
     addTearDown(bus.dispose);
     final slideId = bus.document.slides.single.id;
     final packageBytes = await File(
-            'integration_test/fixtures/lasecsimul-core-dashboard.lazecdashboard')
+            'integration_test/fixtures/parabola-wasm.lazecdashboard')
         .readAsBytes();
     final result = PresentationTools(bus).call('dashboard.import', {
       'slideId': slideId,
@@ -78,14 +102,13 @@ void main() {
         .single;
 
     expect(activity.slideId, slideId);
-    expect(
-        activity.data['packageId'], 'lasecsimul-core-cross-repository-fixture');
+    expect(activity.data['packageId'], 'parabola-wasm');
     expect(reopened.source.lazecResources[hash], packageBytes);
     final storedPackage =
         DashboardPackage.decode(reopened.source.lazecResources[hash]!);
-    expect(storedPackage.name, 'LasecSimul Core e2e');
-    expect(storedPackage.readFile('runtime/dashboard-runtime.js'), isNotNull);
-    expect(storedPackage.readFile('simulation/core-model.json'), isNotNull);
+    expect(storedPackage.name, 'Parábola (Flutter WASM)');
+    expect(storedPackage.allowsWebAssembly, isTrue);
+    expect(storedPackage.readFile('main.dart.wasm'), isNotNull);
     expect(fallback.content, isA<ImageElement>());
     expect((fallback.content as ImageElement).mimeType, 'image/png');
     expect((fallback.content as ImageElement).imageBytes, isNotNull);
@@ -100,8 +123,8 @@ void main() {
     addTearDown(bus.dispose);
     final slideId = bus.document.slides.single.id;
     final tools = PresentationTools(bus);
-    final first = makePackage(packageId: 'dashboard-old');
-    final second = makePackage(packageId: 'dashboard-new');
+    final first = makePackage(packageId: 'dashboard-old', offline: true);
+    final second = makePackage(packageId: 'dashboard-new', offline: true);
     final imported = tools.call('dashboard.import', {
       'slideId': slideId,
       'base64': base64Encode(first),
@@ -152,7 +175,7 @@ void main() {
     );
     addTearDown(bus.dispose);
     final originalSlideId = bus.document.slides.single.id;
-    final bytes = makePackage(packageId: 'shared-dashboard');
+    final bytes = makePackage(packageId: 'shared-dashboard', offline: true);
     final imported = PresentationTools(bus).call('dashboard.import', {
       'slideId': originalSlideId,
       'base64': base64Encode(bytes),
@@ -217,6 +240,129 @@ void main() {
     expect(reopened.metadata.activities.single.type, 'python');
     expect(reopened.metadata.activities.single.data['code'],
         'print("run only after explicit approval")');
+  });
+
+  test(
+      'python.insert creates a Python slide with activity and native preview '
+      'that survives a PPTX round trip', () {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    addTearDown(bus.dispose);
+    final firstSlide = bus.document.slides.single.id;
+    final result =
+        PresentationTools(bus).call('python.insert', {'index': 1});
+    expect(result['ok'], isTrue, reason: '$result');
+    expect(result['type'], 'python');
+    expect(bus.document.slides, hasLength(2));
+    expect(bus.document.slides.first.id, firstSlide);
+    final slide = bus.document.slides[1];
+    expect(slide.id, result['slideId']);
+    final activity = bus.document.metadata.activities.single;
+    expect(activity.id, result['activityId']);
+    expect(activity.slideId, slide.id);
+    expect(activity.data['code'], PythonActivity.starterCode);
+    final preview = slide.layers.single;
+    expect(preview.locked, isTrue);
+    final image = preview.content as ImageElement;
+    expect(PythonSlidePreview.activityIdFromAltText(image.altText), activity.id);
+    final firstPreview = image.imageBytes;
+
+    // Editing the code refreshes the native fallback of the same slide.
+    final edit = PresentationTools(bus).call('activity.upsert', {
+      'slideId': slide.id,
+      'activityId': activity.id,
+      'type': 'python',
+      'schemaVersion': 1,
+      'data': {'code': 'print("edited")'},
+    });
+    expect(edit['ok'], isTrue, reason: '$edit');
+    final refreshed =
+        bus.document.slides[1].layers.single.content as ImageElement;
+    expect(refreshed.altText, image.altText);
+    expect(refreshed.imageBytes, isNot(equals(firstPreview)));
+    expect(bus.document.metadata.activities, hasLength(1));
+
+    final output =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final reopened =
+        PresentationDocument.fromPresentation(PptxParser().parse(output));
+    expect(reopened.slides, hasLength(2));
+    final saved = reopened.metadata.activities.single;
+    expect(saved.id, activity.id);
+    expect(saved.slideId, reopened.slides[1].id);
+    expect(saved.data['code'], 'print("edited")');
+    final savedPreview = reopened.slides[1].layers
+        .map((layer) => layer.content)
+        .whereType<ImageElement>()
+        .where((element) =>
+            PythonSlidePreview.activityIdFromAltText(element.altText) ==
+            saved.id);
+    expect(savedPreview, hasLength(1));
+    expect(savedPreview.single.imageBytes, isNotEmpty);
+  });
+
+  test('python.insert rejects an invalid position or code', () {
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(_pptx())),
+    );
+    addTearDown(bus.dispose);
+    expect(PresentationTools(bus).call('python.insert', {'index': 5})['ok'],
+        isFalse);
+    expect(
+        PresentationTools(bus)
+            .call('python.insert', {'index': 0, 'code': 42})['ok'],
+        isFalse);
+    expect(bus.document.slides, hasLength(1));
+    expect(bus.document.metadata.activities, isEmpty);
+  });
+
+  test(
+      'dashboard.insert adds HTML and Flutter WASM slides and refuses '
+      'suspended LasecSimul packages', () async {
+    final original = _pptx();
+    final bus = PresentationCommandBus(
+      PresentationDocument.fromPresentation(PptxParser().parse(original)),
+    );
+    addTearDown(bus.dispose);
+    final tools = PresentationTools(bus);
+    final wasm = await File(
+            'integration_test/fixtures/parabola-wasm.lazecdashboard')
+        .readAsBytes();
+    final html = makePackage(offline: true);
+    final wasmResult =
+        tools.call('dashboard.insert', {'index': 1, 'base64': base64Encode(wasm)});
+    expect(wasmResult['ok'], isTrue, reason: '$wasmResult');
+    final htmlResult =
+        tools.call('dashboard.insert', {'index': 2, 'base64': base64Encode(html)});
+    expect(htmlResult['ok'], isTrue, reason: '$htmlResult');
+    final simulation = await File(
+            'integration_test/fixtures/lasecsimul-core-dashboard.lazecdashboard')
+        .readAsBytes();
+    final refused = tools.call(
+        'dashboard.insert', {'index': 3, 'base64': base64Encode(simulation)});
+    expect(refused['ok'], isFalse);
+    expect(bus.document.slides, hasLength(3),
+        reason: 'a refused package must not leave an empty slide behind');
+
+    final output =
+        PptxDocumentWriter().write(original: original, document: bus.document);
+    final reopened =
+        PresentationDocument.fromPresentation(PptxParser().parse(output));
+    final activities = {
+      for (final activity in reopened.metadata.activities)
+        activity.slideId: activity
+    };
+    expect(activities[reopened.slides[1].id]?.data['packageId'],
+        'parabola-wasm');
+    expect(activities[reopened.slides[2].id]?.type, 'dashboard');
+    for (final activity in activities.values) {
+      final bytes =
+          reopened.source.lazecResources[activity.data['sha256'] as String];
+      expect(bytes, isNotNull);
+      DashboardPackage.decode(bytes!);
+    }
   });
 
   test('migrates legacy slide quizzes into persistent activity metadata', () {

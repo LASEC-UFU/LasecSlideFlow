@@ -917,8 +917,15 @@ class _ProfessorTopSection extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isWide =
-            Responsive.isDesktop(context) && constraints.maxWidth >= 760;
+        // Embedded in a slide (PowerPoint edit pane or slide show) the
+        // surface is always landscape: decide by the space actually given,
+        // not by the screen-size breakpoint.
+        final embedded = context
+                .findAncestorWidgetOfExactType<ProfessorHomePage>()
+                ?.embedded ==
+            true;
+        final isWide = (embedded || Responsive.isDesktop(context)) &&
+            constraints.maxWidth >= 760;
 
         if (!isWide) {
           return Column(

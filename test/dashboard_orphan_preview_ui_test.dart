@@ -60,7 +60,8 @@ void main() {
       expect(
           find.text('Preview copiado sem o pacote Dashboard'), findsOneWidget);
       expect(
-          find.textContaining('não transferiu o Custom XML'), findsOneWidget);
+          find.textContaining('não transferiu os dados do Dashboard'),
+          findsOneWidget);
       expect(find.text('Reimportar pacote'), findsNWidgets(2));
     },
   );

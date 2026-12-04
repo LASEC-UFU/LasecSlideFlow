@@ -523,6 +523,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
             fullScreen: activity.displayMode == 'fullscreen',
             onRequest: session?.handle,
             onExit: () => Navigator.of(dialogContext).pop(),
+            onControllerAvailable: widget.dashboardControllerAvailable,
           ),
         ),
       );

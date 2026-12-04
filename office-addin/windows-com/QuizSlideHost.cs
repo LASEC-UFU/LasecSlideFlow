@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -81,15 +82,18 @@ namespace LasecSlideFlow.PowerPointAddin
                     if (!TryGetSlideScreenRect(window, out slideRect)) { Hide(); return; }
                     parent = ResolveParent(window, false, slideRect);
                 }
+                ReadPythonChanges();
                 dynamic slide = view.Slide;
                 dynamic target = null;
                 bool dashboard = false;
+                bool python = false;
                 for (int i = 1; i <= (int)slide.Shapes.Count; i++)
                 {
                     dynamic shape = slide.Shapes.Item(i);
                     string text = (string)shape.AlternativeText ?? "";
-                    if (text.Contains("{QUIZ}") && text.Contains("quiz_data=")) { target = shape; break; }
-                    if (!dashboard && text.StartsWith("LazecDashboardPreview:", StringComparison.Ordinal)) { target = shape; dashboard = true; }
+                    if (text.Contains("{QUIZ}") && text.Contains("quiz_data=")) { target = shape; dashboard = false; python = false; break; }
+                    if (target == null && text.StartsWith(LazecSlideContent.DashboardMarker, StringComparison.Ordinal)) { target = shape; dashboard = true; }
+                    if (target == null && text.StartsWith(LazecSlideContent.PythonMarker, StringComparison.Ordinal)) { target = shape; python = true; }
                 }
                 if (target == null) { StopDashboardProcess(); Hide(); return; }
                 string slideKey = ((int)slide.SlideID).ToString();
@@ -97,7 +101,30 @@ namespace LasecSlideFlow.PowerPointAddin
                 string state;
                 string launchFlag;
                 string launchIdentity;
-                if (dashboard)
+                if (python)
+                {
+                    string activityId = LazecSlideContent.MarkerActivityId(marker, LazecSlideContent.PythonMarker);
+                    var envelope = LazecSlideContent.LoadMetadata(_powerPoint.ActivePresentation, out dynamic _);
+                    var activity = activityId == null ? null : LazecSlideContent.FindActivity(envelope, activityId);
+                    if (activity == null || !Equals(activity["type"], "python")) { StopDashboardProcess(); Hide(); return; }
+                    string stableSlideId = activity["slideId"] as string;
+                    string presentationPath = (string)_powerPoint.ActivePresentation.FullName;
+                    launchFlag = "--python-state";
+                    launchIdentity = presentationPath + "|" + slideKey + "|" + activityId;
+                    state = null;
+                    if (_dashboardStateKey != launchIdentity)
+                    {
+                        state = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.Serialize(new
+                        {
+                            slide = slideKey,
+                            activityId,
+                            slideId = stableSlideId,
+                            activity = new { type = "python", schemaVersion = activity["schemaVersion"], data = activity["data"] },
+                        });
+                        _dashboardStateKey = launchIdentity;
+                    }
+                }
+                else if (dashboard)
                 {
                     string markerActivityId = DashboardMarkerActivityId(marker);
                     string presentationPath = (string)_powerPoint.ActivePresentation.FullName;
@@ -145,7 +172,8 @@ namespace LasecSlideFlow.PowerPointAddin
                     _lastState = state;
                 }
                 if (_process != null && !_process.HasExited &&
-                    (_activeLaunchFlag != launchFlag || launchFlag == "--dashboard-state" && _activeLaunchIdentity != launchIdentity))
+                    (_activeLaunchFlag != launchFlag ||
+                     (launchFlag == "--dashboard-state" || launchFlag == "--python-state") && _activeLaunchIdentity != launchIdentity))
                 {
                     StopCurrentProcess();
                 }
@@ -350,9 +378,32 @@ namespace LasecSlideFlow.PowerPointAddin
             _activeLaunchIdentity = launchIdentity;
         }
 
+        /// <summary>Persists code edited in the Python slide host into its
+        /// Activity in the PPTX and refreshes the slide's native preview.</summary>
+        private void ReadPythonChanges()
+        {
+            string[] files;
+            try { files = Directory.GetFiles(_directory, "slide.json.python-result-*"); } catch { return; }
+            foreach (string path in files.OrderBy(File.GetLastWriteTimeUtc))
+            {
+                if (path.EndsWith(".tmp", StringComparison.Ordinal)) continue;
+                try
+                {
+                    var change = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }
+                        .Deserialize<System.Collections.Generic.Dictionary<string, object>>(File.ReadAllText(path));
+                    LazecSlideContent.UpdatePythonCode(_powerPoint.ActivePresentation,
+                        int.Parse(Convert.ToString(change["slide"])),
+                        Convert.ToString(change["activityId"]),
+                        Convert.ToString(change["code"]));
+                }
+                catch (Exception error) { Log(error); }
+                finally { try { File.Delete(path); } catch { } }
+            }
+        }
+
         private void StopDashboardProcess()
         {
-            if (_activeLaunchFlag != "--dashboard-state" || _process == null) return;
+            if ((_activeLaunchFlag != "--dashboard-state" && _activeLaunchFlag != "--python-state") || _process == null) return;
             StopCurrentProcess();
         }
 

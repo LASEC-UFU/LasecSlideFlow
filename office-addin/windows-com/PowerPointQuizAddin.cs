@@ -39,6 +39,7 @@ namespace LasecSlideFlow.PowerPointAddin
     <tabs>
       <tab id=""LasecSlideFlow.QuizTab"" label=""LasecFlow"" insertAfterMso=""TabDeveloper"">
         <group id=""LasecSlideFlow.QuizGroup"" label=""LasecSlideFlow""><button id=""LasecSlideFlow.Insert"" label=""Inserir Quiz"" size=""large"" imageMso=""NewSlide"" onAction=""OnInsert""/><button id=""LasecSlideFlow.Configure"" label=""Configurar Quiz"" size=""large"" imageMso=""QuestionMark"" onAction=""OnConfigure"" screentip=""Quiz no arquivo PPTX"" supertip=""Configure questões, alternativas, gabarito e opções locais neste slide.""/><button id=""LasecSlideFlow.Import"" label=""Importar questões"" size=""large"" imageMso=""FileOpen"" onAction=""OnImport""/><button id=""LasecSlideFlow.Moodle"" label=""Abrir Moodle"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnMoodle""/></group>
+        <group id=""LasecSlideFlow.InteractiveGroup"" label=""Slides interativos""><button id=""LasecSlideFlow.InsertPython"" label=""Inserir Python"" size=""large"" imageMso=""MacroPlay"" onAction=""OnInsertPython"" screentip=""Slide com Python interativo"" supertip=""Insere um slide com editor de código e resultado. Selecione o slide para editar e executar; o Python instalado roda fora do PowerPoint e pede confirmação a cada execução.""/><button id=""LasecSlideFlow.InsertWeb"" label=""Inserir projeto web"" size=""large"" imageMso=""WebPagePreview"" onAction=""OnInsertWeb"" screentip=""Slide com projeto HTML ou Flutter Web (WASM)"" supertip=""Insere um slide com um pacote .lazecdashboard (HTML/JS/CSS ou Flutter Web compilado para WASM). O pacote fica dentro do PPTX e roda offline, em sandbox.""/></group>
       </tab>
     </tabs>
   </ribbon>
@@ -53,6 +54,26 @@ namespace LasecSlideFlow.PowerPointAddin
             _host?.Show();
         }
 
+        public void OnInsertPython(object control)
+        {
+            if (_application == null) return;
+            try { LazecSlideContent.InsertPythonSlide(_application); _host?.Show(); }
+            catch (Exception error) { MessageBox.Show("Não foi possível inserir o slide Python. " + error.Message, "LasecSlideFlow"); }
+        }
+        public void OnInsertWeb(object control)
+        {
+            if (_application == null) return;
+            using (var dialog = new OpenFileDialog
+            {
+                Title = "Projeto web (.lazecdashboard)",
+                Filter = "Projeto web LasecSlideFlow (*.lazecdashboard)|*.lazecdashboard",
+            })
+            {
+                if (dialog.ShowDialog() != DialogResult.OK) return;
+                try { LazecSlideContent.InsertWebSlide(_application, dialog.FileName); _host?.Show(); }
+                catch (Exception error) { MessageBox.Show("Não foi possível inserir o projeto web. " + error.Message, "LasecSlideFlow"); }
+            }
+        }
         public void OnImport(object control) { if (_application == null) return; using (var form = new QuizEditorForm(_application)) form.OpenImport(); _host?.Show(); }
 
         public void OnMoodle(object control) { if (EnsureQuizSlide()) _host?.RequestMoodle(); }
