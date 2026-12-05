@@ -28,6 +28,8 @@ namespace LasecSlideFlow.PowerPointAddin
         internal const string DashboardNamespace = "urn:lazec:dashboard-package:v1";
         internal const string PythonMarker = "LazecPythonPreview:";
         internal const string DashboardMarker = "LazecDashboardPreview:";
+        /// <summary>Alt text of the Quiz slide picture (same as LasecSlideFlow writes).</summary>
+        internal const string QuizPreviewAlt = "LazecQuizPreview";
         internal const string SimulationSuspended =
             "A simulação do LasecSimul está desativada nesta versão do LasecSlideFlow.";
 
@@ -291,6 +293,123 @@ namespace LasecSlideFlow.PowerPointAddin
                 finally { TryDelete(png); }
                 break;
             }
+        }
+
+        // ---- Quiz preview ---------------------------------------------------
+
+        private static readonly System.Text.RegularExpressions.Regex QuizDataRegex =
+            new System.Text.RegularExpressions.Regex(@"(?im)^\s*quiz_data\s*=\s*(?<data>[^\r\n]+)\s*$");
+
+        /// <summary>Reads the Quiz JSON from a {QUIZ} marker (empty when absent or invalid).</summary>
+        internal static Dictionary<string, object> DecodeQuiz(string marker)
+        {
+            try
+            {
+                var match = QuizDataRegex.Match(marker ?? "");
+                if (!match.Success) return new Dictionary<string, object>();
+                string value = match.Groups["data"].Value.Trim().Replace('-', '+').Replace('_', '/');
+                value = value.PadRight((value.Length + 3) / 4 * 4, '=');
+                string json = Encoding.UTF8.GetString(Convert.FromBase64String(value));
+                return Json().Deserialize<Dictionary<string, object>>(json) ?? new Dictionary<string, object>();
+            }
+            catch (Exception) { return new Dictionary<string, object>(); }
+        }
+
+        internal static bool HasQuizPreview(dynamic slide)
+        {
+            for (int i = 1; i <= (int)slide.Shapes.Count; i++)
+                if (((string)slide.Shapes.Item(i).AlternativeText ?? "") == QuizPreviewAlt) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Puts an answer-safe picture of the Quiz over the whole slide (or
+        /// replaces the existing one), like LasecSlideFlow's Quiz preview. The
+        /// {QUIZ} marker stays on its own shape; the picture is only what
+        /// viewers without the add-in (and the thumbnails) show.
+        /// </summary>
+        internal static void RefreshQuizPreview(dynamic presentation, dynamic slide, string marker)
+        {
+            string png = RenderQuizPreview(DecodeQuiz(marker));
+            try
+            {
+                for (int i = (int)slide.Shapes.Count; i >= 1; i--)
+                {
+                    dynamic shape = slide.Shapes.Item(i);
+                    if (((string)shape.AlternativeText ?? "") == QuizPreviewAlt) shape.Delete();
+                }
+                float width = (float)presentation.PageSetup.SlideWidth;
+                float height = (float)presentation.PageSetup.SlideHeight;
+                dynamic picture = slide.Shapes.AddPicture(png, 0, -1, 0f, 0f, width, height);
+                picture.AlternativeText = QuizPreviewAlt;
+                picture.Name = "LasecSlideFlow Quiz (prévia)";
+            }
+            finally { TryDelete(png); }
+        }
+
+        internal static void RemoveQuizPreview(dynamic slide)
+        {
+            for (int i = (int)slide.Shapes.Count; i >= 1; i--)
+            {
+                dynamic shape = slide.Shapes.Item(i);
+                if (((string)shape.AlternativeText ?? "") == QuizPreviewAlt) shape.Delete();
+            }
+        }
+
+        /// <summary>
+        /// Same card as LasecSlideFlow's QuizPreviewRenderer: question and
+        /// choices, never the correct answer, credentials or Moodle details.
+        /// </summary>
+        internal static string RenderQuizPreview(Dictionary<string, object> quiz)
+        {
+            string question = quiz.TryGetValue("question", out object q) ? Convert.ToString(q)?.Trim() ?? "" : "";
+            var choices = new List<string>();
+            if (quiz.TryGetValue("choices", out object c) && c is IEnumerable list && !(c is string))
+                foreach (object choice in list) choices.Add(Convert.ToString(choice)?.Trim() ?? "");
+            if (choices.Count > 6) choices = choices.Take(6).ToList();
+            while (choices.Count < 4) choices.Add("");
+            if (question.Length == 0) question = "Novo Quiz: configure a pergunta pela aba LasecFlow.";
+
+            string path = Path.Combine(Path.GetTempPath(), "lazec-quiz-preview-" + Guid.NewGuid().ToString("N") + ".png");
+            using (var bitmap = new Bitmap(1280, 720))
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                g.Clear(Color.FromArgb(16, 11, 41));
+                using (var panel = new SolidBrush(Color.FromArgb(27, 21, 59))) g.FillRectangle(panel, 34, 30, 1211, 659);
+                using (var accent = new SolidBrush(Color.FromArgb(111, 92, 246))) g.FillRectangle(accent, 34, 30, 1211, 12);
+                using (var small = new Font("Segoe UI", 22, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var lilac = new SolidBrush(Color.FromArgb(184, 173, 255)))
+                    g.DrawString("LASEC FLOW  /  QUIZ", small, lilac, 76, 72);
+                var trim = new StringFormat { Trimming = StringTrimming.EllipsisWord };
+                using (var title = new Font("Segoe UI", 40, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var white = new SolidBrush(Color.White))
+                    g.DrawString(question, title, white, new RectangleF(76, 120, 1128, 250), trim);
+                int count = choices.Count;
+                using (var card = new SolidBrush(Color.FromArgb(43, 36, 82)))
+                using (var border = new Pen(Color.FromArgb(91, 80, 143), 2))
+                using (var accent = new SolidBrush(Color.FromArgb(111, 92, 246)))
+                using (var letterFont = new Font("Segoe UI", 22, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var choiceFont = new Font("Segoe UI", 22, GraphicsUnit.Pixel))
+                using (var text = new SolidBrush(Color.FromArgb(245, 243, 255)))
+                using (var white = new SolidBrush(Color.White))
+                {
+                    var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    var middle = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord };
+                    for (int i = 0; i < count; i++)
+                    {
+                        int x = 76 + (i % 2) * 548, y = 390 + (i / 2) * 90;
+                        g.FillRectangle(card, x, y, 520, 74);
+                        g.DrawRectangle(border, x, y, 520, 74);
+                        g.FillEllipse(accent, x + 20, y + 19, 36, 36);
+                        g.DrawString(((char)('A' + i)).ToString(), letterFont, white, new RectangleF(x + 20, y + 19, 36, 36), center);
+                        g.DrawString(choices[i].Length == 0 ? "—" : choices[i], choiceFont, text, new RectangleF(x + 68, y + 4, 440, 66), middle);
+                    }
+                }
+                bitmap.Save(path, ImageFormat.Png);
+            }
+            return path;
         }
 
         // ---- helpers --------------------------------------------------------

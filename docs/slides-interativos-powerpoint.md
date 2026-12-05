@@ -38,6 +38,15 @@ slide.
   tela cheia.
 - Um slide comum não tem janela por cima.
 
+Prévia nativa do Quiz: o slide guarda uma imagem (texto alternativo
+`LazecQuizPreview`) com a pergunta e as alternativas, sem marcar a correta,
+igual à que o LasecSlideFlow gera. É o que o PowerPoint mostra nas
+miniaturas, num computador sem o add-in e enquanto o viewer não abre. O
+add-in a recria ao inserir o Quiz, ao salvar no editor e quando a pergunta
+muda no viewer. Um slide de Quiz feito antes da prévia (caixa de texto
+"Novo Quiz") ganha a imagem na primeira vez em que é selecionado no modo de
+edição, a única alteração que o add-in faz sozinho no arquivo.
+
 Python no PowerPoint:
 
 - editar o código no slide grava a Activity no PPTX (o arquivo continua
@@ -72,7 +81,10 @@ O probe:
 2. em cada slide, no modo de edição e na apresentação, confere que o viewer
    isolado está vivo, dentro de uma janela do PowerPoint e sobre a área do
    slide, e salva uma captura;
-3. confere que um slide comum fica sem viewer;
+3. confere que um slide comum fica sem viewer, a prévia nativa do Quiz e,
+   trocando de slide pelo painel de miniaturas (como se faz com o mouse),
+   que cada viewer aparece sobre o slide; acrescenta um Quiz antigo (caixa
+   de texto) e confere que ele ganha a prévia e o viewer;
 4. grava uma edição de código Python vinda do viewer e confere a Activity no
    PPTX, a prévia substituída e o código novo na apresentação;
 5. com `-Interact`, clica de verdade no modo de edição: Executar →
@@ -109,6 +121,24 @@ Em 4 dez. 2026, mesma máquina:
   2 de 2 no HTML (Lançar, depois ângulo 19°);
 - `-ShowCycles 3`: o Quiz apareceu sobre o slide nas 9 chegadas durante a
   apresentação e de volta no modo de edição depois de cada Esc.
+
+Mais tarde em 4 dez. 2026, com a correção abaixo: todas as verificações
+passaram, incluindo 8 trocas de slide pelas miniaturas, o Quiz antigo,
+`-Interact` e `-ShowCycles 2`.
+
+O probe precisa de um terminal como Administrador quando o add-in foi
+instalado para todos os usuários: só um administrador consegue desconectá-lo.
+
+### Viewer escondido ao trocar de slide pelas miniaturas (corrigido)
+
+Com o painel de miniaturas ativo, o PowerPoint recusa
+`PointsToScreenPixelsX/Y` ("Illegal value"). O add-in então usa a última
+medição do slide para o mesmo layout da janela. A chave desse layout lia o
+zoom por `Pane.View`, que não existe; a exceção fazia a chave ser sempre
+nula, e o viewer ficava escondido em todo slide interativo escolhido pelas
+miniaturas. O zoom saiu da chave: ele é mudado no painel do slide, onde cada
+atualização mede de novo. Falhas ao montar a chave agora vão para
+`%LOCALAPPDATA%\LasecSlideFlow\logs\powerpoint-host.log`.
 
 ### Clique perdido em slides web (corrigido)
 

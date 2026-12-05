@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -158,6 +159,10 @@ namespace LasecSlideFlow.PowerPointAddin
                 {
                     ReadChanges(slideKey, target);
                     marker = (string)target.AlternativeText ?? "";
+                    // Quiz slides made before the preview existed ("Novo Quiz"
+                    // text box): add the same picture LasecSlideFlow uses, once.
+                    if (!presenting && !LazecSlideContent.HasQuizPreview(slide))
+                        LazecSlideContent.RefreshQuizPreview(_powerPoint.ActivePresentation, slide, marker);
                     state = new JavaScriptSerializer().Serialize(new { slide = slideKey, marker, presenting, action = _action, actionId = _actionId });
                     launchFlag = "--quiz-state";
                     launchIdentity = "quiz";
@@ -241,9 +246,16 @@ namespace LasecSlideFlow.PowerPointAddin
         // the thumbnail or notes pane focused it throws "Illegal value", which
         // used to keep the Quiz hidden in edit mode. Measure through the slide
         // pane once per layout and reuse the result while the layout is the same.
+        //
+        // The layout key must not depend on the viewer's own state: it used to
+        // include the viewer's parent window, which is cleared whenever the
+        // viewer is replaced (Python -> Quiz). The key then returned to a value
+        // already marked as tried and the next interactive slide stayed hidden
+        // for as long as the thumbnails pane had focus.
         private RECT _cachedSlideRect;
-        private string _cachedLayout;
+        private readonly Dictionary<string, RECT> _measuredLayouts = new Dictionary<string, RECT>();
         private string _failedLayout;
+        private DateTime _failedAt;
 
         private bool TryGetSlideScreenRect(dynamic window, out RECT rect)
         {
@@ -252,14 +264,16 @@ namespace LasecSlideFlow.PowerPointAddin
             try
             {
                 rect = MeasureSlide(window);
-                _cachedSlideRect = rect; _cachedLayout = layout;
+                _cachedSlideRect = rect;
+                if (layout != null) _measuredLayouts[layout] = rect;
                 return true;
             }
             catch (COMException) { }
-            if (layout != null && layout == _cachedLayout) { rect = _cachedSlideRect; return true; }
-            // Never fight the user's focus: one pane switch per layout change.
-            if (layout == null || layout == _failedLayout) return false;
-            _failedLayout = layout;
+            if (layout != null && _measuredLayouts.TryGetValue(layout, out rect)) { _cachedSlideRect = rect; return true; }
+            // Never fight the user's focus: after a failed pane switch, wait
+            // before trying again on the same layout.
+            if (layout == null) return false;
+            if (layout == _failedLayout && (DateTime.UtcNow - _failedAt).TotalSeconds < 3) return false;
             dynamic panes = window.Panes;
             int active = 0, slidePane = 0;
             int activeType = (int)window.ActivePane.ViewType;
@@ -274,10 +288,11 @@ namespace LasecSlideFlow.PowerPointAddin
             {
                 panes.Item(slidePane).Activate();
                 rect = MeasureSlide(window);
-                _cachedSlideRect = rect; _cachedLayout = layout;
+                _cachedSlideRect = rect;
+                _measuredLayouts[layout] = rect;
                 return true;
             }
-            catch (COMException) { return false; }
+            catch (COMException) { _failedLayout = layout; _failedAt = DateTime.UtcNow; return false; }
             finally
             {
                 if (active != 0 && active != slidePane)
@@ -305,25 +320,22 @@ namespace LasecSlideFlow.PowerPointAddin
             try
             {
                 dynamic presentation = _powerPoint.ActivePresentation;
-                string zoom = "";
-                try
-                {
-                    dynamic panes = window.Panes;
-                    for (int i = 1; i <= (int)panes.Count; i++)
-                        if ((int)panes.Item(i).ViewType == 1) zoom = Convert.ToString(panes.Item(i).View.Zoom);
-                }
-                catch (COMException) { }
+                // No zoom here: a Pane has no View, and Window.View follows the
+                // active pane. Zoom is changed on the slide pane, where every
+                // refresh measures directly and updates the stored rectangle.
                 // The MDI client moves with the ribbon, the status bar and the window size.
-                IntPtr frame = _lastParent != IntPtr.Zero && IsWindow(_lastParent) ? _lastParent : IntPtr.Zero;
+                IntPtr frame = IntPtr.Zero;
+                try { frame = new IntPtr(Convert.ToInt64(_powerPoint.HWND)); } catch (Exception) { }
+                if (frame != IntPtr.Zero && !IsWindow(frame)) frame = IntPtr.Zero;
                 IntPtr mdi = frame == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(frame, IntPtr.Zero, "MDIClient", null);
                 RECT area = default(RECT);
                 if (mdi != IntPtr.Zero) GetWindowRect(mdi, out area);
                 return string.Join("|", new object[] {
                     (string)presentation.FullName, (int)window.WindowState, (int)window.SplitHorizontal,
-                    (int)window.SplitVertical, zoom, area.Left, area.Top, area.Right, area.Bottom,
+                    (int)window.SplitVertical, area.Left, area.Top, area.Right, area.Bottom,
                     (float)presentation.PageSetup.SlideWidth, (float)presentation.PageSetup.SlideHeight });
             }
-            catch (Exception) { return null; }
+            catch (Exception error) { LogOnce(error); return null; }
         }
 
         private string _lastLogged;
@@ -342,15 +354,31 @@ namespace LasecSlideFlow.PowerPointAddin
             if (path.EndsWith(".tmp", StringComparison.Ordinal)) continue;
             var result = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string, object>>(File.ReadAllText(path));
             string changedSlide = Convert.ToString(result["slide"]);
-            if (changedSlide == slideKey) shape.AlternativeText = Convert.ToString(result["marker"]);
+            string newMarker = Convert.ToString(result["marker"]);
+            dynamic presentation = _powerPoint.ActivePresentation;
+            if (changedSlide == slideKey)
+            {
+                if (((string)shape.AlternativeText ?? "") != newMarker)
+                {
+                    shape.AlternativeText = newMarker;
+                    LazecSlideContent.RefreshQuizPreview(presentation, shape.Parent, newMarker);
+                }
+            }
             else
             {
-                dynamic previousSlide = _powerPoint.ActivePresentation.Slides.FindBySlideID(int.Parse(changedSlide));
+                dynamic previousSlide = presentation.Slides.FindBySlideID(int.Parse(changedSlide));
                 for (int i = 1; i <= (int)previousSlide.Shapes.Count; i++)
                 {
                     dynamic previousShape = previousSlide.Shapes.Item(i);
                     if (((string)previousShape.AlternativeText ?? "").Contains("quiz_data="))
-                    { previousShape.AlternativeText = Convert.ToString(result["marker"]); break; }
+                    {
+                        if (((string)previousShape.AlternativeText ?? "") != newMarker)
+                        {
+                            previousShape.AlternativeText = newMarker;
+                            LazecSlideContent.RefreshQuizPreview(presentation, previousSlide, newMarker);
+                        }
+                        break;
+                    }
                 }
             }
             File.Delete(path);
