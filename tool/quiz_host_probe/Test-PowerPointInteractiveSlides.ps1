@@ -210,6 +210,9 @@ try {
     $flutterActivity = [string](Content 'InsertWebSlide' @($office, (Resolve-Path -LiteralPath $FlutterPackage).Path))
     if ($deck.Slides.Count -ne 5) { Fail "esperados 5 slides após inserir, há $($deck.Slides.Count)" }
     else { Pass 'Quiz, Python, HTML e Flutter WASM inseridos como slides (2..5)' }
+    $quizPreviews = @($deck.Slides.Item(2).Shapes | Where-Object { [string]$_.AlternativeText -eq 'LazecQuizPreview' })
+    if ($quizPreviews.Count -eq 1 -and $quizPreviews[0].Type -eq 13) { Pass 'slide de Quiz com prévia nativa (imagem LazecQuizPreview)' }
+    else { Fail "slide de Quiz sem prévia nativa única (encontradas: $($quizPreviews.Count))" }
 
     $metadata = Read-Metadata $deck
     $types = @($metadata.metadataStore.activities | ForEach-Object { $_.type })
@@ -241,6 +244,47 @@ try {
         }
         Assert-Viewer "edição/$($slide.label)" $slide.flag $slide.check $slideRect "edit-$($slide.index)-$($slide.label -replace ' ','-')"
     }
+
+    # --- Navigating from the thumbnails pane (how people switch slides) ----
+    # With the thumbnails pane active, PowerPoint refuses to convert slide
+    # points to screen pixels; switching between interactive slide types
+    # used to leave the next viewer hidden.
+    $byIndex = @{}; foreach ($slide in $slides) { $byIndex[$slide.index] = $slide }
+    foreach ($index in @(3, 2, 4, 2, 1, 5, 3, 2)) {
+        $window.Panes.Item(1).Activate()
+        $deck.Slides.Item($index).Select()
+        Pump 1
+        if ($window.ActivePane.ViewType -ne 11) { Fail "miniaturas: o painel de miniaturas não ficou ativo (ViewType $($window.ActivePane.ViewType))" }
+        if ($index -eq 1) {
+            if (Wait-Until { $h = [IntPtr](HostField '_handle'); $h -eq [IntPtr]::Zero -or -not [SlideProbeNative]::IsWindowVisible($h) -or $null -eq (HostField '_process') } 20) {
+                Pass 'miniaturas/slide comum: nenhum viewer sobre o slide'
+            } else { Fail 'miniaturas/slide comum: o viewer continuou visível' }
+            continue
+        }
+        $slide = $byIndex[$index]
+        Assert-Viewer "miniaturas/$($slide.label)" $slide.flag $slide.check $slideRect "thumbs-$index-$($slide.label -replace ' ','-')"
+    }
+
+    # --- Quiz slide made before the preview existed -------------------------
+    # A text box with the {QUIZ} marker, as older add-ins inserted it: the
+    # add-in adds the native preview picture when the slide is shown.
+    $legacy = $deck.Slides.Add($deck.Slides.Count + 1, 12)
+    $box = $legacy.Shapes.AddTextbox(1, 50, 60, 850, 560)
+    $box.Name = 'LasecSlideFlow Quiz'
+    $box.AlternativeText = $deck.Slides.Item(2).Shapes | Where-Object { [string]$_.AlternativeText -like '*quiz_data=*' } | Select-Object -First 1 -ExpandProperty AlternativeText
+    $box.TextFrame.TextRange.Text = "Novo Quiz`r`n`r`nConfigure a pergunta pela aba LasecFlow."
+    $window.Panes.Item(1).Activate()
+    $legacy.Select()
+    if (Wait-Until { @($legacy.Shapes | Where-Object { [string]$_.AlternativeText -eq 'LazecQuizPreview' }).Count -eq 1 } 30) {
+        Pass 'Quiz antigo (caixa de texto): prévia nativa criada ao selecionar o slide'
+    } else { Fail 'Quiz antigo (caixa de texto): a prévia nativa não foi criada' }
+    Assert-Viewer 'miniaturas/Quiz antigo' '--quiz-state' { $s = State; $null -ne $s -and [string]$s.marker -like '*{QUIZ}*' } $slideRect 'thumbs-legacy-quiz'
+    # What PowerPoint itself renders for the slide (no viewer): the preview.
+    $legacy.Export((Join-Path $OutputDirectory 'native-legacy-quiz.png'), 'PNG', 1280, 720)
+    $deck.Slides.Item(2).Export((Join-Path $OutputDirectory 'native-quiz.png'), 'PNG', 1280, 720)
+    $window.View.GotoSlide(1)
+    Pump 2
+    $legacy.Delete()
 
     if ($Interact) {
         # Click positions are fractions of the slide area (the viewer fills it).

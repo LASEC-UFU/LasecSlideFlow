@@ -218,13 +218,17 @@ namespace LasecSlideFlow.PowerPointAddin
                 for (var i = 1; i <= (int)shapes.Count; i++)
                 {
                     dynamic shape = shapes.Item(i);
+                    // The Quiz preview picture is generated; the marker lives on its own shape.
+                    if (((string)shape.AlternativeText ?? "") == LazecSlideContent.QuizPreviewAlt) continue;
                     var entry = new ShapeEntry(shape, (int)shape.Id, (string)shape.Name,
                         selectedIds.Contains((int)shape.Id));
                     _shapes.Add(entry);
                     _shapePicker.Items.Add(entry);
                 }
 
-                var selectedEntry = _shapes.FirstOrDefault(item => item.Selected) ?? _shapes.FirstOrDefault();
+                var selectedEntry = _shapes.FirstOrDefault(item => item.Selected)
+                    ?? _shapes.FirstOrDefault(item => HasMarker((string)item.Shape.AlternativeText ?? ""))
+                    ?? _shapes.FirstOrDefault();
                 if (selectedEntry != null) _shapePicker.SelectedItem = selectedEntry;
                 _selectedShape.Text = _shapes.Count == 0
                     ? "Este slide não tem objetos. Insira uma forma ou caixa de texto no PowerPoint."
@@ -255,6 +259,7 @@ namespace LasecSlideFlow.PowerPointAddin
                 }, "");
                 shape.TextFrame.TextRange.Text = "Novo Quiz\r\n\r\nConfigure a pergunta pela aba LasecFlow.";
                 shape.TextFrame.TextRange.Font.Size = 28;
+                LazecSlideContent.RefreshQuizPreview(presentation, slide, (string)shape.AlternativeText);
                 window.View.GotoSlide(index);
                 RefreshShapes();
                 _selectedShape.Text = "Slide de Quiz inserido nesta posi\u00e7\u00e3o. Configure a pergunta e salve no PPTX.";
@@ -352,7 +357,8 @@ namespace LasecSlideFlow.PowerPointAddin
                     if (string.IsNullOrWhiteSpace(_choices[i].Text)) continue;
                     visible.Append("\r\n\r\n").Append((char)('A' + i)).Append(". ").Append(_choices[i].Text.Trim());
                 }
-                entry.Shape.TextFrame.TextRange.Text = visible.ToString();
+                if ((int)entry.Shape.HasTextFrame != 0) entry.Shape.TextFrame.TextRange.Text = visible.ToString();
+                LazecSlideContent.RefreshQuizPreview(_powerPoint.ActivePresentation, entry.Shape.Parent, (string)entry.Shape.AlternativeText);
                 _selectedShape.Text = $"Quiz salvo no PPTX: {entry.Name}";
             }
             catch (Exception error)
@@ -376,6 +382,7 @@ namespace LasecSlideFlow.PowerPointAddin
                     return;
                 }
                 entry.Shape.AlternativeText = RemoveMarker(description);
+                LazecSlideContent.RemoveQuizPreview(entry.Shape.Parent);
                 _question.Clear();
                 foreach (var choice in _choices) choice.Clear();
                 _correct.SelectedIndex = 0;

@@ -32,6 +32,12 @@ void _expectDeck(PresentationDocument document) {
   expect(quiz.type, 'quiz');
   expect(quiz.data.containsKey('studentPassword'), isFalse,
       reason: 'credentials are never written to the PPTX');
+  final quizPreview = document.slides[1].layers
+      .map((layer) => layer.content)
+      .whereType<ImageElement>()
+      .where((image) => image.altText == 'LazecQuizPreview');
+  expect(quizPreview, hasLength(1),
+      reason: 'the add-in adds the same native Quiz preview as SlideFlow');
 
   final python = PythonActivity.fromActivity(activities[document.slides[2].id]!);
   expect(python.code, "print('editado no modo de edicao do PowerPoint')\n",
