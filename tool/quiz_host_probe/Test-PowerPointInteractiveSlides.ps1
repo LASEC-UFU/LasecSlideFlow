@@ -367,6 +367,52 @@ try {
     if ($synced -and $previews.Count -eq 1) { Pass 'edição de código no viewer gravada na Activity do PPTX; prévia nativa substituída (1 imagem)' }
     else { Fail "sincronização do código Python: synced=$synced, prévias=$($previews.Count)" }
 
+    # Leaving the slide and coming back must reopen the viewer with the
+    # edited code, not the code of its first launch.
+    function Python-StateCode() { $s = State; if ($null -eq $s -or $null -eq $s.activity) { return $null }; [string]$s.activity.data.code }
+    $window.View.GotoSlide(1)
+    [void](Wait-Until { $null -eq (HostField '_process') } 20)
+    $window.View.GotoSlide(3)
+    if (Wait-Until { (HostField '_activeLaunchFlag') -eq '--python-state' -and (Python-StateCode) -eq $editedCode } 30) {
+        Pass 'Python: ao sair do slide e voltar, o viewer abre com o código editado'
+    } else { Fail "Python: ao voltar ao slide o viewer abriu com outro código: $(Python-StateCode)" }
+
+    if ($Interact) {
+        # Real typing, then leaving the slide at once (inside the editor's
+        # 500 ms debounce): the edit must still reach the PPTX.
+        [void](Wait-Until { [IntPtr](HostField '_handle') -ne [IntPtr]::Zero } 30)
+        $window.Activate(); [void][SlideProbeNative]::BringToFront([IntPtr]$office.HWND)
+        Pump $RenderSeconds
+        $r = HostField '_cachedSlideRect'
+        $rx = [int]$r.GetType().GetField('Left').GetValue($r); $ry = [int]$r.GetType().GetField('Top').GetValue($r)
+        $rw = [int]$r.GetType().GetField('Right').GetValue($r) - $rx; $rh = [int]$r.GetType().GetField('Bottom').GetValue($r) - $ry
+        $point = New-Object SlideProbeNative+POINT; $point.X = $rx + [int](0.25 * $rw); $point.Y = $ry + [int](0.5 * $rh)
+        [uint32]$targetPid = 0; [void][SlideProbeNative]::GetWindowThreadProcessId([SlideProbeNative]::WindowFromPoint($point), [ref]$targetPid)
+        if ($targetPid -ne (HostField '_process').Id) {
+            Fail "Python digitado: o ponto ($($point.X),$($point.Y)) não é do viewer; nada digitado"
+        } else {
+            [SlideProbeNative]::Click($point.X, $point.Y); Pump 0.5
+            [Windows.Forms.SendKeys]::SendWait('^{END}{ENTER}x = 42')
+            $window.View.GotoSlide(1)
+            $typed = Wait-Until {
+                $a = (Read-Metadata $deck).metadataStore.activities | Where-Object { $_.id -eq $pythonActivity }
+                $null -ne $a -and ([string]$a.data.code).Contains('x = 42')
+            } 20
+            if ($typed) { Pass 'Python: código digitado e saída imediata do slide gravados no PPTX' }
+            else { Fail 'Python: o código digitado logo antes de sair do slide se perdeu' }
+            $window.View.GotoSlide(3)
+            if (Wait-Until { ([string](Python-StateCode)).Contains('x = 42') } 30) {
+                Pass 'Python: de volta ao slide, o viewer mostra o código digitado'
+            } else { Fail 'Python: de volta ao slide, o código digitado não estava no viewer' }
+        }
+        # Keep the fixture's known code for test/powerpoint_authored_deck_test.dart.
+        [IO.File]::WriteAllText("$changePath.tmp", $change, (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath "$changePath.tmp" -Destination $changePath
+        [void](Wait-Until {
+            $a = (Read-Metadata $deck).metadataStore.activities | Where-Object { $_.id -eq $pythonActivity }
+            $null -ne $a -and $a.data.code -eq $editedCode } 20)
+    }
+
     # --- Slide show: same slides, same Activities -------------------------
     $show = $deck.SlideShowSettings.Run()
     Pump 2

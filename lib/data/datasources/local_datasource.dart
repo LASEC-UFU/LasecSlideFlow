@@ -353,16 +353,25 @@ class LocalDatasource {
   }
 
   Future<List<Map<String, dynamic>>> pendingReviews(int sessionId) async =>
-      _maps((await _read())['answers']).where((answer) =>
-          answer['sessionId'] == sessionId && answer['pendingReview'] == true).toList();
+      _maps((await _read())['answers'])
+          .where((answer) =>
+              answer['sessionId'] == sessionId &&
+              answer['pendingReview'] == true)
+          .toList();
 
-  Future<void> gradeReview(int sessionId, int answerId, int score) async {
+  Future<void> gradeReview(int sessionId, int answerId, num score) async {
     if (score < 0) throw ArgumentError.value(score);
     final document = await _read();
     final answers = _maps(document['answers']);
-    final answer = answers.where((a) => a['sessionId'] == sessionId && a['id'] == answerId).firstOrNull;
-    if (answer == null) throw StateError('Resposta não encontrada nesta sessão.');
-    answer['score'] = score; answer['isCorrect'] = score > 0; answer['pendingReview'] = false;
+    final answer = answers
+        .where((a) => a['sessionId'] == sessionId && a['id'] == answerId)
+        .firstOrNull;
+    if (answer == null) {
+      throw StateError('Resposta não encontrada nesta sessão.');
+    }
+    answer['score'] = score;
+    answer['isCorrect'] = score > 0;
+    answer['pendingReview'] = false;
     document['answers'] = answers;
     await _write(document);
   }
@@ -376,14 +385,14 @@ class LocalDatasource {
         studentId,
         () => {
           'name': '${answer['studentName'] ?? 'Aluno'}',
-          'score': 0,
+          'score': 0.0,
           'correct': 0,
           'pages': <int>[],
           'rounds': <int, String>{},
         },
       );
-      total['score'] =
-          (total['score'] as int) + ((answer['score'] as num?)?.toInt() ?? 0);
+      total['score'] = (total['score'] as double) +
+          ((answer['score'] as num?)?.toDouble() ?? 0);
       total['correct'] =
           (total['correct'] as int) + (answer['isCorrect'] == true ? 1 : 0);
       final page = (answer['questionSlot'] as num?)?.toInt() ?? 0;
@@ -393,13 +402,13 @@ class LocalDatasource {
     }
     final entries = totals.entries.toList()
       ..sort((a, b) =>
-          (b.value['score'] as int).compareTo(a.value['score'] as int));
+          (b.value['score'] as double).compareTo(a.value['score'] as double));
     return [
       for (var index = 0; index < entries.length; index++)
         ScoreEntity(
           studentId: '${entries[index].key}',
           studentName: entries[index].value['name'] as String,
-          score: entries[index].value['score'] as int,
+          score: entries[index].value['score'] as double,
           correctCount: entries[index].value['correct'] as int,
           totalAnswered: (entries[index].value['pages'] as List<int>).length,
           rank: index + 1,

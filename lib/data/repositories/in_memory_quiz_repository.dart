@@ -138,7 +138,7 @@ class InMemoryQuizRepository implements IQuizRuntimeRepository {
     }
     final scores = byStudent.entries.map((entry) {
       final answers = entry.value;
-      final totalScore = answers.fold<int>(0, (sum, a) => sum + a.score);
+      final totalScore = answers.fold<double>(0, (sum, a) => sum + a.score);
       final correct = answers.where((a) => a.isCorrect).length;
       final pageRounds = <int, String>{};
       for (final answer in answers) {
@@ -192,7 +192,8 @@ class InMemoryQuizRepository implements IQuizRuntimeRepository {
           answer.roundId == roundId,
     );
     if (alreadyAnswered) return false;
-    final correct = LocalQuestionGrader.grade(question, answers);
+    final fraction = LocalQuestionGrader.gradeFraction(question, answers);
+    final correct = fraction >= 1 - 1e-9;
     _answers.add(AnswerRecordEntity(
       id: _answers.length + 1,
       sessionId: _sessionId,
@@ -202,7 +203,7 @@ class InMemoryQuizRepository implements IQuizRuntimeRepository {
       roundId: roundId,
       answerData: answers,
       isCorrect: correct,
-      score: correct ? score : 0,
+      score: (score * fraction * 1e7).round() / 1e7,
       answeredAt: DateTime.now(),
     ));
     await loadScores();
@@ -210,7 +211,7 @@ class InMemoryQuizRepository implements IQuizRuntimeRepository {
   }
 
   @override
-  Future<void> saveRemoteAnswer(Map<String, dynamic> body) async {}
+  Future<Map<String, dynamic>?> saveRemoteAnswer(Map<String, dynamic> body) async => null;
 
   QuestionEntity? _questionBySlot(int slot) {
     final questions = _selectedQuiz?.questions ?? const <QuestionEntity>[];

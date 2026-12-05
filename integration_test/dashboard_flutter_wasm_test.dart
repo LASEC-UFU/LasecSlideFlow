@@ -23,7 +23,7 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_do
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/dashboard_runtime_view.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/document_player.dart';
 
-import '../tool/dashboard_pack/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_packer.dart';
 
 const _fixture = 'integration_test/fixtures/parabola-wasm.lazecdashboard';
 
@@ -57,8 +57,7 @@ class _Page {
   }
 
   Future<Map<String, Object?>> state({bool Function(Map)? until}) async {
-    final raw = await poll('document.body?.getAttribute("data-parabola")',
-        (v) {
+    final raw = await poll('document.body?.getAttribute("data-parabola")', (v) {
       if (v is! String) return false;
       return until == null || until(jsonDecode(v) as Map);
     });
@@ -94,7 +93,8 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   late bool webView;
-  setUpAll(() async => webView = await DashboardRuntimeView.isRuntimeAvailable());
+  setUpAll(
+      () async => webView = await DashboardRuntimeView.isRuntimeAvailable());
 
   testWidgets('the Flutter WASM app runs, offline, and is interactive',
       (tester) async {
@@ -146,8 +146,8 @@ void main() {
         .map(e => ({ url: e.name, status: e.responseStatus })))''') as String)
         as List;
     final origin = Uri.parse(await page.js('location.href') as String);
-    final base = origin.replace(
-        pathSegments: origin.pathSegments.take(2).toList());
+    final base =
+        origin.replace(pathSegments: origin.pathSegments.take(2).toList());
     expect(resources, isNotEmpty);
     for (final entry in resources.cast<Map>()) {
       expect(entry['url'] as String, startsWith('$base/'),
@@ -257,14 +257,14 @@ Promise.all([
       'canvaskit/skwasm.wasm': const [0, 97, 115, 109, 1, 0, 0, 0],
     }, packageId: 'wasm-probe', name: 'WASM probe', flutter: true);
     expect(result.ok, isTrue, reason: '${result.issues}');
-    expect(result.package!.allowsWebAssembly, isTrue);
+    expect(DashboardPackage.decode(result.bytes!).allowsWebAssembly, isTrue);
 
     final ready = Completer<InAppWebViewController>();
     final page = await _open(
         tester,
         MaterialApp(
           home: DashboardRuntimeView(
-            package: result.package!,
+            package: DashboardPackage.decode(result.bytes!),
             onControllerAvailable: (c) {
               if (!ready.isCompleted) ready.complete(c);
             },
@@ -368,7 +368,8 @@ Promise.all([
       'in the SlideFlow player', (tester) async {
     if (!webView) return markTestSkipped('WebView2 Runtime not available.');
     final document = PresentationDocument.fromPresentation(PptxParser().parse(
-        await File('integration_test/fixtures/powerpoint-interactive-slides.pptx')
+        await File(
+                'integration_test/fixtures/powerpoint-interactive-slides.pptx')
             .readAsBytes()));
     final ready = Completer<InAppWebViewController>();
     try {

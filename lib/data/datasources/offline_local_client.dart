@@ -65,7 +65,7 @@ class OfflineLocalClient {
       return ScoreEntity(
         studentId: r['studentId'] as String? ?? '',
         studentName: r['studentName'] as String? ?? '',
-        score: (r['score'] as num?)?.toInt() ?? 0,
+        score: (r['score'] as num?)?.toDouble() ?? 0,
         correctCount: (r['correctCount'] as num?)?.toInt() ?? 0,
         totalAnswered: (r['totalAnswered'] as num?)?.toInt() ?? 0,
         rank: (r['rank'] as num?)?.toInt() ?? (e.key + 1),
@@ -75,7 +75,8 @@ class OfflineLocalClient {
 
   // ── Enviar score ──────────────────────────────────────────────────────────
 
-  Future<void> submitScore({
+  /// Returns the host's grading of the answer (`fraction`, `feedback`).
+  Future<Map<String, dynamic>> submitScore({
     required String studentId,
     required String studentName,
     required int questionSlot,
@@ -100,6 +101,8 @@ class OfflineLocalClient {
         )
         .timeout(const Duration(seconds: 5));
     _checkStatus(res);
+    final body = jsonDecode(res.body);
+    return body is Map<String, dynamic> ? body : const {};
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────

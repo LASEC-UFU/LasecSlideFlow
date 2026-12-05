@@ -1430,7 +1430,7 @@ class MoodleHtmlParser {
   /// Extrai o nome do campo `<input type="text">` (numerical/shortanswer).
   static String? _extractAnswerInputName(String html) {
     final re = RegExp(
-      r'<input\b[^>]*type="text"[^>]*name="([^"]+)"',
+      r'<input\b[^>]*type="(?:text|number)"[^>]*name="([^"]+)"',
       caseSensitive: false,
     );
     final m = re.firstMatch(html);

@@ -16,10 +16,10 @@
 //
 // Coloque um preview.png (print da tela) na pasta; sem ele é gerada uma
 // prévia simples. Veja docs/dashboard-html-package.md.
-import 'dart:convert';
 import 'dart:io';
 
-import 'dashboard_pack/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_project_io.dart';
 
 void main(List<String> arguments) {
   String? folder;
@@ -73,7 +73,7 @@ void main(List<String> arguments) {
   if (!directory.existsSync()) _usage('pasta não encontrada: $folder');
   final folderName = directory.absolute.uri.pathSegments
       .lastWhere((s) => s.isNotEmpty, orElse: () => 'dashboard');
-  final files = DashboardPacker.readDirectory(directory);
+  final files = readDashboardDirectory(directory);
   if (!flutter && files.containsKey('flutter_bootstrap.js')) {
     flutter = true;
     stdout.writeln('Build Flutter Web detectado: perfil WebAssembly.');
@@ -83,9 +83,10 @@ void main(List<String> arguments) {
     if (!file.existsSync()) _usage('preview não encontrado: $preview');
     files['preview.png'] = file.readAsBytesSync();
   }
-  name ??= _htmlTitle(files[entry]) ?? folderName;
+  name ??= DashboardPacker.htmlTitle(files[entry]) ?? folderName;
   id ??= folderName.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '-');
-  output ??= '${directory.absolute.path.replaceAll(RegExp(r'[\\/]+$'), '')}.lazecdashboard';
+  output ??=
+      '${directory.absolute.path.replaceAll(RegExp(r'[\\/]+$'), '')}.lazecdashboard';
 
   final result = DashboardPacker.pack(files,
       packageId: id,
@@ -104,16 +105,8 @@ void main(List<String> arguments) {
   File(output).writeAsBytesSync(result.bytes!);
   stdout.writeln('OK: $output');
   stdout.writeln('  id: $id | nome: $name | '
-      '${result.package!.files.length} arquivo(s) | '
+      '${result.fileCount} arquivo(s) | '
       '${(result.bytes!.length / 1024).toStringAsFixed(1)} KiB');
-}
-
-String? _htmlTitle(List<int>? html) {
-  if (html == null) return null;
-  final match = RegExp(r'<title>\s*([^<]*?)\s*</title>', caseSensitive: false)
-      .firstMatch(utf8.decode(html, allowMalformed: true));
-  final title = match?.group(1);
-  return title == null || title.isEmpty ? null : title;
 }
 
 Never _usage(String? problem) {

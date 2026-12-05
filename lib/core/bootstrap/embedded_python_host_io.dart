@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/material.dart';
 
 import '../../pptx_editor/models/pptx_models.dart';
@@ -87,6 +89,27 @@ class EmbeddedPythonSlide extends StatefulWidget {
 
 class _EmbeddedPythonSlideState extends State<EmbeddedPythonSlide> {
   int _sequence = 0;
+
+  /// The add-in closes this window (WM_CLOSE) as soon as another slide is
+  /// selected; publish the edit still waiting for the typing debounce.
+  late final AppLifecycleListener _exit = AppLifecycleListener(
+    onExitRequested: () async {
+      flushPendingPythonEdits();
+      return AppExitResponse.exit;
+    },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _exit;
+  }
+
+  @override
+  void dispose() {
+    _exit.dispose();
+    super.dispose();
+  }
 
   late final PresentationData _presentation = PresentationData(
     slides: const [],

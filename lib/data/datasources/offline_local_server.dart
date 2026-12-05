@@ -48,7 +48,7 @@ class OfflineLocalServer implements QuizSyncServer {
   QuestionEntity? Function(int slot)? _onGetQuestion;
   List<StudentEntity> Function()? _onGetStudents;
   List<ScoreEntity> Function()? _onGetScores;
-  Future<void> Function(Map<String, dynamic> body)? _onScore;
+  Future<Map<String, dynamic>?> Function(Map<String, dynamic> body)? _onScore;
   Future<void> Function()? _onReset;
   Future<Map<String, dynamic>?> Function(String name, String password)?
       _onLogin;
@@ -101,7 +101,7 @@ class OfflineLocalServer implements QuizSyncServer {
       _onGetScores = callback;
 
   @override
-  set onScore(Future<void> Function(Map<String, dynamic> body)? callback) =>
+  set onScore(Future<Map<String, dynamic>?> Function(Map<String, dynamic> body)? callback) =>
       _onScore = callback;
 
   @override
@@ -230,8 +230,8 @@ class OfflineLocalServer implements QuizSyncServer {
   Future<Response> _handleScore(Request req) async {
     try {
       final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
-      await _onScore?.call(body);
-      return _json({'ok': true});
+      final result = await _onScore?.call(body);
+      return _json({'ok': true, ...?result});
     } catch (e) {
       return Response.internalServerError(body: jsonEncode({'error': '$e'}));
     }

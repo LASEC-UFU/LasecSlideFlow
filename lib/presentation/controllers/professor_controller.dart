@@ -150,8 +150,9 @@ class ProfessorController extends ChangeNotifier {
     _server.onGetScores = () => _stateService.scores;
     _server.onScore = (body) async {
       // Persiste resposta remota no SQLite e atualiza ranking.
-      await _quizRepo.saveRemoteAnswer(body);
+      final result = await _quizRepo.saveRemoteAnswer(body);
       await _refreshScores();
+      return result;
     };
     _server.onReset = () async => await resetQuiz();
   }

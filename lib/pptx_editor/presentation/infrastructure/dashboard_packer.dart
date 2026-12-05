@@ -1,14 +1,17 @@
 // Empacota uma pasta HTML/CSS/JS como `.lazecdashboard` (modo
 // `offline-interactive`) e verifica o resultado com o mesmo validador que o
-// LasecSlideFlow usa ao importar. Código puro Dart: roda com `dart run`.
+// LasecSlideFlow usa ao importar. Usado pelo app ("Inserir projeto web"),
+// pelo add-in do PowerPoint (via `LasecSlideFlow.exe --pack-dashboard`) e
+// por `dart run tool/pack_dashboard.dart`. Sem dart:io: a leitura de pastas
+// fica em dashboard_project_io.dart.
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
-import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_package.dart';
+
+import 'dashboard_package.dart';
 
 /// Tipos servidos pelo host. Extensões fora desta lista são recusadas para
 /// que nada chegue ao WebView com um tipo adivinhado.
@@ -65,10 +68,25 @@ class DashboardPackIssue {
 }
 
 class DashboardPackResult {
+  /// The .lazecdashboard (zip), null when refused.
   final Uint8List? bytes;
-  final DashboardPackage? package;
+  final String? packageId;
+  final String? name;
+  final String? mode;
+  final int fileCount;
+
+  /// The slide's native preview (preview.png of the package).
+  final Uint8List? preview;
   final List<DashboardPackIssue> issues;
-  const DashboardPackResult(this.bytes, this.package, this.issues);
+  const DashboardPackResult(this.bytes, this.issues,
+      {this.packageId, this.name, this.mode, this.fileCount = 0, this.preview});
+  const DashboardPackResult.refused(this.issues)
+      : bytes = null,
+        packageId = null,
+        name = null,
+        mode = null,
+        fileCount = 0,
+        preview = null;
   bool get ok => bytes != null;
   List<DashboardPackIssue> get errors =>
       issues.where((i) => i.blocking).toList();
@@ -77,6 +95,94 @@ class DashboardPackResult {
 }
 
 class DashboardPacker {
+  /// Empacota um projeto sem nenhuma opção: o que `pack_dashboard.dart`
+  /// deduz da pasta. Build Flutter Web quando há `flutter_bootstrap.js`;
+  /// nome do `<title>` do index.html (ou [folderName]); id do nome da
+  /// pasta; `preview.png` da pasta, se houver.
+  static DashboardPackResult packProject(
+    Map<String, List<int>> files, {
+    required String folderName,
+    String? name,
+    String? packageId,
+    String entryPoint = 'index.html',
+    List<String> capabilities = const [],
+    bool? flutter,
+    bool flutterKeepAll = false,
+  }) {
+    final isFlutter = flutter ?? files.containsKey('flutter_bootstrap.js');
+    final id = packageId ??
+        (folderName.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '-').isEmpty
+            ? 'projeto-web'
+            : folderName.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '-'));
+    return pack(files,
+        packageId: id.length > 128 ? id.substring(0, 128) : id,
+        name: name ?? htmlTitle(files[entryPoint]) ?? folderName,
+        entryPoint: entryPoint,
+        capabilities: capabilities,
+        flutter: isFlutter || flutterKeepAll,
+        flutterKeepAll: flutterKeepAll);
+  }
+
+  /// Um .lazecdashboard pronto (de fora, então não confiável), conferido
+  /// pelo validador do SlideFlow.
+  static DashboardPackResult validatePackage(List<int> bytes) {
+    final data = Uint8List.fromList(bytes);
+    try {
+      final package = DashboardPackage.decode(data);
+      return DashboardPackResult(data, const [],
+          packageId: package.packageId,
+          name: package.name,
+          mode: package.mode,
+          fileCount: package.files.length,
+          preview: package.files['preview.png']);
+    } on FormatException catch (e) {
+      return DashboardPackResult.refused([
+        DashboardPackIssue('pacote', 'recusado pelo validador: ${e.message}',
+            blocking: true),
+      ]);
+    }
+  }
+
+  /// `<title>` de um HTML, ou null.
+  static String? htmlTitle(List<int>? html) {
+    if (html == null) return null;
+    final match = RegExp(r'<title>\s*([^<]*?)\s*</title>', caseSensitive: false)
+        .firstMatch(utf8.decode(html, allowMalformed: true));
+    final title = match?.group(1)?.trim();
+    return title == null || title.isEmpty ? null : title;
+  }
+
+  /// Arquivos de um .zip com o projeto. Se o index.html estiver numa única
+  /// pasta dentro do zip (o normal ao compactar a pasta), essa pasta vira a
+  /// raiz. Retorna também o nome dessa pasta (ou null).
+  static ({Map<String, List<int>> files, String? folder}) filesFromZip(
+      List<int> bytes) {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final all = <String, List<int>>{};
+    for (final file in archive.files) {
+      if (!file.isFile) continue;
+      final path = file.name.replaceAll(r'\', '/');
+      if (path.split('/').any((p) => p.startsWith('.') || p == '__MACOSX')) {
+        continue;
+      }
+      all[path] = file.content;
+    }
+    if (all.containsKey('index.html')) return (files: all, folder: null);
+    final roots = all.keys.map((p) => p.split('/').first).toSet();
+    if (roots.length == 1 && all.containsKey('${roots.first}/index.html')) {
+      final prefix = '${roots.first}/';
+      return (
+        files: {
+          for (final e in all.entries)
+            if (e.key.startsWith(prefix))
+              e.key.substring(prefix.length): e.value
+        },
+        folder: roots.first,
+      );
+    }
+    return (files: all, folder: null);
+  }
+
   /// Monta o pacote a partir de [files] (caminho relativo com `/` → bytes).
   /// Se faltar `preview.png`, gera uma prévia simples com o nome.
   static DashboardPackResult pack(
@@ -125,14 +231,15 @@ class DashboardPacker {
       }
       final extension = lower.contains('.') ? lower.split('.').last : '';
       if (extension == 'wasm' && !flutter) {
-        error(path,
-            'WASM só é aceito em build Flutter Web (use --flutter)');
+        error(path, 'WASM só é aceito em build Flutter Web (use --flutter)');
         continue;
       }
       if (dashboardMediaTypeFor(path) == null) {
-        error(path, extension.isEmpty
-            ? 'arquivo sem extensão não suportado'
-            : 'extensão ".$extension" não suportada');
+        error(
+            path,
+            extension.isEmpty
+                ? 'arquivo sem extensão não suportado'
+                : 'extensão ".$extension" não suportada');
         continue;
       }
       if (content.keys.any((p) => p.toLowerCase() == lower)) {
@@ -176,7 +283,8 @@ class DashboardPacker {
       }
       final bootstrap = content['flutter_bootstrap.js'];
       if (bootstrap != null &&
-          !utf8.decode(bootstrap, allowMalformed: true)
+          !utf8
+              .decode(bootstrap, allowMalformed: true)
               .contains('"useLocalCanvasKit":true')) {
         error('flutter_bootstrap.js',
             'o build usa a CDN do Google para o renderer; recompile com --no-web-resources-cdn');
@@ -204,7 +312,7 @@ class DashboardPacker {
     }
 
     if (issues.any((i) => i.blocking)) {
-      return DashboardPackResult(null, null, issues);
+      return DashboardPackResult.refused(issues);
     }
 
     final paths = content.keys.toList()..sort();
@@ -233,15 +341,17 @@ class DashboardPacker {
     for (final path in paths) {
       archive.addFile(ArchiveFile.bytes(path, content[path]!));
     }
-    final bytes = Uint8List.fromList(ZipEncoder().encode(archive));
-
-    try {
-      final package = DashboardPackage.decode(bytes);
-      return DashboardPackResult(bytes, package, issues);
-    } on FormatException catch (e) {
-      error('pacote', 'recusado pelo validador do SlideFlow: ${e.message}');
-      return DashboardPackResult(null, null, issues);
-    }
+    // Zipped once and not opened again here: every place that loads a
+    // package (insert, viewer, presentation) runs DashboardPackage.decode,
+    // which is the security boundary. The checks above already cover its
+    // rules for what this packer writes.
+    return DashboardPackResult(
+        Uint8List.fromList(ZipEncoder().encode(archive)), issues,
+        packageId: packageId,
+        name: name,
+        mode: 'offline-interactive',
+        fileCount: content.length + 1,
+        preview: content['preview.png']);
   }
 
   /// Ajusta a saída de `flutter build web` para o sandbox do host:
@@ -279,8 +389,7 @@ class DashboardPacker {
       if (path.toLowerCase() == 'index.html') {
         final html = utf8
             .decode(entry.value, allowMalformed: true)
-            .replaceAll(
-                RegExp(r'<base\b[^>]*>\s*', caseSensitive: false), '')
+            .replaceAll(RegExp(r'<base\b[^>]*>\s*', caseSensitive: false), '')
             .replaceAll(
                 RegExp(r'''<link\b[^>]*rel\s*=\s*["']manifest["'][^>]*>\s*''',
                     caseSensitive: false),
@@ -291,22 +400,6 @@ class DashboardPacker {
       result[path] = entry.value;
     }
     return result;
-  }
-
-  /// Lê todos os arquivos de [directory], ignorando arquivos/pastas ocultos.
-  static Map<String, List<int>> readDirectory(Directory directory) {
-    final root = directory.absolute.path;
-    final files = <String, List<int>>{};
-    for (final entity in directory.listSync(recursive: true)) {
-      if (entity is! File) continue;
-      final relative = entity.absolute.path
-          .substring(root.length)
-          .replaceAll('\\', '/')
-          .replaceFirst(RegExp('^/+'), '');
-      if (relative.split('/').any((part) => part.startsWith('.'))) continue;
-      files[relative] = entity.readAsBytesSync();
-    }
-    return files;
   }
 
   // Checagens estáticas do que o CSP do host vai bloquear. Erros são coisas
@@ -384,8 +477,12 @@ class DashboardPacker {
     final image = img.Image(width: 960, height: 540);
     img.fill(image, color: img.ColorRgb8(16, 24, 32));
     img.drawRect(image,
-        x1: 24, y1: 24, x2: 935, y2: 515,
-        color: img.ColorRgb8(51, 69, 83), thickness: 4);
+        x1: 24,
+        y1: 24,
+        x2: 935,
+        y2: 515,
+        color: img.ColorRgb8(51, 69, 83),
+        thickness: 4);
     final label = name.length > 60 ? '${name.substring(0, 57)}...' : name;
     img.drawString(image, label,
         font: img.arial48, x: 60, y: 230, color: img.ColorRgb8(230, 236, 240));

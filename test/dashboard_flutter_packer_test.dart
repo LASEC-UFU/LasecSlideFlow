@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_package.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_web_content_server.dart';
 
-import '../tool/dashboard_pack/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_packer.dart';
 import 'dashboard_package_test.dart' show makePackage;
 
 const _preview = 'examples/dashboard-html/lancamento-obliquo/preview.png';
@@ -53,7 +53,7 @@ void main() {
     final result = _pack(_flutterBuild());
     expect(result.issues.where((i) => i.blocking), isEmpty,
         reason: '${result.issues}');
-    final package = result.package!;
+    final package = DashboardPackage.decode(result.bytes!);
     expect(package.mode, 'offline-interactive');
     expect(package.sandboxProfile, DashboardPackage.webAssemblySandbox);
     expect(package.allowsWebAssembly, isTrue);
@@ -94,7 +94,8 @@ void main() {
   });
 
   test('--flutter-keep-all keeps the fallback renderers', () {
-    final package = _pack(_flutterBuild(), keepAll: true).package!;
+    final package =
+        DashboardPackage.decode(_pack(_flutterBuild(), keepAll: true).bytes!);
     expect(package.files.keys,
         containsAll(['main.dart.js', 'canvaskit/canvaskit.wasm']));
     expect(package.files.keys, isNot(contains('flutter_service_worker.js')));
@@ -105,7 +106,9 @@ void main() {
     expect(plain.bytes, isNull);
     expect(
         plain.issues.any((i) =>
-            i.blocking && i.path == 'main.dart.wasm' && i.message.contains('--flutter')),
+            i.blocking &&
+            i.path == 'main.dart.wasm' &&
+            i.message.contains('--flutter')),
         isTrue,
         reason: '${plain.issues}');
 
@@ -116,8 +119,8 @@ void main() {
     final incomplete = _flutterBuild()..remove('canvaskit/skwasm.wasm');
     final missing = _pack(incomplete);
     expect(missing.bytes, isNull);
-    expect(missing.issues.any((i) => i.path == 'canvaskit/skwasm.wasm'),
-        isTrue);
+    expect(
+        missing.issues.any((i) => i.path == 'canvaskit/skwasm.wasm'), isTrue);
   });
 
   test('the package validator enforces the sandbox profile', () {
@@ -126,8 +129,9 @@ void main() {
             makePackage(offline: true, manifestOverrides: {'sandbox': 'none'})),
         throwsFormatException);
     expect(
-        () => DashboardPackage.decode(makePackage(
-            manifestOverrides: {'sandbox': DashboardPackage.webAssemblySandbox})),
+        () => DashboardPackage.decode(makePackage(manifestOverrides: {
+              'sandbox': DashboardPackage.webAssemblySandbox
+            })),
         throwsFormatException,
         reason: 'only offline web packages may run WebAssembly');
     final strict = DashboardPackage.decode(makePackage(offline: true));
@@ -139,7 +143,9 @@ void main() {
     expect(relaxed.allowsWebAssembly, isTrue);
   });
 
-  test('CSP: strict stays closed; WASM profile only adds wasm compilation and same-origin fetch', () {
+  test(
+      'CSP: strict stays closed; WASM profile only adds wasm compilation and same-origin fetch',
+      () {
     final strict = DashboardWebContentServer(
             DashboardPackage.decode(makePackage(offline: true)))
         .contentSecurityPolicy;
@@ -149,11 +155,10 @@ void main() {
     expect(strict, contains("worker-src 'none'"));
 
     final wasm = DashboardWebContentServer(DashboardPackage.decode(makePackage(
-            offline: true,
-            manifestOverrides: {
+        offline: true,
+        manifestOverrides: {
           'sandbox': DashboardPackage.webAssemblySandbox
-        })))
-        .contentSecurityPolicy;
+        }))).contentSecurityPolicy;
     expect(wasm, contains("'wasm-unsafe-eval'"));
     expect(wasm, isNot(contains("'unsafe-eval'")));
     expect(wasm, contains("script-src 'self' 'wasm-unsafe-eval';"));

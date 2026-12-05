@@ -59,8 +59,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
           find.text('Preview copiado sem o pacote Dashboard'), findsOneWidget);
-      expect(
-          find.textContaining('não transferiu os dados do Dashboard'),
+      expect(find.textContaining('não transferiu os dados do Dashboard'),
           findsOneWidget);
       expect(find.text('Reimportar pacote'), findsNWidgets(2));
     },
