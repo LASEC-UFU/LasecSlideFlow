@@ -211,7 +211,14 @@ void _verify(Uint8List deck, {required String label}) {
   for (final key in formats.keys) {
     final definition = byTitle[key];
     expect(definition, isNotNull, reason: '$label: $key');
-    final expected = PptxQuizDefinition.fromMarker(_definition(key).toMarker());
+    var expected = PptxQuizDefinition.fromMarker(_definition(key).toMarker());
+    if (key == 'truefalse') {
+      // Decks imported before v2.2.40 keep the raw "true"/"false" summary;
+      // grading reads the embedded Moodle XML either way.
+      expect(definition!.choices.where((c) => c.isNotEmpty).toList(),
+          anyOf(equals(['Verdadeiro', 'Falso']), equals(['true', 'false'])));
+      expected = expected.copyWith(choices: definition.choices);
+    }
     expect(jsonEncode(definition!.toJson()), jsonEncode(expected.toJson()),
         reason: '$label: $key definition (timer, feedback, start) changed');
     final questions = QuizSlideDocument.questions(definition);

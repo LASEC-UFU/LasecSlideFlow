@@ -20,7 +20,13 @@ void main() {
     final match = questions.single.matchData!;
     expect(match.subQuestions, hasLength(2));
     expect(match.options.map((o) => o.text), contains('Distrator'));
-    expect(match.subQuestions.map((s) => s.correctValue), ['2', '3']);
+    String answerOf(String stem) {
+      final sub = match.subQuestions.firstWhere((s) => s.text == stem);
+      return match.options.firstWhere((o) => o.value == sub.correctValue).text;
+    }
+
+    expect(answerOf('Pressão'), 'Pascal');
+    expect(answerOf('Temperatura'), 'Kelvin');
   });
 
   test(
@@ -40,7 +46,10 @@ void main() {
     ).single;
 
     expect(question.isCloze, isTrue);
-    expect(question.htmlText, contains('Lacuna 1'));
+    // Like Moodle, the fields are inside the sentence, with no labels.
+    expect(question.htmlText, isNot(contains('Lacuna')));
+    expect(question.htmlText, contains('<select name='));
+    expect(question.htmlText, contains('cloze-multi'));
     expect(question.answerControls.where((c) => c.isSelect), hasLength(1));
     expect(question.answerControls.where((c) => c.isText), hasLength(2));
     expect(
@@ -49,7 +58,7 @@ void main() {
     expect(question.answerControls.map((c) => c.name).toSet().length,
         question.answerControls.length);
     expect(question.displayHtml, isNot(contains('type="number"')));
-    expect(question.displayHtml, contains('Lacuna 3'));
+    expect(question.display['clozeLayouts'], isNotEmpty);
   });
   test('embedded Moodle image files resolve offline in prompt and choices', () {
     const image = 'iVBORw0KGgo=';
@@ -82,7 +91,11 @@ void main() {
 
     final match = questions.firstWhere((q) => q.type == 'match');
     expect(match.matchData?.subQuestions, isNotEmpty);
-    expect(match.matchData?.subQuestions.first.correctValue, '1');
+    final options = {for (final o in match.matchData!.options) o.value};
+    expect(
+        match.matchData!.subQuestions
+            .every((s) => options.contains(s.correctValue)),
+        isTrue);
 
     final ordering = questions.firstWhere((q) => q.type == 'ordering');
     expect(ordering.answerControls.where((c) => c.isSelect), hasLength(8));
@@ -104,7 +117,8 @@ void main() {
             .map((o) => o.value)
             .toList(),
       ),
-      everyElement(['1', '2', '3', '4', '5', '6']),
+      // Shuffled like Moodle (shuffleanswers), every drag item offered.
+      everyElement(unorderedEquals(['1', '2', '3', '4', '5', '6'])),
     );
     expect(
       ddwtos.rightAnswerHtml,

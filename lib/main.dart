@@ -4,6 +4,7 @@ import 'dart:ui' show DartPluginRegistrant;
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 
+import 'core/bootstrap/dashboard_pack_command.dart';
 import 'core/bootstrap/default_app_factory.dart';
 import 'core/bootstrap/embedded_quiz_host.dart';
 import 'core/bootstrap/embedded_dashboard_host.dart';
@@ -19,6 +20,8 @@ Future<void> main(List<String> arguments) async {
     // Let native registration finish before this engine invokes plugins.
     await Future<void>.delayed(const Duration(milliseconds: 120));
   }
+  // Command line packing for the PowerPoint add-in; exits, no window.
+  if (await runDashboardPackCommand(arguments)) return;
   final embeddedHost = await buildEmbeddedQuizHost(arguments);
   if (embeddedHost != null) {
     runApp(embeddedHost);

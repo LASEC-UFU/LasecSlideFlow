@@ -7,11 +7,14 @@ import '../../core/utils/moodle_html_parser.dart'
     show
         DdMarkerChoice,
         DdMarkerData,
+        GapInputData,
         MoodleAnswerControl,
         MoodleHtmlParser,
         ParsedChoice;
 import '../../core/utils/responsive.dart';
 import '../../domain/entities/question_entity.dart';
+import 'dd_image_question.dart';
+import 'drag_drop_common.dart';
 import 'moodle_html_renderer.dart';
 import 'option_button.dart';
 import 'timer_widget.dart';
@@ -92,7 +95,8 @@ class QuestionEngineWidget extends StatelessWidget {
         SizedBox(height: compact ? 10 : 16),
       ],
       ..._buildAnswerSurface(textStyle, colors),
-      if (_isAnswerMode) ...[
+      // Moodle "description" is text only: nothing to answer or submit.
+      if (_isAnswerMode && question.type != 'description') ...[
         SizedBox(height: compact ? 12 : 20),
         _buildSubmitButton(_hasAnswer),
       ],
@@ -179,9 +183,11 @@ class QuestionEngineWidget extends StatelessWidget {
     final content = (question.isGapSelect || question.isDdwtos) &&
             question.gapInputData != null
         ? _buildGapInlinePrompt(textStyle)
-        : html.isNotEmpty
-            ? MoodleHtmlRenderer(html: html, textStyle: textStyle)
-            : Text(question.text, style: textStyle);
+        : question.isCloze && _clozeInlineNames.isNotEmpty
+            ? _buildClozeInlinePrompt(html, textStyle, colors)
+            : html.isNotEmpty
+                ? MoodleHtmlRenderer(html: html, textStyle: textStyle)
+                : Text(question.text, style: textStyle);
 
     if (compact) return content;
 
@@ -269,16 +275,26 @@ class QuestionEngineWidget extends StatelessWidget {
     } else if (question.isMultiChoice && question.choices.isNotEmpty) {
       surface.addAll(_buildChoiceInputs());
     } else if (question.isCloze) {
+      final inline = showPrompt ? _clozeInlineNames : const <String>{};
       final checkboxControls = _answerableControls
-          .where((c) => c.isMultipleChoice)
+          .where((c) => c.isMultipleChoice && !inline.contains(c.name))
           .toList(growable: false);
       if (checkboxControls.isNotEmpty) {
         surface.add(_buildCheckboxInputs(checkboxControls, colors));
       }
-      final genericControls = _genericControls;
+      final genericControls =
+          _genericControls.where((c) => !inline.contains(c.name)).toList();
       if (genericControls.isNotEmpty) {
         surface.add(_buildGenericControls(genericControls, colors));
       }
+    } else if (question.display['dd'] is Map) {
+      surface.add(DdImageQuestion(
+        dd: Map<String, dynamic>.from(question.display['dd'] as Map),
+        selectedAnswers: _displaySelectedAnswers,
+        disabled: _controlsDisabled,
+        compact: compact,
+        onChanged: (name, value) => onSelectAnswer?.call(name, value),
+      ));
     } else {
       if (question.isMatch && question.matchData != null) {
         surface.add(_buildMatchInputs(textStyle, colors));
@@ -375,6 +391,20 @@ class QuestionEngineWidget extends StatelessWidget {
   }
 
   bool get _hasAnswer {
+    final dd = question.display['dd'];
+    if (dd is Map) {
+      // Moodle: every drop zone filled; at least one marker.
+      if (dd['kind'] == 'image') {
+        return (dd['drops'] as List? ?? const []).every(
+            (d) => (selectedAnswers['${(d as Map)['name']}'] ?? '').isNotEmpty);
+      }
+      return (dd['markers'] as List? ?? const []).any(
+          (m) => (selectedAnswers['${(m as Map)['name']}'] ?? '').isNotEmpty);
+    }
+    final units = question.display['units'];
+    if (units is Map && (selectedAnswers['${units['name']}'] ?? '').isEmpty) {
+      return false;
+    }
     if (question.isCloze) {
       final parts = (question.grading['clozeParts'] as List? ?? const [])
           .whereType<Map>()
@@ -493,7 +523,7 @@ class QuestionEngineWidget extends StatelessWidget {
           child: OutlinedButton.icon(
             onPressed: () => onSelectAnswer?.call(question.inputBaseName, ''),
             icon: const Icon(Icons.clear_rounded, size: 16),
-            label: const Text('Limpar escolha'),
+            label: const Text('Limpar minha escolha'),
           ),
         ),
       );
@@ -657,10 +687,43 @@ class QuestionEngineWidget extends StatelessWidget {
     final gap = question.gapInputData!;
     final html = MoodleHtmlRenderer.prepareHtml(_gapInlineHtml);
     if (html.trim().isEmpty) return Text(question.text, style: textStyle);
+    if (!question.isDdwtos) {
+      return _gapHtmlWidget(gap, html, textStyle, null, null);
+    }
+    // Moodle "drag and drop into text", as in the Moodle app: the items sit
+    // in a box under the text; tap one to select it, then tap a gap to drop
+    // it there. Dragging works too.
+    return _SelectionScope<_DdwtosDrag>(
+      builder: (context, selected, select) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!_controlsDisabled) ...[
+            const TapToDropHint(),
+            const SizedBox(height: 10),
+          ],
+          _gapHtmlWidget(gap, html, textStyle, selected, select),
+          const SizedBox(height: 14),
+          _ddwtosPool(gap, selected, select),
+        ],
+      ),
+    );
+  }
 
+  Widget _gapHtmlWidget(GapInputData gap, String html, TextStyle textStyle,
+      _DdwtosDrag? selected, ValueChanged<_DdwtosDrag?>? select) {
     return HtmlWidget(
       html,
       textStyle: textStyle,
+      // HtmlWidget keeps the built gaps until a trigger changes: without the
+      // answers here a filled gap would keep showing its old content.
+      rebuildTriggers: [
+        _controlsDisabled,
+        mode,
+        selected?.value,
+        selected?.fromInput,
+        for (var i = 1; i <= gap.gapCount; i++)
+          _displaySelectedAnswers[gap.inputName(i)],
+      ],
       customWidgetBuilder: (element) {
         final math = MoodleHtmlRenderer.buildMathWidgetForElement(
           element,
@@ -673,6 +736,15 @@ class QuestionEngineWidget extends StatelessWidget {
           return null;
         }
         final inputName = gap.inputName(gapNum);
+        if (question.isDdwtos) {
+          return InlineCustomWidget(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: _ddwtosGap(gap, gapNum, selected, select!),
+            ),
+          );
+        }
         return InlineCustomWidget(
           alignment: PlaceholderAlignment.middle,
           child: Padding(
@@ -689,20 +761,398 @@ class QuestionEngineWidget extends StatelessWidget {
           ),
         );
       },
-      customStylesBuilder: (element) {
-        if (element.localName == 'table') {
-          return {
-            'border-collapse': 'collapse',
-            'width': 'auto',
-            'max-width': '100%',
-          };
+      customStylesBuilder: _tableStyles,
+    );
+  }
+
+  static Map<String, String>? _tableStyles(dynamic element) {
+    if (element.localName == 'table') {
+      return {
+        'border-collapse': 'collapse',
+        'width': 'auto',
+        'max-width': '100%',
+      };
+    }
+    if (element.localName == 'td' || element.localName == 'th') {
+      return {'border': '1px solid #555', 'padding': '4px 8px'};
+    }
+    return null;
+  }
+
+  // ---- ddwtos (drag and drop into text) ----
+
+  /// Drag item metadata (text, group, infinite): shown to students, so it
+  /// comes from `display`; older saved questions only had it in `grading`.
+  Map<String, dynamic>? _ddwtosChoice(String? value) {
+    final choices = _ddwtosItems;
+    if (value == null || choices == null) return null;
+    final choice = choices[value];
+    return choice is Map ? Map<String, dynamic>.from(choice) : null;
+  }
+
+  Map? get _ddwtosItems {
+    final items =
+        question.display['dragItems'] ?? question.grading['gapChoices'];
+    return items is Map ? items : null;
+  }
+
+  int _ddwtosGroup(String value) =>
+      (_ddwtosChoice(value)?['group'] as num?)?.toInt() ?? 1;
+
+  Color _ddwtosColor(String value) => dragGroupColor(_ddwtosGroup(value));
+
+  /// Like Moodle, an item leaves the box once every copy of it is placed,
+  /// unless it is "infinite". Copies are drag items with the same text in
+  /// the same group. Questions read from a Moodle server page carry no
+  /// copy information: each item is one copy, Moodle's default.
+  bool _ddwtosAvailable(ParsedChoice option) {
+    final choices = _ddwtosItems;
+    final me = _ddwtosChoice(option.value);
+    final gap = question.gapInputData!;
+    if (choices == null || me == null) {
+      return !List.generate(gap.gapCount, (i) => gap.inputName(i + 1))
+          .any((name) => _displaySelectedAnswers[name] == option.value);
+    }
+    bool same(dynamic c) =>
+        c is Map && c['text'] == me['text'] && c['group'] == me['group'];
+    final copies = choices.values.where(same).toList();
+    if (copies.any((c) => c['infinite'] == true)) return true;
+    var used = 0;
+    for (var i = 1; i <= gap.gapCount; i++) {
+      if (same(choices[_displaySelectedAnswers[gap.inputName(i)]])) used++;
+    }
+    return used < copies.length;
+  }
+
+  ParsedChoice? _ddwtosSelected(GapInputData gap, int gapNum) {
+    final value = _displaySelectedAnswers[gap.inputName(gapNum)];
+    if (value == null || value.isEmpty || value == '0') return null;
+    return gap.optionsForGap(gapNum).where((o) => o.value == value).firstOrNull;
+  }
+
+  Widget _ddwtosChip(ParsedChoice option, {bool selected = false}) {
+    final color = _ddwtosColor(option.value);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      padding: EdgeInsets.symmetric(horizontal: 10, vertical: compact ? 4 : 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: selected ? 0.55 : 0.18),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color, width: selected ? 3 : 1.5),
+        boxShadow: selected
+            ? [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8)]
+            : null,
+      ),
+      child: Text(
+        option.text,
+        style: TextStyle(
+          color: AppColors.dark.textPrimary,
+          fontWeight: FontWeight.w700,
+          fontSize: compact ? 13 : 15,
+        ),
+      ),
+    );
+  }
+
+  /// A drag item: tap selects it (tap again to deselect), or drag it.
+  Widget _ddwtosItem(ParsedChoice option, String? fromInput,
+      _DdwtosDrag? selected, ValueChanged<_DdwtosDrag?> select) {
+    final isSelected = selected != null &&
+        selected.value == option.value &&
+        selected.fromInput == fromInput;
+    final chip = _ddwtosChip(option, selected: isSelected);
+    if (_controlsDisabled || onSelectAnswer == null) return chip;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () =>
+            select(isSelected ? null : _DdwtosDrag(option.value, fromInput)),
+        child: Draggable<_DdwtosDrag>(
+          data: _DdwtosDrag(option.value, fromInput),
+          onDragStarted: () => select(null),
+          feedback: Material(color: Colors.transparent, child: chip),
+          childWhenDragging: Opacity(opacity: 0.35, child: chip),
+          child: chip,
+        ),
+      ),
+    );
+  }
+
+  Widget _ddwtosGap(GapInputData gap, int gapNum, _DdwtosDrag? selected,
+      ValueChanged<_DdwtosDrag?> select) {
+    final inputName = gap.inputName(gapNum);
+    final options = gap.optionsForGap(gapNum);
+    final current = _ddwtosSelected(gap, gapNum);
+    final groupColor =
+        options.isEmpty ? AppTheme.primary : _ddwtosColor(options.first.value);
+    final enabled = !_controlsDisabled && onSelectAnswer != null;
+    final accepts = enabled &&
+        selected != null &&
+        selected.fromInput != inputName &&
+        options.any((o) => o.value == selected.value);
+
+    void place(_DdwtosDrag item) {
+      final from = item.fromInput;
+      if (from != null && from != inputName) onSelectAnswer!(from, '');
+      onSelectAnswer!(inputName, item.value);
+    }
+
+    return DragTarget<_DdwtosDrag>(
+      key: ValueKey('ddwtos-gap-$gapNum'),
+      onWillAcceptWithDetails: (details) =>
+          enabled && options.any((o) => o.value == details.data.value),
+      onAcceptWithDetails: (details) => place(details.data),
+      builder: (context, candidates, rejected) {
+        final highlight = candidates.isNotEmpty || accepts;
+        if (current != null) {
+          final item = _ddwtosItem(current, inputName, selected, select);
+          if (!accepts) return item;
+          // Another item is selected: tapping here puts it in this gap.
+          return GestureDetector(
+            onTap: () {
+              place(selected);
+              select(null);
+            },
+            child: AbsorbPointer(child: item),
+          );
         }
-        if (element.localName == 'td' || element.localName == 'th') {
-          return {'border': '1px solid #555', 'padding': '4px 8px'};
+        final box = Container(
+          constraints: BoxConstraints(
+            minWidth: compact ? 64 : 84,
+            minHeight: compact ? 28 : 34,
+          ),
+          decoration: BoxDecoration(
+            color: groupColor.withValues(alpha: highlight ? 0.25 : 0.06),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: groupColor.withValues(alpha: highlight ? 1 : 0.6),
+              width: highlight ? 2.5 : 1.5,
+            ),
+          ),
+        );
+        if (!accepts) return box;
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: () {
+              place(selected);
+              select(null);
+            },
+            child: box,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _ddwtosPool(GapInputData gap, _DdwtosDrag? selected,
+      ValueChanged<_DdwtosDrag?> select) {
+    final seen = <String>{};
+    final items = <ParsedChoice>[
+      for (var i = 1; i <= gap.gapCount; i++)
+        for (final option in gap.optionsForGap(i))
+          if (option.value.isNotEmpty &&
+              option.value != '0' &&
+              seen.add(option.value))
+            option,
+    ];
+    final available = items.where(_ddwtosAvailable).toList();
+    final enabled = !_controlsDisabled && onSelectAnswer != null;
+    final colors = AppColors.dark;
+    final returning = enabled && selected?.fromInput != null;
+
+    // A placed item goes back to the box when dropped or tapped here.
+    return DragTarget<_DdwtosDrag>(
+      onWillAcceptWithDetails: (details) =>
+          enabled && details.data.fromInput != null,
+      onAcceptWithDetails: (details) =>
+          onSelectAnswer!(details.data.fromInput!, ''),
+      builder: (context, candidates, rejected) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: returning
+            ? () {
+                onSelectAnswer!(selected!.fromInput!, '');
+                select(null);
+              }
+            : null,
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: colors.bgSurface.withValues(
+                alpha: candidates.isNotEmpty || returning ? 0.9 : 0.5),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+                color: returning ? AppTheme.primary : colors.bgCardAlt),
+          ),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final option in available)
+                _ddwtosItem(option, null, selected, select),
+              if (available.isEmpty)
+                Text(
+                  'Todas as palavras foram usadas.',
+                  style: TextStyle(color: colors.textSecondary, fontSize: 12),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---- cloze (embedded answers) ----
+
+  /// Like Moodle, each embedded answer is a field inside the sentence:
+  /// menu, radio buttons (MULTICHOICE_V/_H), check boxes (MULTIRESPONSE)
+  /// or a text box.
+  Widget _buildClozeInlinePrompt(
+      String source, TextStyle textStyle, AppColors colors) {
+    final html = MoodleHtmlRenderer.prepareHtml(source.replaceAll(
+        RegExp(r'<span class="prompt">\s*Lacuna[^<]*</span>'), ''));
+    final controls = {for (final c in question.answerControls) c.name: c};
+    return HtmlWidget(
+      html,
+      textStyle: textStyle,
+      // Typed text keeps its own state; only choices rebuild the fields.
+      rebuildTriggers: [
+        _controlsDisabled,
+        mode,
+        for (final c in controls.values)
+          if (c.type != 'text' && c.type != 'number') selectedAnswers[c.name],
+      ],
+      customStylesBuilder: _tableStyles,
+      customWidgetBuilder: (element) {
+        final math =
+            MoodleHtmlRenderer.buildMathWidgetForElement(element, textStyle);
+        if (math != null) return math;
+        final tag = element.localName ?? '';
+        if (tag == 'span' && element.classes.contains('cloze-multi')) {
+          final boxes = <({String name, String label})>[
+            for (final answer in element.querySelectorAll('.cloze-answer'))
+              if (answer.querySelector('input')?.attributes['name']
+                  case final String name)
+                (
+                  name: name,
+                  label: answer
+                          .querySelector('[data-region="answer-label"]')
+                          ?.text ??
+                      '',
+                ),
+          ];
+          if (boxes.isEmpty) return null;
+          return InlineCustomWidget(
+            alignment: PlaceholderAlignment.middle,
+            child: _clozeCheckboxes(boxes, colors,
+                horizontal: _clozeLayout(boxes.first.name) == 'horizontal'),
+          );
+        }
+        final name = element.attributes['name'];
+        final control = controls[name];
+        if (name == null || control == null) return null;
+        if (tag == 'select') {
+          final layout = _clozeLayout(name);
+          if (layout == 'vertical' || layout == 'horizontal') {
+            return InlineCustomWidget(
+              alignment: PlaceholderAlignment.middle,
+              child: _clozeRadios(control, colors,
+                  horizontal: layout == 'horizontal'),
+            );
+          }
+          return InlineCustomWidget(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: _inlineDropdown(
+                value: selectedAnswers[name],
+                options: control.options
+                    .where((o) => o.value.isNotEmpty && o.value != '0')
+                    .toList(),
+                hint: '',
+                onChanged: (value) => onSelectAnswer?.call(name, value ?? ''),
+              ),
+            ),
+          );
+        }
+        if (tag == 'input') {
+          return InlineCustomWidget(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: _InlineTextField(
+                key: ValueKey(name),
+                initialValue: selectedAnswers[name] ?? '',
+                numeric: control.type == 'number',
+                enabled: !_controlsDisabled && onSelectAnswer != null,
+                compact: compact,
+                onChanged: (value) => onSelectAnswer?.call(name, value.trim()),
+              ),
+            ),
+          );
         }
         return null;
       },
     );
+  }
+
+  /// Field names placed inside the cloze text (not repeated below it).
+  Set<String> get _clozeInlineNames => {
+        for (final m in RegExp(r'name="([^"]+)"').allMatches(_promptHtml))
+          if (!m.group(1)!.endsWith('sequencecheck')) m.group(1)!,
+      };
+
+  String? _clozeLayout(String name) {
+    final layouts = question.display['clozeLayouts'];
+    if (layouts is Map && layouts[name] != null) return '${layouts[name]}';
+    final parts = question.grading['clozeParts'];
+    if (parts is! List) return null;
+    for (final part in parts) {
+      if (part is Map && (part['names'] as List?)?.contains(name) == true) {
+        return part['layout']?.toString();
+      }
+    }
+    return null;
+  }
+
+  Widget _clozeCheckboxes(
+      List<({String name, String label})> boxes, AppColors colors,
+      {required bool horizontal}) {
+    final enabled = !_controlsDisabled && onSelectAnswer != null;
+    final tiles = [
+      for (final box in boxes)
+        InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: enabled
+              ? () => onSelectAnswer!(
+                  box.name, selectedAnswers[box.name] == '1' ? '' : '1')
+              : null,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(6),
+                child: Icon(
+                  selectedAnswers[box.name] == '1'
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  size: 20,
+                  color: selectedAnswers[box.name] == '1'
+                      ? AppTheme.primary
+                      : colors.textSecondary,
+                ),
+              ),
+              Flexible(
+                  child: Text(box.label,
+                      style: TextStyle(color: colors.textPrimary))),
+              const SizedBox(width: 10),
+            ],
+          ),
+        ),
+    ];
+    return horizontal
+        ? Wrap(children: tiles)
+        : Column(crossAxisAlignment: CrossAxisAlignment.start, children: tiles);
   }
 
   int? _gapNumberFromElement(dynamic element) {
@@ -749,7 +1199,10 @@ class QuestionEngineWidget extends StatelessWidget {
   }
 
   Widget _buildOrderingInputs(TextStyle textStyle) {
+    final ordering = question.display['ordering'];
     return _OrderingInput(
+      numbering:
+          ordering is Map ? '${ordering['numbering'] ?? 'none'}' : 'none',
       controls: _orderingControls,
       selectedAnswers: _displaySelectedAnswers,
       disabled: _controlsDisabled,
@@ -866,6 +1319,19 @@ class QuestionEngineWidget extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: controls.map((control) {
+          final radios = question.isCloze ? _clozeLayout(control.name) : null;
+          if ((radios == 'vertical' || radios == 'horizontal') &&
+              control.isSelect) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _labeledField(
+                control,
+                colors,
+                _clozeRadios(control, colors,
+                    horizontal: radios == 'horizontal'),
+              ),
+            );
+          }
           if (control.isSelect || control.isSingleChoice) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -886,34 +1352,152 @@ class QuestionEngineWidget extends StatelessWidget {
             );
           }
 
+          // As in the Moodle app: "Resposta:" over the box, "Resposta" in it.
+          final main = control.name == question.answerInputName ||
+              (question.isEssay && control.isLongText);
+          final field = TextFormField(
+            initialValue: selectedAnswers[control.name] ?? control.value,
+            enabled: !_controlsDisabled,
+            minLines: control.isLongText ? 4 : 1,
+            maxLines: control.isLongText ? 8 : 1,
+            keyboardType: control.type == 'number'
+                ? const TextInputType.numberWithOptions(
+                    decimal: true, signed: true)
+                : null,
+            style: TextStyle(color: colors.textPrimary),
+            decoration: InputDecoration(
+              labelText: main && !control.isLongText ? 'Resposta:' : null,
+              hintText: main
+                  ? 'Resposta'
+                  : control.type == 'number'
+                      ? 'Digite um valor numerico...'
+                      : 'Digite sua resposta...',
+            ),
+            onChanged: (value) => onSelectAnswer?.call(
+              control.name,
+              value.trim(),
+            ),
+          );
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: _labeledField(
               control,
               colors,
-              TextFormField(
-                initialValue: selectedAnswers[control.name] ?? control.value,
-                enabled: !_controlsDisabled,
-                minLines: control.isLongText ? 4 : 1,
-                maxLines: control.isLongText ? 8 : 1,
-                keyboardType:
-                    control.type == 'number' ? TextInputType.number : null,
-                style: TextStyle(color: colors.textPrimary),
-                decoration: InputDecoration(
-                  hintText: control.type == 'number'
-                      ? 'Digite um valor numerico...'
-                      : 'Digite sua resposta...',
-                ),
-                onChanged: (value) => onSelectAnswer?.call(
-                  control.name,
-                  value.trim(),
-                ),
-              ),
+              control.name == question.answerInputName
+                  ? _withUnits(field, colors)
+                  : field,
             ),
           );
         }).toList(),
       ),
     );
+  }
+
+  /// Numerical units chosen apart from the number, as in Moodle: radio
+  /// buttons or a menu, before or after the box ("unitsleft").
+  Widget _withUnits(Widget field, AppColors colors) {
+    final units = question.display['units'];
+    if (units is! Map) return field;
+    final name = '${units['name']}';
+    final left = units['left'] == true;
+    final options = [for (final o in units['options'] as List? ?? []) '$o'];
+    final selected = selectedAnswers[name];
+    if (units['style'] == 'select') {
+      final menu = SizedBox(
+        width: compact ? 120 : 150,
+        child: _dropdown(
+          value: selected,
+          options: [for (final o in options) ParsedChoice(value: o, text: o)],
+          hint: 'Unidade',
+          colors: colors,
+          onChanged: (value) => onSelectAnswer?.call(name, value ?? ''),
+        ),
+      );
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: left
+            ? [menu, const SizedBox(width: 8), Expanded(child: field)]
+            : [Expanded(child: field), const SizedBox(width: 8), menu],
+      );
+    }
+    final radios = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final option in options)
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: _controlsDisabled
+                ? null
+                : () => onSelectAnswer?.call(name, option),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Icon(
+                    selected == option
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 20,
+                    color: selected == option
+                        ? AppTheme.primary
+                        : colors.textSecondary,
+                  ),
+                ),
+                Text(option, style: TextStyle(color: colors.textPrimary)),
+              ],
+            ),
+          ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: left
+          ? [radios, const SizedBox(height: 8), field]
+          : [field, const SizedBox(height: 8), radios],
+    );
+  }
+
+  Widget _clozeRadios(MoodleAnswerControl control, AppColors colors,
+      {required bool horizontal}) {
+    final selected = selectedAnswers[control.name];
+    final options = control.options
+        .where((o) => o.value.isNotEmpty && o.value != '0')
+        .toList();
+    final tiles = [
+      for (final option in options)
+        InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: _controlsDisabled
+              ? null
+              : () => onSelectAnswer?.call(control.name, option.value),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(
+                  selected == option.value
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 20,
+                  color: selected == option.value
+                      ? AppTheme.primary
+                      : colors.textSecondary,
+                ),
+              ),
+              Flexible(
+                child: Text(option.text,
+                    style: TextStyle(color: colors.textPrimary)),
+              ),
+              const SizedBox(width: 12),
+            ],
+          ),
+        ),
+    ];
+    return horizontal
+        ? Wrap(spacing: 4, runSpacing: 4, children: tiles)
+        : Column(crossAxisAlignment: CrossAxisAlignment.start, children: tiles);
   }
 
   Widget _labeledField(
@@ -1075,6 +1659,14 @@ class QuestionEngineWidget extends StatelessWidget {
   }
 
   _QuestionUiSpec get _uiSpec {
+    if (question.type == 'description') {
+      return const _QuestionUiSpec(
+        title: 'Informação',
+        instruction: 'Texto para leitura; não há resposta.',
+        icon: Icons.info_outline_rounded,
+        color: AppTheme.accent,
+      );
+    }
     if (question.isDdImage) {
       return const _QuestionUiSpec(
         title: 'Marcacao em imagem',
@@ -1089,6 +1681,15 @@ class QuestionEngineWidget extends StatelessWidget {
         instruction: 'Selecione uma opcao para cada item da coluna.',
         icon: Icons.alt_route_rounded,
         color: AppTheme.accent,
+      );
+    }
+    if (question.isDdwtos) {
+      return const _QuestionUiSpec(
+        title: 'Arrastar para o texto',
+        instruction:
+            'Arraste as palavras para as lacunas (ou toque na lacuna).',
+        icon: Icons.drag_indicator_rounded,
+        color: AppTheme.primary,
       );
     }
     if (question.isGapSelect || question.isDdwtos) {
@@ -1629,7 +2230,11 @@ class _OrderingInput extends StatefulWidget {
   final TextStyle textStyle;
   final void Function(String inputName, String value) onChanged;
 
+  /// Moodle's "numberingstyle": none, abc, ABCD, 123, iii, IIII.
+  final String numbering;
+
   const _OrderingInput({
+    this.numbering = 'none',
     required this.controls,
     required this.selectedAnswers,
     required this.disabled,
@@ -1649,6 +2254,27 @@ class _OrderingInputState extends State<_OrderingInput> {
   void initState() {
     super.initState();
     _ordered = _buildOrderedControls();
+    // Like Moodle, the order on screen is the response: submitting without
+    // moving anything sends this order, not an empty answer.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.disabled) return;
+      final answered = widget.controls
+          .any((c) => (widget.selectedAnswers[c.name] ?? '').isNotEmpty);
+      if (!answered) _publish();
+    });
+  }
+
+  void _publish() {
+    for (var i = 0; i < _ordered.length; i++) {
+      final control = _ordered[i];
+      widget.onChanged(control.name, _valueForRank(control, i + 1));
+    }
+  }
+
+  void _reorder(int oldIndex, int newIndex) {
+    if (widget.disabled || oldIndex == newIndex) return;
+    setState(() => _ordered.insert(newIndex, _ordered.removeAt(oldIndex)));
+    _publish();
   }
 
   @override
@@ -1725,15 +2351,7 @@ class _OrderingInputState extends State<_OrderingInput> {
     final nextIndex = index + delta;
     if (nextIndex < 0 || nextIndex >= _ordered.length) return;
 
-    setState(() {
-      final item = _ordered.removeAt(index);
-      _ordered.insert(nextIndex, item);
-    });
-
-    for (var i = 0; i < _ordered.length; i++) {
-      final control = _ordered[i];
-      widget.onChanged(control.name, _valueForRank(control, i + 1));
-    }
+    _reorder(index, nextIndex);
   }
 
   @override
@@ -1748,7 +2366,7 @@ class _OrderingInputState extends State<_OrderingInput> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Use as setas para ajustar a ordem final dos itens.',
+            'Arraste os itens (ou use as setas) para colocá-los na ordem.',
             style: TextStyle(
               color: colors.textSecondary,
               fontSize: widget.compact ? 11 : 12,
@@ -1756,13 +2374,17 @@ class _OrderingInputState extends State<_OrderingInput> {
             ),
           ),
           const SizedBox(height: 10),
-          Column(
-            children: List.generate(_ordered.length, (index) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _orderingTile(index),
-              );
-            }),
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            itemCount: _ordered.length,
+            onReorderItem: _reorder,
+            itemBuilder: (context, index) => Padding(
+              key: ValueKey(_ordered[index].name),
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _orderingTile(index),
+            ),
           ),
         ],
       ),
@@ -1781,11 +2403,27 @@ class _OrderingInputState extends State<_OrderingInput> {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.drag_handle_rounded,
-            color: colors.textSecondary.withValues(alpha: 0.8),
+          ReorderableDragStartListener(
+            index: index,
+            enabled: !widget.disabled,
+            child: MouseRegion(
+              cursor: widget.disabled
+                  ? SystemMouseCursors.basic
+                  : SystemMouseCursors.grab,
+              child: Icon(
+                Icons.drag_handle_rounded,
+                color: colors.textSecondary.withValues(alpha: 0.8),
+              ),
+            ),
           ),
           const SizedBox(width: 10),
+          if (orderingNumber(widget.numbering, index) case final number?)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Text(number,
+                  style:
+                      widget.textStyle.copyWith(fontWeight: FontWeight.w800)),
+            ),
           Expanded(child: _orderingLabel(control, null)),
           const SizedBox(width: 8),
           Tooltip(
@@ -1835,6 +2473,128 @@ class _OrderingInputState extends State<_OrderingInput> {
       style: widget.textStyle.copyWith(
         fontSize: 15,
         color: color ?? colors.textPrimary,
+      ),
+    );
+  }
+}
+
+/// An item being dragged in a ddwtos question; [fromInput] is the gap it
+/// leaves, null when it comes from the box.
+class _DdwtosDrag {
+  const _DdwtosDrag(this.value, this.fromInput);
+
+  final String value;
+  final String? fromInput;
+}
+
+/// Label of position [index] in Moodle's ordering numbering styles.
+String? orderingNumber(String style, int index) {
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  String roman(int n) {
+    const values = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    const symbols = [
+      'm',
+      'cm',
+      'd',
+      'cd',
+      'c',
+      'xc',
+      'l',
+      'xl',
+      'x',
+      'ix',
+      'v',
+      'iv',
+      'i'
+    ];
+    final buffer = StringBuffer();
+    for (var i = 0; i < values.length; i++) {
+      while (n >= values[i]) {
+        buffer.write(symbols[i]);
+        n -= values[i];
+      }
+    }
+    return buffer.toString();
+  }
+
+  final n = index + 1;
+  return switch (style) {
+    'abc' => '${letters[index % 26]}.',
+    'ABCD' => '${letters[index % 26].toUpperCase()}.',
+    '123' => '$n.',
+    'iii' => '${roman(n)}.',
+    'IIII' => '${roman(n).toUpperCase()}.',
+    _ => null,
+  };
+}
+
+/// Holds which item is selected in a tap-to-select, tap-to-drop question.
+class _SelectionScope<T> extends StatefulWidget {
+  const _SelectionScope({required this.builder});
+
+  final Widget Function(
+      BuildContext context, T? selected, ValueChanged<T?> select) builder;
+
+  @override
+  State<_SelectionScope<T>> createState() => _SelectionScopeState<T>();
+}
+
+class _SelectionScopeState<T> extends State<_SelectionScope<T>> {
+  T? _selected;
+
+  @override
+  Widget build(BuildContext context) => widget.builder(
+      context, _selected, (value) => setState(() => _selected = value));
+}
+
+/// Text box inside a sentence (cloze); keeps its text across rebuilds.
+class _InlineTextField extends StatefulWidget {
+  const _InlineTextField({
+    super.key,
+    required this.initialValue,
+    required this.numeric,
+    required this.enabled,
+    required this.compact,
+    required this.onChanged,
+  });
+
+  final String initialValue;
+  final bool numeric;
+  final bool enabled;
+  final bool compact;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_InlineTextField> createState() => _InlineTextFieldState();
+}
+
+class _InlineTextFieldState extends State<_InlineTextField> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.dark;
+    return SizedBox(
+      width: widget.compact ? 120 : 150,
+      child: TextField(
+        controller: _controller,
+        enabled: widget.enabled,
+        keyboardType: widget.numeric
+            ? const TextInputType.numberWithOptions(decimal: true, signed: true)
+            : null,
+        style: TextStyle(color: colors.textPrimary, fontSize: 15),
+        decoration: const InputDecoration(
+          isDense: true,
+          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        ),
+        onChanged: widget.onChanged,
       ),
     );
   }

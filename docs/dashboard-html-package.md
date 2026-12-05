@@ -57,6 +57,13 @@ trate o evento.
 
 ## 4. Empacotar
 
+Não é preciso empacotar à mão: **Inserir projeto web** (no editor e no
+add-in do PowerPoint) aceita a pasta do projeto pelo `index.html`, um `.zip`
+com o projeto ou um `.lazecdashboard` pronto, e empacota com as mesmas
+verificações abaixo. Erros impedem a inserção; avisos pedem confirmação.
+
+O comando abaixo continua disponível para gerar o pacote fora do app:
+
 ```
 dart run tool/pack_dashboard.dart minha-tela
 dart run tool/pack_dashboard.dart minha-tela -o aula3.lazecdashboard --id aula3 --name "Aula 3"
@@ -69,8 +76,10 @@ O empacotador:
   `modules/`);
 - avisa sobre APIs bloqueadas encontradas no `.js` (`fetch`, `eval`,
   workers…), sem recusar. É uma checagem textual, não uma garantia;
-- gera uma prévia simples se faltar `preview.png`;
-- valida o resultado com o mesmo leitor que o SlideFlow usa ao importar.
+- gera uma prévia simples se faltar `preview.png`.
+
+Um `.lazecdashboard` recebido de outra pessoa é conferido pelo mesmo leitor
+que o SlideFlow usa ao abrir o slide (manifesto, SHA-256, tamanhos, CSP).
 
 Para gerar o `preview.png` a partir da própria tela (Edge instalado):
 
@@ -83,13 +92,15 @@ Para gerar o `preview.png` a partir da própria tela (Edge instalado):
 ## 5. Usar no slide
 
 No editor do LasecSlideFlow, aba **LasecFlow** → grupo **Slides
-interativos** → **Inserir projeto web**: escolha o `.lazecdashboard` e um slide novo
-é criado com a tela. Para pôr a tela num slide já existente, use **Importar
+interativos** → **Inserir projeto web**: escolha o `index.html`, o `.zip` ou o
+`.lazecdashboard` e um slide novo é criado com a tela. Para pôr a tela num slide já existente, use **Importar
 pacote web** na aba Dashboard. Ao salvar, o pacote vai junto no PPTX. Na
 apresentação, o slide mostra a prévia e o botão **Executar**.
 
 No PowerPoint (add-in LasecSlideFlow), aba **LasecFlow** → **Inserir projeto
-web** cria o slide com a prévia nativa e guarda o pacote no PPTX. Ao
+web** aceita os mesmos arquivos, empacota com o `LasecSlideFlow.exe`
+(`--pack-dashboard`, sem janela), cria o slide com a prévia nativa e guarda o
+pacote no PPTX. Ao
 selecionar o slide, no modo de edição ou na apresentação, a tela roda sobre a
 área do slide, no viewer isolado do LasecSlideFlow. Ver
 [slides-interativos-powerpoint.md](slides-interativos-powerpoint.md).

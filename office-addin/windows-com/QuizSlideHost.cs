@@ -387,12 +387,7 @@ namespace LasecSlideFlow.PowerPointAddin
 
         private void Start(IntPtr parent, string launchFlag, string launchIdentity)
         {
-            string assembly = Path.GetDirectoryName(typeof(QuizSlideHost).Assembly.Location);
-            string configuredExecutable = Environment.GetEnvironmentVariable("LASEC_SLIDE_FLOW_EXECUTABLE");
-            string executable = String.IsNullOrWhiteSpace(configuredExecutable)
-                ? Path.GetFullPath(Path.Combine(assembly, "..", "..", "LasecSlideFlow.exe"))
-                : Path.GetFullPath(configuredExecutable.Trim());
-            if (!File.Exists(executable)) throw new FileNotFoundException("Instale o MSI completo para iniciar o motor do Quiz.", executable);
+            string executable = LazecSlideContent.SlideFlowExecutable();
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -454,6 +449,12 @@ namespace LasecSlideFlow.PowerPointAddin
             _lastParent = IntPtr.Zero;
             _activeLaunchFlag = null;
             _activeLaunchIdentity = null;
+            // A new viewer must start from the Activity as it is now in the
+            // PPTX. Keeping these made a Python slide reopened after a plain
+            // slide start from the state written on its first launch (the
+            // code typed since then seemed lost).
+            _dashboardStateKey = null;
+            _lastState = null;
         }
 
         private static bool TryReadDashboard(int nativeSlideId, dynamic presentation,

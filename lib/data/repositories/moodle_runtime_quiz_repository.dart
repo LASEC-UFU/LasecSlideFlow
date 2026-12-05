@@ -217,7 +217,7 @@ class MoodleRuntimeQuizRepository
   }
 
   @override
-  Future<void> saveRemoteAnswer(Map<String, dynamic> body) async {}
+  Future<Map<String, dynamic>?> saveRemoteAnswer(Map<String, dynamic> body) async => null;
 
   Future<int?> _ensureAttempt(UserEntity user, int quizId) async {
     if (quizId <= 0) return null;

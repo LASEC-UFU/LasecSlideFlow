@@ -10,7 +10,10 @@ class AnswerRecordEntity extends Equatable {
   final String roundId;
   final Map<String, String> answerData;
   final bool isCorrect;
-  final int score;
+
+  /// Marks earned (question points times Moodle's fraction; decimals and
+  /// negative values as in Moodle).
+  final double score;
   final DateTime answeredAt;
   final bool pendingReview;
 

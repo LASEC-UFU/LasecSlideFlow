@@ -178,28 +178,104 @@ namespace LasecSlideFlow.PowerPointAddin
 
         /// <summary>Inserts a new slide running a .lazecdashboard web package
         /// (HTML/JS/CSS or Flutter Web WASM).</summary>
-        internal static string InsertWebSlide(dynamic application, string packagePath)
+        /// <summary>Result of packing a web project with LasecSlideFlow.exe.</summary>
+        internal sealed class WebPackResult
         {
-            byte[] bytes = File.ReadAllBytes(packagePath);
-            string hash = Sha256(bytes);
-            string packageId, name, mode;
-            byte[] preview;
-            using (var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
+            public byte[] Package;
+            public byte[] Preview;
+            public string PackageId;
+            public string Name;
+            public List<string> Errors = new List<string>();
+            public List<string> Warnings = new List<string>();
+            public bool Ok => Package != null;
+        }
+
+        /// <summary>Path of LasecSlideFlow.exe: LASEC_SLIDE_FLOW_EXECUTABLE or
+        /// the one installed by the MSI next to the add-in.</summary>
+        internal static string SlideFlowExecutable()
+        {
+            string assembly = Path.GetDirectoryName(typeof(LazecSlideContent).Assembly.Location);
+            string configured = Environment.GetEnvironmentVariable("LASEC_SLIDE_FLOW_EXECUTABLE");
+            string executable = String.IsNullOrWhiteSpace(configured)
+                ? Path.GetFullPath(Path.Combine(assembly, "..", "..", "LasecSlideFlow.exe"))
+                : Path.GetFullPath(configured.Trim());
+            if (!File.Exists(executable)) throw new FileNotFoundException("Instale o MSI completo do LasecSlideFlow.", executable);
+            return executable;
+        }
+
+        /// <summary>Packs a web project (its index.html or folder, a .zip or a
+        /// .lazecdashboard) with the same packer and checks as the app, in a
+        /// separate LasecSlideFlow process with no window. Only files are read:
+        /// nothing from the project runs, here or there.</summary>
+        internal static WebPackResult PackWebProject(string projectPath)
+        {
+            string work = Path.Combine(Path.GetTempPath(), "lazec-web-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            try
             {
-                var manifestEntry = zip.GetEntry("manifest.json") ?? throw new InvalidDataException("Pacote sem manifest.json.");
-                Dictionary<string, object> manifest;
-                using (var reader = new StreamReader(manifestEntry.Open(), Encoding.UTF8))
-                    manifest = Json().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
-                packageId = manifest.TryGetValue("packageId", out object id) ? id as string : null;
-                name = manifest.TryGetValue("name", out object n) ? n as string : null;
-                mode = manifest.TryGetValue("mode", out object m) ? m as string : null;
-                if (string.IsNullOrEmpty(packageId) || string.IsNullOrEmpty(name))
-                    throw new InvalidDataException("Manifest do pacote inválido.");
-                if (mode == "lasecsimul-core") throw new InvalidOperationException(SimulationSuspended);
-                var previewEntry = zip.GetEntry("preview.png") ?? throw new InvalidDataException("Pacote sem preview.png.");
-                using (var stream = previewEntry.Open())
-                using (var memory = new MemoryStream()) { stream.CopyTo(memory); preview = memory.ToArray(); }
+                string output = Path.Combine(work, "project.lazecdashboard");
+                string report = Path.Combine(work, "report.json");
+                string executable = SlideFlowExecutable();
+                using (var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable,
+                    "--pack-dashboard " + Quote(projectPath) + " --pack-output " + Quote(output) + " --pack-report " + Quote(report))
+                { WorkingDirectory = Path.GetDirectoryName(executable), UseShellExecute = false, CreateNoWindow = true }))
+                {
+                    if (!process.WaitForExit(180000))
+                    {
+                        try { process.Kill(); } catch { }
+                        throw new TimeoutException("O LasecSlideFlow não terminou de preparar o projeto em 3 minutos.");
+                    }
+                }
+                if (!File.Exists(report)) throw new InvalidOperationException("O LasecSlideFlow não gerou o relatório do projeto.");
+                var json = Json().Deserialize<Dictionary<string, object>>(File.ReadAllText(report, Encoding.UTF8));
+                var result = new WebPackResult();
+                result.Errors.AddRange(Issues(json, "errors"));
+                result.Warnings.AddRange(Issues(json, "warnings"));
+                if (json.TryGetValue("ok", out object ok) && ok is bool done && done)
+                {
+                    if (json.TryGetValue("mode", out object mode) && (mode as string) == "lasecsimul-core")
+                        throw new InvalidOperationException(SimulationSuspended);
+                    result.PackageId = json["packageId"] as string;
+                    result.Name = json["name"] as string;
+                    result.Package = File.ReadAllBytes(output);
+                    result.Preview = File.ReadAllBytes(output + ".preview.png");
+                }
+                return result;
             }
+            finally
+            {
+                try { Directory.Delete(work, true); } catch { }
+            }
+        }
+
+        private static string Quote(string value) => "\"" + value.Replace("\"", "") + "\"";
+
+        private static IEnumerable<string> Issues(Dictionary<string, object> json, string key)
+        {
+            if (!json.TryGetValue(key, out object list) || !(list is IEnumerable items)) yield break;
+            foreach (object item in items)
+            {
+                if (item is Dictionary<string, object> issue)
+                    yield return (issue.TryGetValue("path", out object path) ? path + ": " : "") +
+                        (issue.TryGetValue("message", out object message) ? message : "");
+            }
+        }
+
+        /// <summary>Packs [projectPath] and inserts it; errors throw. Used by
+        /// the probe; the ribbon button shows errors and warnings first.</summary>
+        internal static string InsertWebSlide(dynamic application, string projectPath)
+        {
+            var packed = PackWebProject(projectPath);
+            if (!packed.Ok) throw new InvalidDataException(String.Join(Environment.NewLine, packed.Errors));
+            return InsertWebSlide(application, packed);
+        }
+
+        internal static string InsertWebSlide(dynamic application, WebPackResult packed)
+        {
+            byte[] bytes = packed.Package;
+            string hash = Sha256(bytes);
+            string packageId = packed.PackageId, name = packed.Name;
+            byte[] preview = packed.Preview;
             dynamic presentation = application.ActivePresentation;
             var envelope = LoadMetadata(presentation, out dynamic part);
             if (!HasDashboardPart(presentation, hash))

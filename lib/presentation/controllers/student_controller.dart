@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import '../../core/config/quiz_runtime_config.dart';
 import '../../core/services/quiz_state_service.dart';
 import '../../core/utils/moodle_html_parser.dart' show ParsedChoice;
+import '../../core/utils/question_serializer.dart';
+import '../../data/repositories/local_quiz_repository_impl.dart'
+    show LocalQuestionGrader;
 import '../../data/datasources/offline_local_client.dart';
 import '../../domain/entities/local_user_entity.dart';
 import '../../domain/entities/question_entity.dart';
@@ -33,6 +36,8 @@ class StudentController extends ChangeNotifier {
   bool _isSubmitting = false;
   bool _lastAnswerCorrect = false;
   bool _lastAnswerGraded = true;
+  double _lastFraction = 0;
+  List<String> _lastFeedback = const [];
   bool _autoSubmitted = false;
   int _lastSeenSlot = 0;
   String? _error;
@@ -57,6 +62,11 @@ class StudentController extends ChangeNotifier {
   bool get isSubmitting => _isSubmitting;
   bool get lastAnswerCorrect => _lastAnswerCorrect;
   bool get lastAnswerGraded => _lastAnswerGraded;
+
+  /// Fraction of the last answer (Moodle: 1 correct, between 0 and 1
+  /// partially correct) and the feedback Moodle shows right after it.
+  double get lastFraction => _lastFraction;
+  List<String> get lastFeedback => _lastFeedback;
   String? get error => _error;
   bool get isClientMode => _client != null;
 
@@ -162,6 +172,9 @@ class StudentController extends ChangeNotifier {
   }
 
   QuestionEntity _mapToQuestion(Map<String, dynamic> m) {
+    // The local server sends QuestionSerializer v3 (html, input, choices
+    // with v/h, controls, match, gap, display), without the answers.
+    if (m['v'] != null) return QuestionSerializer.fromJson(m);
     final choices = (m['choices'] as List<dynamic>? ?? []).map((c) {
       final cm = c as Map<String, dynamic>;
       return ParsedChoice(
@@ -255,6 +268,12 @@ class StudentController extends ChangeNotifier {
     );
     _lastAnswerCorrect = correct;
     _lastAnswerGraded = !q.isEssay;
+    // Graded here: the question has its answers (local or in-memory quiz).
+    final answers = Map<String, String>.from(_selectedAnswers);
+    _lastFraction = q.grading.isEmpty
+        ? (correct ? 1 : 0)
+        : LocalQuestionGrader.gradeFraction(q, answers);
+    _lastFeedback = LocalQuestionGrader.feedbackFor(q, answers);
     _hasAnswered = true;
   }
 
@@ -264,21 +283,21 @@ class StudentController extends ChangeNotifier {
     final bonus = state.isTimerPending
         ? state.durationSeconds * 10
         : state.secondsRemaining * 10;
-    bool correct = false;
-    if (q.isMultiChoice) {
-      final idx = int.tryParse(_selectedAnswers[q.inputBaseName] ?? '');
-      correct =
-          idx != null && idx < q.choices.length && q.choices[idx].isCorrect;
-    }
-    await client.submitScore(
+    // The device has no answers: the teacher's computer grades and replies.
+    final result = await client.submitScore(
       studentId: user.id.toString(),
       studentName: user.name,
       questionSlot: q.slot,
       roundId: state.roundId,
       answers: Map.from(_selectedAnswers),
-      isCorrect: correct,
-      score: correct ? 1000 + bonus : 0,
+      isCorrect: false,
+      score: 1000 + bonus,
     );
+    _lastFraction = (result['fraction'] as num?)?.toDouble() ?? 0;
+    _lastFeedback = [
+      for (final item in result['feedback'] as List? ?? const []) '$item',
+    ];
+    final correct = _lastFraction >= 1 - 1e-9;
     _lastAnswerCorrect = correct;
     _lastAnswerGraded = !q.isEssay;
     _hasAnswered = true;
@@ -296,6 +315,8 @@ class StudentController extends ChangeNotifier {
     _selectedChoiceText = null;
     _hasAnswered = false;
     _lastAnswerCorrect = false;
+    _lastFraction = 0;
+    _lastFeedback = const [];
     _lastAnswerGraded = true;
     _autoSubmitted = false;
     _error = null;

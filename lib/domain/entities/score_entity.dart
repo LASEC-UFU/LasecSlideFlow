@@ -6,7 +6,9 @@ class ScoreEntity extends Equatable {
   final String studentName;
   final int correctCount;
   final int totalAnswered;
-  final int score;
+
+  /// Sum of the marks earned, with decimals (partial credit).
+  final double score;
   final int rank;
   final List<int> answeredPages;
   final Map<int, String> answeredPageRounds;
@@ -24,6 +26,9 @@ class ScoreEntity extends Equatable {
     this.previousRank,
   });
 
+  /// Marks as Moodle shows them: up to two decimals, decimal comma.
+  String get scoreLabel => formatMarks(score);
+
   /// Indica se subiu no ranking em relação à rodada anterior.
   bool get movedUp => previousRank != null && rank < previousRank!;
 
@@ -37,4 +42,13 @@ class ScoreEntity extends Equatable {
 
   @override
   List<Object?> get props => [studentId, rank, score];
+}
+
+/// "2", "0,5", "2,33": marks with at most two decimals and a decimal comma.
+String formatMarks(double value) {
+  final rounded = (value * 100).round() / 100;
+  var text = rounded.toStringAsFixed(2);
+  text = text.replaceFirst(RegExp(r'\.?0+$'), '');
+  if (text == '-0') text = '0';
+  return text.replaceAll('.', ',');
 }

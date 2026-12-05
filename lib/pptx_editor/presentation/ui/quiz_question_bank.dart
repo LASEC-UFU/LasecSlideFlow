@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:xml/xml.dart';
 import '../../../core/utils/pptx_quiz_definition.dart';
 import '../../../core/utils/quiz_slide_document.dart';
+import 'quiz_paste_dialog.dart';
 import 'quiz_question_editor.dart';
 
 Future<PptxQuizDefinition?> editQuizQuestionBank(
@@ -68,6 +69,22 @@ class _QuestionBankState extends State<_QuestionBank> {
     });
   }
 
+  Future<void> _paste() async {
+    setState(() => _editing = true);
+    final xml = await showPasteQuestionDialog(context);
+    if (!mounted) return;
+    setState(() {
+      _editing = false;
+      if (xml == null) return;
+      _questions.addAll(XmlDocument.parse(xml)
+          .rootElement
+          .findElements('question')
+          .where((q) => q.getAttribute('type') != 'category')
+          .map((q) => q.copy()));
+      _error = null;
+    });
+  }
+
   void _save() {
     if (_questions.isEmpty) {
       setState(() => _error = 'Adicione ao menos uma questão.');
@@ -122,14 +139,11 @@ class _QuestionBankState extends State<_QuestionBank> {
                       : ReorderableListView.builder(
                           itemCount: _questions.length,
                           buildDefaultDragHandles: false,
-                          onReorder: _editing
+                          onReorderItem: _editing
                               ? (_, __) {}
-                              : (oldIndex, newIndex) => setState(() {
-                                    final target = oldIndex < newIndex
-                                        ? newIndex - 1
-                                        : newIndex;
-                                    _questions.insert(target,
-                                        _questions.removeAt(oldIndex));
+                              : (oldIndex, target) => setState(() {
+                                    _questions.insert(
+                                        target, _questions.removeAt(oldIndex));
                                   }),
                           itemBuilder: (context, index) {
                             final q = _questions[index];
@@ -172,10 +186,16 @@ class _QuestionBankState extends State<_QuestionBank> {
                 Text(_error!,
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error)),
-              TextButton.icon(
-                  onPressed: _editing ? null : () => _edit(),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Adicionar questão')),
+              Wrap(alignment: WrapAlignment.center, children: [
+                TextButton.icon(
+                    onPressed: _editing ? null : () => _edit(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Adicionar questão')),
+                TextButton.icon(
+                    onPressed: _editing ? null : _paste,
+                    icon: const Icon(Icons.content_paste_rounded),
+                    label: const Text('Colar questão (XML ou JSON)')),
+              ]),
             ])),
         actions: [
           TextButton(

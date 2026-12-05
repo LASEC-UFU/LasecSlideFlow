@@ -9,7 +9,8 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/domain/presentation_do
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_package.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_document_writer.dart';
 
-import '../tool/dashboard_pack/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_project_io.dart';
 
 const _example = 'examples/dashboard-html/lancamento-obliquo';
 
@@ -29,7 +30,7 @@ DashboardPackResult _pack(Map<String, List<int>> files,
 void main() {
   test('packs the HTML example as a valid offline-interactive package', () {
     final result = DashboardPacker.pack(
-        DashboardPacker.readDirectory(Directory(_example)),
+        readDashboardDirectory(Directory(_example)),
         packageId: 'lancamento-obliquo',
         name: 'Lançamento oblíquo');
     expect(result.issues, isEmpty, reason: '${result.issues}');
@@ -44,7 +45,7 @@ void main() {
   });
 
   test('packing is deterministic', () {
-    final files = DashboardPacker.readDirectory(Directory(_example));
+    final files = readDashboardDirectory(Directory(_example));
     final a = _pack(files).bytes!;
     final b = _pack(files).bytes!;
     expect(a, b);
@@ -92,7 +93,8 @@ void main() {
       expect(result.ok, isFalse, reason: entry.key);
       expect(result.errors, isNotEmpty, reason: entry.key);
     }
-    expect(_pack(_site({'index.html': _okHtml, 'app.js': ''}),
+    expect(
+        _pack(_site({'index.html': _okHtml, 'app.js': ''}),
             capabilities: ['simulation-control']).ok,
         isFalse,
         reason: 'Core capabilities make no sense without the Core');
@@ -117,12 +119,13 @@ void main() {
     });
     expect(result.ok, isTrue);
     expect(result.warnings.single.path, 'preview.png');
-    expect(result.package!.preview!.sublist(1, 4), 'PNG'.codeUnits);
+    expect(DashboardPackage.decode(result.bytes!).preview!.sublist(1, 4),
+        'PNG'.codeUnits);
   });
 
   test('the packed example survives import into a PPTX, save and reopen', () {
     final packageBytes = DashboardPacker.pack(
-            DashboardPacker.readDirectory(Directory(_example)),
+            readDashboardDirectory(Directory(_example)),
             packageId: 'lancamento-obliquo',
             name: 'Lançamento oblíquo')
         .bytes!;

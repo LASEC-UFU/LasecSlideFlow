@@ -397,7 +397,7 @@ class _PodiumColumn extends StatelessWidget {
 
           // Pontuação
           Text(
-            '${player!.score}',
+            player!.scoreLabel,
             style: GoogleFonts.poppins(
               fontSize: 16,
               fontWeight: FontWeight.w900,
@@ -408,7 +408,8 @@ class _PodiumColumn extends StatelessWidget {
           // Acertos
           Text(
             '${player!.correctCount}/${player!.totalAnswered} ✓',
-            style: TextStyle(color: context.appColors.textSecondary, fontSize: 11),
+            style:
+                TextStyle(color: context.appColors.textSecondary, fontSize: 11),
           ).animate(delay: delay + 250.ms).fadeIn(),
         ] else
           SizedBox(height: isCrown ? 90 : 70),
@@ -589,7 +590,8 @@ class _ScoreRow extends StatelessWidget {
                                   ? score.correctCount / score.totalAnswered
                                   : 0),
                           duration: const Duration(milliseconds: 800),
-                          builder: (context, val, __) => LinearProgressIndicator(
+                          builder: (context, val, __) =>
+                              LinearProgressIndicator(
                             value: val,
                             backgroundColor: context.appColors.bgCardAlt,
                             valueColor: AlwaysStoppedAnimation<Color>(barColor),
@@ -615,12 +617,12 @@ class _ScoreRow extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              TweenAnimationBuilder<int>(
-                tween: IntTween(begin: 0, end: score.score),
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0, end: score.score),
                 duration: const Duration(milliseconds: 1000),
                 curve: Curves.easeOut,
                 builder: (_, val, __) => Text(
-                  '$val',
+                  formatMarks(val),
                   style: GoogleFonts.poppins(
                     fontSize: 16,
                     fontWeight: FontWeight.w900,
@@ -629,8 +631,8 @@ class _ScoreRow extends StatelessWidget {
                 ),
               ),
               Text('pts',
-                  style:
-                      TextStyle(color: context.appColors.textSecondary, fontSize: 10)),
+                  style: TextStyle(
+                      color: context.appColors.textSecondary, fontSize: 10)),
             ],
           ),
 
@@ -674,8 +676,8 @@ class _EmptyRanking extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             'Libere uma questão para começar.',
-            style: TextStyle(
-                color: context.appColors.textSecondary, fontSize: 14),
+            style:
+                TextStyle(color: context.appColors.textSecondary, fontSize: 14),
           ),
         ],
       ),

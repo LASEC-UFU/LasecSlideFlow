@@ -10,6 +10,7 @@ import '../../../core/utils/responsive.dart';
 import '../../../domain/entities/quiz_state_entity.dart';
 import '../../controllers/auth_controller.dart';
 import '../../controllers/student_controller.dart';
+import '../../widgets/moodle_html_renderer.dart';
 import '../../widgets/question_engine_widget.dart';
 import '../../widgets/timer_widget.dart';
 
@@ -232,6 +233,8 @@ class _QuestionView extends StatelessWidget {
                 _FeedbackCard(
                   correct: student.lastAnswerCorrect,
                   graded: student.lastAnswerGraded,
+                  fraction: student.lastFraction,
+                  feedback: student.lastFeedback,
                   choiceText: student.selectedChoiceText,
                 ),
 
@@ -301,9 +304,15 @@ class _QuestionView extends StatelessWidget {
 class _FeedbackCard extends StatelessWidget {
   final bool correct;
   final bool graded;
+  final double fraction;
+  final List<String> feedback;
   final String? choiceText;
   const _FeedbackCard(
-      {required this.correct, required this.graded, this.choiceText});
+      {required this.correct,
+      required this.graded,
+      this.fraction = 0,
+      this.feedback = const [],
+      this.choiceText});
 
   @override
   Widget build(BuildContext context) {
@@ -311,10 +320,24 @@ class _FeedbackCard extends StatelessWidget {
       return _card(AppTheme.accent, Icons.pending_rounded,
           'Resposta registrada', 'Será avaliada posteriormente.');
     }
+    // Moodle's three states, with the feedback of the chosen answers.
+    final partial = !correct && fraction > 0;
     return _card(
-      correct ? AppTheme.success : AppTheme.danger,
-      correct ? Icons.check_circle_rounded : Icons.cancel_rounded,
-      correct ? 'Correto!' : 'Incorreto',
+      correct
+          ? AppTheme.success
+          : partial
+              ? AppTheme.warning
+              : AppTheme.danger,
+      correct
+          ? Icons.check_circle_rounded
+          : partial
+              ? Icons.timelapse_rounded
+              : Icons.cancel_rounded,
+      correct
+          ? 'Correto!'
+          : partial
+              ? 'Parcialmente correto'
+              : 'Incorreto',
       choiceText != null ? 'Você respondeu: $choiceText' : null,
     );
   }
@@ -345,6 +368,14 @@ class _FeedbackCard extends StatelessWidget {
                       style: const TextStyle(
                           color: AppTheme.textSecondary,
                           fontSize: 13)),
+                for (final html in feedback) ...[
+                  const SizedBox(height: 8),
+                  MoodleHtmlRenderer(
+                    html: html,
+                    textStyle: const TextStyle(
+                        color: AppTheme.textPrimary, fontSize: 14),
+                  ),
+                ],
               ],
             ),
           ),

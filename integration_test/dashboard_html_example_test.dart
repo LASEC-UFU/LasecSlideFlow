@@ -20,13 +20,14 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/pptx_do
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/dashboard_runtime_view.dart';
 import 'package:lasec_slide_flow/pptx_editor/presentation/ui/document_player.dart';
 
-import '../tool/dashboard_pack/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_packer.dart';
+import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboard_project_io.dart';
 
 const _example = 'examples/dashboard-html/lancamento-obliquo';
 
 List<int> _packExample() {
   final result = DashboardPacker.pack(
-      DashboardPacker.readDirectory(Directory(_example)),
+      readDashboardDirectory(Directory(_example)),
       packageId: 'lancamento-obliquo',
       name: 'Lançamento oblíquo');
   expect(result.ok, isTrue, reason: '${result.issues}');
@@ -50,8 +51,7 @@ void main() {
       markTestSkipped('WebView2 Runtime not available.');
       return;
     }
-    final package = DashboardPackage.decode(
-        Uint8List.fromList(_packExample()));
+    final package = DashboardPackage.decode(Uint8List.fromList(_packExample()));
     final ready = Completer<InAppWebViewController>();
     await tester.pumpWidget(MaterialApp(
       home: DashboardRuntimeView(
@@ -62,8 +62,7 @@ void main() {
       ),
     ));
     await _settle(tester, () => ready.isCompleted);
-    final controller =
-        await ready.future.timeout(const Duration(seconds: 10));
+    final controller = await ready.future.timeout(const Duration(seconds: 10));
 
     Future<Object?> js(String source) =>
         controller.evaluateJavascript(source: source);
@@ -174,15 +173,14 @@ Promise.all([
     final ready = Completer<InAppWebViewController>();
     await tester.pumpWidget(MaterialApp(
       home: DashboardRuntimeView(
-        package: result.package!,
+        package: DashboardPackage.decode(result.bytes!),
         onControllerAvailable: (c) {
           if (!ready.isCompleted) ready.complete(c);
         },
       ),
     ));
     await _settle(tester, () => ready.isCompleted);
-    final controller =
-        await ready.future.timeout(const Duration(seconds: 10));
+    final controller = await ready.future.timeout(const Duration(seconds: 10));
     Object? raw;
     for (var i = 0; i < 80; i++) {
       raw = await controller.evaluateJavascript(
@@ -227,12 +225,12 @@ Promise.all([
       final reopened =
           PresentationDocument.fromPresentation(PptxParser().parse(saved));
 
-      await tester.pumpWidget(
-          MaterialApp(home: DocumentPlayer(document: reopened)));
+      await tester
+          .pumpWidget(MaterialApp(home: DocumentPlayer(document: reopened)));
       expect(find.text('Executar'), findsOneWidget,
           reason: 'opening the deck shows the preview, nothing runs yet');
-      expect(find.byTooltip('Parar a sessão e fechar o Dashboard'),
-          findsNothing);
+      expect(
+          find.byTooltip('Parar a sessão e fechar o Dashboard'), findsNothing);
       await _settle(
           tester,
           () =>

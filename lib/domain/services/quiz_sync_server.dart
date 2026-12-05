@@ -14,7 +14,7 @@ abstract class QuizSyncServer {
   set onGetQuestion(QuestionEntity? Function(int slot)? callback);
   set onGetStudents(List<StudentEntity> Function()? callback);
   set onGetScores(List<ScoreEntity> Function()? callback);
-  set onScore(Future<void> Function(Map<String, dynamic> body)? callback);
+  set onScore(Future<Map<String, dynamic>?> Function(Map<String, dynamic> body)? callback);
   set onReset(Future<void> Function()? callback);
 
   /// Autentica via browser (página web no servidor offline).
@@ -52,7 +52,7 @@ class HostedQuizSyncServer implements QuizSyncServer {
   set onGetScores(List<ScoreEntity> Function()? callback) {}
 
   @override
-  set onScore(Future<void> Function(Map<String, dynamic> body)? callback) {}
+  set onScore(Future<Map<String, dynamic>?> Function(Map<String, dynamic> body)? callback) {}
 
   @override
   set onReset(Future<void> Function()? callback) {}

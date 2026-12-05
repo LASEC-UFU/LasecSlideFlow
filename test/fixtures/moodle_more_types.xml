@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Moodle XML export: drag and drop onto image, drag markers, numerical
+     units as radio buttons and as a menu, ordering with a random subset,
+     cloze MULTIRESPONSE and answer/combined feedback. -->
+<quiz>
+  <question type="ddimageortext">
+    <name><text>Arrastar para imagem</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Arraste cada palavra para o lugar.</p>]]></text></questiontext>
+    <generalfeedback format="html"><text></text></generalfeedback>
+    <defaultgrade>2.0000000</defaultgrade>
+    <shuffleanswers/>
+    <correctfeedback format="html"><text>Sua resposta está correta.</text></correctfeedback>
+    <partiallycorrectfeedback format="html"><text>Sua resposta está parcialmente correta.</text></partiallycorrectfeedback>
+    <incorrectfeedback format="html"><text>Sua resposta está incorreta.</text></incorrectfeedback>
+    <file name="fundo.png" encoding="base64">iVBORw0KGgoAAAANSUhEUgAAAZAAAADICAIAAABJdyC1AAACq0lEQVR4nO3UsQkAIBDAwN9/UGtrK1ewk8DBDZAqs/YBSJjvBQCPDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIOMCZmcbgipwaPUAAAAASUVORK5CYII=</file>
+    <drag><no>1</no><text>Norte</text><draggroup>1</draggroup></drag>
+    <drag><no>2</no><text>Sul</text><draggroup>1</draggroup></drag>
+    <drag><no>3</no><text>Leste</text><draggroup>2</draggroup><infinite/></drag>
+    <drop><text>topo</text><no>1</no><choice>1</choice><xleft>150</xleft><ytop>10</ytop></drop>
+    <drop><text>base</text><no>2</no><choice>2</choice><xleft>150</xleft><ytop>150</ytop></drop>
+    <drop><text>direita</text><no>3</no><choice>3</choice><xleft>320</xleft><ytop>80</ytop></drop>
+  </question>
+  <question type="ddmarker">
+    <name><text>Marcadores</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Marque o círculo, o retângulo e o triângulo.</p>]]></text></questiontext>
+    <generalfeedback format="html"><text></text></generalfeedback>
+    <defaultgrade>3.0000000</defaultgrade>
+    <showmisplaced/>
+    <file name="fundo.png" encoding="base64">iVBORw0KGgoAAAANSUhEUgAAAZAAAADICAIAAABJdyC1AAACq0lEQVR4nO3UsQkAIBDAwN9/UGtrK1ewk8DBDZAqs/YBSJjvBQCPDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIMOwgAzDAjIMC8gwLCDDsIAMwwIyDAvIMCwgw7CADMMCMgwLyDAsIOMCZmcbgipwaPUAAAAASUVORK5CYII=</file>
+    <drag><no>1</no><text>C</text><noofdrags>1</noofdrags></drag>
+    <drag><no>2</no><text>R</text><noofdrags>1</noofdrags></drag>
+    <drag><no>3</no><text>T</text><infinite/></drag>
+    <drop><no>1</no><shape>circle</shape><coords>50,50;20</coords><choice>1</choice></drop>
+    <drop><no>2</no><shape>rectangle</shape><coords>200,100;60,40</coords><choice>2</choice></drop>
+    <drop><no>3</no><shape>polygon</shape><coords>300,20;380,20;340,90</coords><choice>3</choice></drop>
+  </question>
+  <question type="numerical">
+    <name><text>Unidades em botões</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Gravidade?</p>]]></text></questiontext>
+    <defaultgrade>1.0000000</defaultgrade>
+    <answer fraction="100" format="moodle_auto_format"><text>9.81</text><tolerance>0.01</tolerance>
+      <feedback format="html"><text>Isso, 9,81.</text></feedback></answer>
+    <unitgradingtype>2</unitgradingtype>
+    <unitpenalty>0.5000000</unitpenalty>
+    <showunits>1</showunits>
+    <unitsleft>0</unitsleft>
+    <units>
+      <unit><multiplier>1</multiplier><unit_name>m/s^2</unit_name></unit>
+      <unit><multiplier>100</multiplier><unit_name>cm/s^2</unit_name></unit>
+    </units>
+  </question>
+  <question type="numerical">
+    <name><text>Unidade em menu, à esquerda</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Preço?</p>]]></text></questiontext>
+    <defaultgrade>1.0000000</defaultgrade>
+    <answer fraction="100" format="moodle_auto_format"><text>10</text><tolerance>0</tolerance></answer>
+    <unitgradingtype>1</unitgradingtype>
+    <unitpenalty>0.2000000</unitpenalty>
+    <showunits>2</showunits>
+    <unitsleft>1</unitsleft>
+    <units>
+      <unit><multiplier>1</multiplier><unit_name>R$</unit_name></unit>
+    </units>
+  </question>
+  <question type="ordering">
+    <name><text>Subconjunto</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Ordene.</p>]]></text></questiontext>
+    <defaultgrade>1.0000000</defaultgrade>
+    <layouttype>VERTICAL</layouttype>
+    <selecttype>RANDOM</selecttype>
+    <selectcount>3</selectcount>
+    <gradingtype>ABSOLUTE_POSITION</gradingtype>
+    <numberingstyle>abc</numberingstyle>
+    <answer fraction="1.0000000" format="moodle_auto_format"><text>um</text></answer>
+    <answer fraction="2.0000000" format="moodle_auto_format"><text>dois</text></answer>
+    <answer fraction="3.0000000" format="moodle_auto_format"><text>três</text></answer>
+    <answer fraction="4.0000000" format="moodle_auto_format"><text>quatro</text></answer>
+    <answer fraction="5.0000000" format="moodle_auto_format"><text>cinco</text></answer>
+  </question>
+  <question type="cloze">
+    <name><text>Cloze com várias respostas</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Pares: {1:MULTIRESPONSE:%50%2#par~%50%4#par~%-100%3#ímpar} e lados: {1:MULTICHOICE_H:=4#isso~3#não}.</p>]]></text></questiontext>
+    <generalfeedback format="html"><text></text></generalfeedback>
+    <penalty>0.3333333</penalty>
+    <hidden>0</hidden>
+  </question>
+  <question type="multichoice">
+    <name><text>Feedback por alternativa</text></name>
+    <questiontext format="html"><text><![CDATA[<p>2 + 2?</p>]]></text></questiontext>
+    <defaultgrade>1.0000000</defaultgrade>
+    <single>true</single>
+    <shuffleanswers>0</shuffleanswers>
+    <answernumbering>abc</answernumbering>
+    <correctfeedback format="html"><text>Sua resposta está correta.</text></correctfeedback>
+    <partiallycorrectfeedback format="html"><text>Parcial.</text></partiallycorrectfeedback>
+    <incorrectfeedback format="html"><text>Sua resposta está incorreta.</text></incorrectfeedback>
+    <answer fraction="100" format="html"><text>4</text><feedback format="html"><text>Certo: 2 + 2 = 4.</text></feedback></answer>
+    <answer fraction="0" format="html"><text>5</text><feedback format="html"><text>Não: 5 é 2 + 3.</text></feedback></answer>
+  </question>
+</quiz>

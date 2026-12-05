@@ -57,7 +57,7 @@ class MoodleRelayQuizRepository extends MoodleRuntimeQuizRepository {
       ];
 
   @override
-  Future<void> saveRemoteAnswer(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>?> saveRemoteAnswer(Map<String, dynamic> body) async {
     final id = (body['studentId'] as num?)?.toInt();
     final user = _participants[id];
     if (user == null) {
@@ -71,7 +71,7 @@ class MoodleRelayQuizRepository extends MoodleRuntimeQuizRepository {
       throw StateError('A questão não está aberta para respostas.');
     }
     final key = '$id:${state.roundId}:${state.currentSlot}';
-    if (_submitted.contains(key) || !_submitting.add(key)) return;
+    if (_submitted.contains(key) || !_submitting.add(key)) return null;
     try {
       final moodleUser = UserEntity(
           id: user.id,
@@ -104,6 +104,8 @@ class MoodleRelayQuizRepository extends MoodleRuntimeQuizRepository {
           correct: correct,
           page: question.page);
       _submitted.add(key);
+      // Moodle graded it; its feedback is in Moodle's own review page.
+      return {'fraction': correct ? 1.0 : 0.0, 'feedback': const <String>[]};
     } finally {
       _submitting.remove(key);
     }

@@ -1,6 +1,7 @@
 import 'quiz_question_bank.dart';
 import 'quiz_moodle_connection.dart';
 import 'quiz_slide_surface.dart';
+import 'web_project_picker.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:convert';
@@ -410,19 +411,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
       );
       return;
     }
-    final selected = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['lazecdashboard'],
-      withData: true,
-    );
-    if (!mounted || selected == null) return;
-    final bytes = selected.files.single.bytes;
-    if (bytes == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Não foi possível ler o pacote.')),
-      );
-      return;
-    }
+    final bytes = await pickWebProject(context);
+    if (!mounted || bytes == null) return;
     final currentActivity = bus.document.metadata.activities
         .where((activity) =>
             activity.type == 'dashboard' && activity.slideId == slideId)
@@ -448,7 +438,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
           content: Text(currentActivity == null
-              ? 'Dashboard “${selected.files.single.name}” importado.'
+              ? 'Projeto web importado.'
               : 'Dashboard atualizado. A atividade e o vínculo com o slide foram preservados.')),
     );
   }
@@ -601,8 +591,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Future<void> _studentPasswordDialog() async {
     final auth = context.read<AuthController>();
-    final password =
-        TextEditingController(text: auth.settings.studentPassword);
+    final password = TextEditingController(text: auth.settings.studentPassword);
     var error = '';
     await showDialog<void>(
       context: context,
@@ -1145,15 +1134,10 @@ class _PresentationEditorState extends State<PresentationEditor> {
   }
 
   Future<void> _insertWebSlide() async {
-    final selected = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['lazecdashboard'],
-      withData: true,
-    );
-    final bytes = selected?.files.single.bytes;
+    final bytes = await pickWebProject(context);
     if (!mounted || bytes == null) return;
-    final result = tools.call(
-        'dashboard.insert', {'index': _insertionIndex, 'base64': base64Encode(bytes)},
+    final result = tools.call('dashboard.insert',
+        {'index': _insertionIndex, 'base64': base64Encode(bytes)},
         origin: CommandOrigin.ui);
     if (result['ok'] == true) {
       bus.selectSlide(result['slideId'] as String);
@@ -2132,7 +2116,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
           _RibbonGroup('Slides de Quiz', [
             _RibbonButton(
                 Icons.add_to_queue_rounded, 'Inserir Quiz', _insertQuizSlide),
-            _RibbonButton(Icons.file_open_outlined, 'Importar quest?es XML',
+            _RibbonButton(Icons.file_open_outlined, 'Importar questões XML',
                 _importQuizXml),
             _RibbonButton(
               Icons.edit_note_rounded,
@@ -2143,20 +2127,20 @@ class _PresentationEditorState extends State<PresentationEditor> {
             ),
           ]),
           _RibbonGroup('Slides interativos', [
-            _RibbonButton(Icons.terminal_rounded, 'Inserir Python',
-                _insertPythonSlide,
+            _RibbonButton(
+                Icons.terminal_rounded, 'Inserir Python', _insertPythonSlide,
                 tooltip:
                     'Insere um slide com editor de código Python e resultado. A execução usa o Python instalado neste computador e pede confirmação a cada vez.'),
-            _RibbonButton(Icons.web_rounded, 'Inserir projeto web',
-                _insertWebSlide,
+            _RibbonButton(
+                Icons.web_rounded, 'Inserir projeto web', _insertWebSlide,
                 tooltip:
-                    'Insere um slide com um projeto HTML/JS/CSS ou Flutter Web (WASM) empacotado como .lazecdashboard. Roda offline e em sandbox.'),
+                    'Insere um slide com um projeto HTML/JS/CSS ou Flutter Web (WASM): escolha o index.html do projeto (ou o build/web do Flutter), um .zip ou um .lazecdashboard. O projeto vai para dentro do arquivo e roda offline, em sandbox.'),
           ]),
           _RibbonGroup('Acesso dos alunos', [
             _RibbonButton(Icons.password_rounded, 'Senha dos alunos',
                 _studentPasswordDialog),
           ]),
-          _RibbonGroup('Origem das questoes', [
+          _RibbonGroup('Origem das questões', [
             _RibbonButton(
               Icons.computer_rounded,
               'Local',
@@ -2401,8 +2385,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
         buildDefaultDragHandles: false,
         padding: const EdgeInsets.fromLTRB(4, 10, 10, 10),
         itemCount: slides.length,
-        onReorder: (from, to) {
-          final target = from < to ? to - 1 : to;
+        onReorderItem: (from, target) {
           if (from == target) return;
           bus.selectSlide(slides[from].id);
           _call('presentation.reorderSlide', {
@@ -2965,8 +2948,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     return ReorderableListView(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       buildDefaultDragHandles: false,
-      onReorder: (oldIndex, newIndex) {
-        final target = oldIndex < newIndex ? newIndex - 1 : newIndex;
+      onReorderItem: (oldIndex, target) {
         _call('animation.reorder', {
           'slideId': bus.currentSlideId,
           'animationId': slide.animations[oldIndex].id,

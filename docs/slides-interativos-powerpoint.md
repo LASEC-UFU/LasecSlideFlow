@@ -32,6 +32,14 @@ slide.
   edição e é interativa.
   - Quiz: painel com QR, questão, tempo e controles (Gerenciar questões,
     Importar XML, Senha dos alunos, Local/Moodle).
+    Em **Importar XML → Colar questão** (ou **Colar questão** em
+    Gerenciar questões) dá para colar o texto da questão em vez de abrir um
+    arquivo: XML do Moodle (`<quiz>` ou só uma `<question>`) ou o JSON da
+    questão que as páginas do Moodle trazem (`type`, `html` e `choices` com
+    `h` e `ok`; os outros campos são ignorados). Aceita uma questão, uma
+    lista `[...]` ou `{"questions": [...]}`, nos tipos `multichoice` e
+    `truefalse`. O diálogo tem **Inserir modelo** e mostra o erro antes de
+    criar.
   - Python: editor de código, **Executar** e saída.
   - Projeto web e Flutter: a tela rodando.
 - **Apresentação**: a mesma Activity, agora na janela de apresentação, em
@@ -54,7 +62,60 @@ Python no PowerPoint:
 - **Executar** sempre pede confirmação e mostra o Python usado, o tempo
   limite e o limite de memória. O código roda no Python instalado no
   computador, num processo separado, nunca no PowerPoint;
-- abrir o deck nunca executa código nem instala dependências.
+- abrir o deck nunca executa código nem instala dependências;
+- o painel **Saída** tem as mesmas ferramentas do código (A-, A+, copiar,
+  expandir) e, quando a execução gera gráficos, zoom +, zoom - e resetar;
+- sair do slide e voltar reabre o viewer com o código atual da Activity,
+  inclusive o que foi digitado menos de meio segundo antes de trocar de
+  slide.
+
+Notas do Quiz local: o botão **Exportar notas (CSV)** (ícone de download,
+ao lado de Ver Ranking no painel do Quiz) salva `Nome,Nota,Acertos,Respondidas`
+de cada aluno, em ordem alfabética. Alunos cadastrados que não responderam
+saem com nota 0. A nota é a soma dos pontos ganhos. O arquivo é UTF-8 e
+separado por vírgulas; no Excel em português, abra por **Dados → De
+Texto/CSV** se tudo cair numa coluna só.
+
+### Questões do Moodle no Quiz
+
+Questões importadas de XML do Moodle são corrigidas como no Moodle
+(`question/type/*`), conferido por `test/moodle_conformance_test.dart` com
+uma questão de cada tipo (`test/fixtures/moodle_all_types.xml`) e por
+`test/moodle_more_types_test.dart` (`test/fixtures/moodle_more_types.xml`:
+arrastar sobre imagem, marcadores, unidades, subconjunto de ordenação,
+feedback). A tela do aluno segue o app Moodle (moodleapp): mesmos controles
+por tipo, mesmos textos ("Resposta:", "Limpar minha escolha", "Toque para
+selecionar e depois toque para soltar.") e o mesmo feedback depois de
+responder:
+
+| Tipo | Correção | Na tela do aluno |
+|---|---|---|
+| Múltipla escolha, uma resposta | fração da alternativa escolhida, inclusive negativa | numeração do XML (a., A., 1., i., I. ou nenhuma), embaralhada se `shuffleanswers` |
+| Múltipla escolha, várias respostas | soma das marcadas, limitada a 0..1 | caixas de seleção |
+| Verdadeiro/Falso | fração da escolhida | **Verdadeiro** e **Falso**, nessa ordem |
+| Resposta curta | primeira resposta que casa, na ordem do XML, com `*` curinga e maiúsculas conforme `usecase` | campo de texto |
+| Numérica | tolerância; vírgula ou ponto; unidades com multiplicador e penalidade de unidade | campo "Resposta:"; unidade digitada junto ou escolhida à parte em botões de opção ou menu (`showunits`), antes ou depois do número (`unitsleft`) |
+| Calculada / calculada simples | fórmula com o 1º item do conjunto de dados; tolerância relativa, nominal ou geométrica | enunciado com os valores substituídos, inclusive `{=...}` |
+| Calculada de múltipla escolha | como múltipla escolha | alternativas com as fórmulas calculadas |
+| Associação | parte igual por item | itens embaralhados; respostas sem repetição, em ordem alfabética, distratores incluídos |
+| Selecionar palavras faltantes | parte igual por lacuna; palavras iguais no mesmo grupo valem igual | menu em cada lacuna, só com o grupo da lacuna |
+| Arrastar e soltar no texto | idem | fichas numa caixa abaixo do texto; toque numa ficha e depois na lacuna (ou arraste); cores por grupo; uma ficha sai da caixa quando todas as suas cópias foram usadas, salvo se for "infinita"; tocar na caixa com uma ficha da lacuna selecionada a devolve |
+| Arrastar e soltar sobre imagem | parte igual por zona com a ficha certa | imagem de fundo com as zonas; fichas de texto ou imagem, do tamanho da maior do grupo; toque na ficha e depois na zona (ou arraste) |
+| Marcadores | cada zona (círculo, retângulo, polígono) conta uma vez; dividido pelo maior entre zonas e marcadores postos, como no Moodle | toque no marcador e depois no ponto da imagem; um marcador posto pode ser movido ou devolvido; respeita a quantidade e "infinito" |
+| Ordenação | os 8 tipos de correção do plugin (posição absoluta, relativa ao próximo, subconjunto mais longo etc.); subconjunto aleatório ou contíguo (`selecttype`, `selectcount`) | itens embaralhados, nunca já na ordem certa; numeração do XML; arrastar pela alça ou usar as setas; a ordem mostrada já é a resposta |
+| Cloze (exportado como `type="cloze"`) | peso de cada parte | campos dentro da frase: MULTICHOICE como menu, MULTICHOICE_V/_H como botões de opção, MULTIRESPONSE/_H como caixas; variantes `_S` embaralhadas |
+| Dissertação | nota 0 até o professor corrigir | campo longo |
+| Descrição | sem resposta | só o texto, sem botão de enviar |
+
+As notas têm até 7 casas decimais, como no Moodle, e podem ser negativas
+numa questão; a tela mostra vírgula decimal e o CSV usa ponto.
+
+Depois de responder, o aluno vê "Correto!", "Parcialmente correto" ou
+"Incorreto", o feedback da alternativa ou resposta escolhida (múltipla
+escolha, resposta curta, numérica, cada parte do cloze) e o feedback
+combinado da questão. Quem corrige é o computador do professor: o aparelho
+do aluno recebe só o que é preciso para mostrar a questão (`display`), nunca
+as respostas, as zonas dos marcadores ou o feedback (`grading`).
 
 Projetos web e Flutter rodam offline, no sandbox descrito em
 [dashboard-html-package.md](dashboard-html-package.md): sem internet, sem

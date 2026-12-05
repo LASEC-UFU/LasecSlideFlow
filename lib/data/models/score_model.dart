@@ -42,7 +42,7 @@ class ScoreModel extends ScoreEntity {
       correctCount: int.tryParse(json['correct_count']?.toString() ?? '') ?? 0,
       totalAnswered:
           int.tryParse(json['total_answered']?.toString() ?? '') ?? 0,
-      score: int.tryParse(json['score']?.toString() ?? '') ?? 0,
+      score: double.tryParse(json['score']?.toString() ?? '') ?? 0,
       rank: int.tryParse(json['rank']?.toString() ?? '') ?? 99,
       answeredPages: answeredPages,
       answeredPageRounds: answeredPageRounds,

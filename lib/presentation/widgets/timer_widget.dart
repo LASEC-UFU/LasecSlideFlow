@@ -73,8 +73,7 @@ class _TimerWidgetState extends State<TimerWidget> {
           ),
           const SizedBox(width: 4),
           Text('s',
-              style:
-                  TextStyle(color: colors.textSecondary, fontSize: 14)),
+              style: TextStyle(color: colors.textSecondary, fontSize: 14)),
           const SizedBox(width: 12),
           Expanded(
             child: ClipRRect(

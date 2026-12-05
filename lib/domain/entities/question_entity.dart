@@ -24,7 +24,13 @@ class QuestionEntity extends Equatable {
   final String generalFeedback;
   final String rightAnswerHtml;
   final List<MoodleAnswerControl> answerControls;
+  /// Answers and grading rules: stays with the teacher, never sent to the
+  /// students' devices.
   final Map<String, dynamic> grading;
+
+  /// How the question is shown (layouts, drag items, images, drop zone
+  /// positions). Sent to students, so it must not reveal the answer.
+  final Map<String, dynamic> display;
 
   // Dados específicos por tipo
   final String? answerInputName; // campo de texto para numerical/shortanswer
@@ -47,6 +53,7 @@ class QuestionEntity extends Equatable {
     this.rightAnswerHtml = '',
     this.answerControls = const [],
     this.grading = const {},
+    this.display = const {},
     this.answerInputName,
     this.matchData,
     this.gapInputData,
@@ -101,7 +108,7 @@ class QuestionEntity extends Equatable {
       isCloze ||
       isOrdering ||
       isEssay ||
-      (isDdImage && ddMarkerData != null) ||
+      (isDdImage && (ddMarkerData != null || display['dd'] is Map)) ||
       answerControls.any((c) => c.isAnswerable);
 
   @override

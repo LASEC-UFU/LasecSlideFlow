@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/pptx_quiz_definition.dart';
 import '../../../core/utils/quiz_slide_document.dart';
+import 'quiz_paste_dialog.dart';
 
 /// Quiz slide shown in the editor and in the presentation.
 ///
@@ -34,6 +35,44 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
   PptxQuizDefinition get definition => widget.definition;
   ValueChanged<PptxQuizDefinition> get onChanged => widget.onChanged;
 
+  Future<void> _pasteQuestion() async {
+    final xml = await showPasteQuestionDialog(context);
+    if (xml == null || !mounted) return;
+    final questions = QuizSlideDocument.importXml(xml);
+    if (questions.length > 1) {
+      await _chooseQuestion(questions);
+      return;
+    }
+    _useQuestion(questions.single);
+  }
+
+  void _useQuestion(PptxQuizDefinition selected) {
+    onChanged(definition.copyWith(
+        mode: 'local',
+        question: selected.question,
+        type: selected.type,
+        choices: selected.choices,
+        correctIndex: selected.correctIndex,
+        points: selected.points,
+        moodleXml: selected.moodleXml));
+  }
+
+  Future<void> _chooseQuestion(List<PptxQuizDefinition> questions) async {
+    final selected = await showDialog<PptxQuizDefinition>(
+        context: context,
+        builder: (context) => SimpleDialog(
+              title: const Text('Escolha a questão deste slide'),
+              children: [
+                for (var i = 0; i < questions.length; i++)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, questions[i]),
+                    child: Text('${i + 1}. ${questions[i].question}'),
+                  )
+              ],
+            ));
+    if (selected != null && mounted) _useQuestion(selected);
+  }
+
   Future<void> _importQuestion({bool wholeQuiz = false}) async {
     final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom, allowedExtensions: ['xml'], withData: true);
@@ -61,27 +100,7 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
       if (questions.isEmpty) {
         throw const FormatException('Nenhuma questão encontrada no arquivo.');
       }
-      final selected = await showDialog<PptxQuizDefinition>(
-          context: context,
-          builder: (context) => SimpleDialog(
-                title: const Text('Escolha a questão deste slide'),
-                children: [
-                  for (var i = 0; i < questions.length; i++)
-                    SimpleDialogOption(
-                      onPressed: () => Navigator.pop(context, questions[i]),
-                      child: Text('${i + 1}. ${questions[i].question}'),
-                    )
-                ],
-              ));
-      if (selected != null && mounted) {
-        onChanged(definition.copyWith(
-            mode: 'local',
-            question: selected.question,
-            type: selected.type,
-            choices: selected.choices,
-            correctIndex: selected.correctIndex,
-            moodleXml: selected.moodleXml));
-      }
+      await _chooseQuestion(questions);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -100,6 +119,7 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
         onQuestions: widget.onConfigure,
         onImportQuestion: () => _importQuestion(),
         onImportQuestionnaire: () => _importQuestion(wholeQuiz: true),
+        onPasteQuestion: _pasteQuestion,
         onPassword: widget.onPassword,
         onLocal: () => onChanged(definition.copyWith(mode: 'local')),
         onMoodle: widget.onMoodle,
@@ -108,12 +128,15 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
   }
 }
 
+enum _ImportKind { questionnaire, question, paste }
+
 /// Compact configuration bar shown above the live professor panel.
 class _QuizConfigToolbar extends StatelessWidget {
   final String mode;
   final VoidCallback onQuestions;
   final VoidCallback onImportQuestion;
   final VoidCallback onImportQuestionnaire;
+  final VoidCallback onPasteQuestion;
   final VoidCallback onPassword;
   final VoidCallback onLocal;
   final VoidCallback onMoodle;
@@ -123,6 +146,7 @@ class _QuizConfigToolbar extends StatelessWidget {
     required this.onQuestions,
     required this.onImportQuestion,
     required this.onImportQuestionnaire,
+    required this.onPasteQuestion,
     required this.onPassword,
     required this.onLocal,
     required this.onMoodle,
@@ -150,23 +174,32 @@ class _QuizConfigToolbar extends StatelessWidget {
             icon: const Icon(Icons.edit_note_rounded, size: 18),
             label: const Text('Gerenciar questões'),
           ),
-        PopupMenuButton<bool>(
-          tooltip: 'Importar questões do Moodle (XML)',
-          onSelected: (whole) =>
-              whole ? onImportQuestionnaire() : onImportQuestion(),
+        PopupMenuButton<_ImportKind>(
+          tooltip: 'Importar questões do Moodle (XML ou texto colado)',
+          onSelected: (kind) => switch (kind) {
+            _ImportKind.questionnaire => onImportQuestionnaire(),
+            _ImportKind.question => onImportQuestion(),
+            _ImportKind.paste => onPasteQuestion(),
+          },
           itemBuilder: (_) => const [
             PopupMenuItem(
-                value: true,
+                value: _ImportKind.questionnaire,
                 child: ListTile(
                     leading: Icon(Icons.playlist_add),
                     title: Text('Questionário completo'),
                     subtitle: Text('Todas as questões neste slide'))),
             PopupMenuItem(
-                value: false,
+                value: _ImportKind.question,
                 child: ListTile(
                     leading: Icon(Icons.file_open_outlined),
                     title: Text('Uma questão'),
                     subtitle: Text('Escolher uma questão do arquivo'))),
+            PopupMenuItem(
+                value: _ImportKind.paste,
+                child: ListTile(
+                    leading: Icon(Icons.content_paste_rounded),
+                    title: Text('Colar questão'),
+                    subtitle: Text('Texto XML ou JSON do Moodle'))),
           ],
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

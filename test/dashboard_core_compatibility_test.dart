@@ -3,14 +3,16 @@ import 'package:lasec_slide_flow/pptx_editor/presentation/infrastructure/dashboa
 
 void main() {
   group('DashboardCoreCompatibility', () {
-    test('accepts only the protocol and Core pair covered by integration tests', () {
+    test('accepts only the protocol and Core pair covered by integration tests',
+        () {
       expect(
         DashboardCoreCompatibility.supports(protocol: 2, coreVersion: '0.1.0'),
         isTrue,
       );
     });
 
-    test('rejects unknown Core versions even when the IPC protocol matches', () {
+    test('rejects unknown Core versions even when the IPC protocol matches',
+        () {
       expect(
         DashboardCoreCompatibility.supports(protocol: 2, coreVersion: '0.1.1'),
         isFalse,

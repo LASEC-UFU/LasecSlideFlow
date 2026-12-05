@@ -40,7 +40,10 @@ abstract class IQuizRuntimeRepository {
     required String roundId,
     required int score,
   });
-  Future<void> saveRemoteAnswer(Map<String, dynamic> body);
+  /// Records a student's answer sent over the network and returns what the
+  /// student sees right after answering: `fraction` and `feedback` (list of
+  /// HTML), never the right answer. Null when nothing is graded here.
+  Future<Map<String, dynamic>?> saveRemoteAnswer(Map<String, dynamic> body);
 }
 
 abstract interface class IManualQuizReviewRepository {

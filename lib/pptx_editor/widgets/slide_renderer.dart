@@ -1095,14 +1095,14 @@ class _DashboardPreviewOverlay extends StatelessWidget {
                       : package != null &&
                               LasecSimulSimulationGate.blocksMode(package.mode)
                           ? LasecSimulSimulationGate.message
-                      : package?.mode == 'lasecsimul-core' &&
-                              !dashboardCoreAvailable
-                          ? 'Runtime LasecSimul não encontrado'
-                          : onRun == null
-                              ? 'Abra este slide no player para executar'
-                              : !dashboardRuntimeAvailable
-                                  ? 'WebView2 não disponível; a prévia continua funcionando'
-                                  : 'Provedor local do LasecSimul indisponível',
+                          : package?.mode == 'lasecsimul-core' &&
+                                  !dashboardCoreAvailable
+                              ? 'Runtime LasecSimul não encontrado'
+                              : onRun == null
+                                  ? 'Abra este slide no player para executar'
+                                  : !dashboardRuntimeAvailable
+                                      ? 'WebView2 não disponível; a prévia continua funcionando'
+                                      : 'Provedor local do LasecSimul indisponível',
               style: const TextStyle(color: Colors.white60),
             ),
             trailing: FilledButton.icon(
@@ -1116,6 +1116,16 @@ class _DashboardPreviewOverlay extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Publishes code typed in any Python editor that is still inside its
+/// debounce window. Hosts call this before their window closes (the
+/// PowerPoint viewer is closed when the slide changes), so the last edit is
+/// not lost.
+void flushPendingPythonEdits() {
+  for (final editor in List.of(_PyodideCommandOverlayState._live)) {
+    editor._flushPendingEdit();
   }
 }
 
@@ -1139,6 +1149,7 @@ class _PyodideCommandOverlay extends StatefulWidget {
 }
 
 class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
+  static final Set<_PyodideCommandOverlayState> _live = {};
   static const double _defaultCodeFontSize = 20.0;
   static const double _minCodeFontSize = 12.0;
   static const double _maxCodeFontSize = 36.0;
@@ -1153,6 +1164,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
 
   String _textOutput = '';
   List<String> _plotImages = [];
+
   /// True only while probing the interpreter after a Run click.
   bool _loadingRuntime = false;
 
@@ -1161,6 +1173,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
   bool _running = false;
   bool _hasError = false;
   double _codeFontSize = _defaultCodeFontSize;
+  double _outputFontScale = 1.0;
 
   @override
   void initState() {
@@ -1174,6 +1187,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     _outputFsCtrl = OverlayPortalController();
     _pythonRuntime = python_runtime.createPythonRuntime();
     _codeController.addListener(_onCodeChanged);
+    _live.add(this);
     _textOutput = widget.layout.initialOutput;
     // Opening a deck never starts, probes or loads a Python runtime.
   }
@@ -1188,6 +1202,17 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     _persistDebounce = Timer(const Duration(milliseconds: 500), () {
       callback(activityId, slideId, code);
     });
+  }
+
+  void _flushPendingEdit() {
+    final pending = _persistDebounce;
+    if (pending == null || !pending.isActive) return;
+    pending.cancel();
+    final callback = widget.onCodeChanged;
+    final activityId = widget.activityId;
+    final slideId = widget.slideId;
+    if (callback == null || activityId == null || slideId == null) return;
+    callback(activityId, slideId, _codeController.text);
   }
 
   void _showMessage(String message, {bool error = true}) {
@@ -1216,8 +1241,8 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
       _showMessage('O código excede o limite de 1 MiB.');
       return;
     }
-    final refusal = PythonExecutionPolicy.refusalFor(policy,
-        runtimeId: _pythonRuntime.id);
+    final refusal =
+        PythonExecutionPolicy.refusalFor(policy, runtimeId: _pythonRuntime.id);
     if (refusal != null) {
       _showMessage(refusal);
       return;
@@ -1266,7 +1291,8 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
                   '${const PythonRuntimeLimits().memoryBytes ~/ (1024 * 1024)} MiB · '
                   'sem subprocessos'),
               if (probe.dependencies.isNotEmpty)
-                Text('Dependências: ${probe.dependencies.entries.map((e) => '${e.key} ${e.value}').join(', ')}'),
+                Text(
+                    'Dependências: ${probe.dependencies.entries.map((e) => '${e.key} ${e.value}').join(', ')}'),
             ],
           ),
         ),
@@ -1291,7 +1317,8 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     });
     PythonExecutionResult result;
     try {
-      result = await _pythonRuntime.execute(PythonExecutionRequest.userRequested(
+      result =
+          await _pythonRuntime.execute(PythonExecutionRequest.userRequested(
         code: code,
         timeoutSeconds: policy.timeoutSeconds,
         dependencies: policy.dependencies,
@@ -1313,7 +1340,8 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     final sections = <String>[
       if (result.stdout.isNotEmpty) result.stdout.trimRight(),
       if (result.stdoutTruncated) '[saída truncada no limite]',
-      if (result.stderr.isNotEmpty) '--- stderr ---\n${result.stderr.trimRight()}',
+      if (result.stderr.isNotEmpty)
+        '--- stderr ---\n${result.stderr.trimRight()}',
       if (result.stderrTruncated) '[stderr truncado no limite]',
       if (result.error != null)
         switch (result.status) {
@@ -1331,11 +1359,13 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
 
   @override
   void dispose() {
+    // Leaving the slide must not drop the last edit still being debounced.
+    _flushPendingEdit();
+    _live.remove(this);
+    _codeController.removeListener(_onCodeChanged);
     _codeController.dispose();
     _outputScrollController.dispose();
     _zoomCtrl.dispose();
-    _persistDebounce?.cancel();
-    _codeController.removeListener(_onCodeChanged);
     unawaited(_pythonRuntime.dispose());
     super.dispose();
   }
@@ -1538,32 +1568,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
                   color: headerColor,
                   s: s,
                   actions: [
-                    if (_plotImages.isNotEmpty) ...[
-                      _headerBtn(
-                        icon: Icons.zoom_in_rounded,
-                        tooltip: 'Zoom +',
-                        color: headerColor,
-                        s: s,
-                        onTap: _zoomIn,
-                      ),
-                      SizedBox(width: 2 * s),
-                      _headerBtn(
-                        icon: Icons.zoom_out_rounded,
-                        tooltip: 'Zoom -',
-                        color: headerColor,
-                        s: s,
-                        onTap: _zoomOut,
-                      ),
-                      SizedBox(width: 2 * s),
-                      _headerBtn(
-                        icon: Icons.zoom_out_map_rounded,
-                        tooltip: 'Resetar zoom',
-                        color: headerColor,
-                        s: s,
-                        onTap: _zoomReset,
-                      ),
-                      SizedBox(width: 4 * s),
-                    ],
+                    ..._outputActions(headerColor, s),
                     _headerBtn(
                       icon: Icons.open_in_full_rounded,
                       tooltip: 'Expandir',
@@ -1599,7 +1604,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
                   child: SelectableText(
                     _textOutput,
                     style: TextStyle(
-                      fontSize: 10 * s,
+                      fontSize: 10 * s * _outputFontScale,
                       fontFamily: 'Consolas',
                       fontFamilyFallback: const ['Courier New', 'monospace'],
                       height: 1.4,
@@ -1633,7 +1638,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
         child: SelectableText(
           _textOutput,
           style: TextStyle(
-            fontSize: 10 * s,
+            fontSize: 10 * s * _outputFontScale,
             fontFamily: 'Consolas',
             fontFamilyFallback: const ['Courier New', 'monospace'],
             height: 1.45,
@@ -1766,32 +1771,7 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
                     color: color,
                     s: s,
                     actions: [
-                      if (_plotImages.isNotEmpty) ...[
-                        _headerBtn(
-                          icon: Icons.zoom_in_rounded,
-                          tooltip: 'Zoom +',
-                          color: color,
-                          s: s,
-                          onTap: _zoomIn,
-                        ),
-                        SizedBox(width: 2 * s),
-                        _headerBtn(
-                          icon: Icons.zoom_out_rounded,
-                          tooltip: 'Zoom -',
-                          color: color,
-                          s: s,
-                          onTap: _zoomOut,
-                        ),
-                        SizedBox(width: 2 * s),
-                        _headerBtn(
-                          icon: Icons.zoom_out_map_rounded,
-                          tooltip: 'Reset',
-                          color: color,
-                          s: s,
-                          onTap: _zoomReset,
-                        ),
-                        SizedBox(width: 4 * s),
-                      ],
+                      ..._outputActions(color, s),
                       _headerBtn(
                         icon: Icons.close_fullscreen_rounded,
                         tooltip: 'Fechar',
@@ -1810,6 +1790,61 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
       ),
     );
   }
+
+  /// Output header: the same text tools as the code panel (A-, A+, copy)
+  /// and, when the run produced figures, zoom in, out and reset.
+  List<Widget> _outputActions(Color color, double s) => [
+        _headerTextBtn(
+          label: 'A-',
+          tooltip: 'Diminuir texto da saída',
+          color: color,
+          s: s,
+          onTap: () => _scaleOutputFont(-1),
+        ),
+        SizedBox(width: 2 * s),
+        _headerTextBtn(
+          label: 'A+',
+          tooltip: 'Aumentar texto da saída',
+          color: color,
+          s: s,
+          onTap: () => _scaleOutputFont(1),
+        ),
+        SizedBox(width: 4 * s),
+        _headerBtn(
+          icon: Icons.content_copy_rounded,
+          tooltip: 'Copiar saída',
+          color: color,
+          s: s,
+          onTap: _copyOutput,
+        ),
+        SizedBox(width: 4 * s),
+        if (_plotImages.isNotEmpty) ...[
+          _headerBtn(
+            icon: Icons.zoom_in_rounded,
+            tooltip: 'Zoom + no gráfico',
+            color: color,
+            s: s,
+            onTap: _zoomIn,
+          ),
+          SizedBox(width: 2 * s),
+          _headerBtn(
+            icon: Icons.zoom_out_rounded,
+            tooltip: 'Zoom - no gráfico',
+            color: color,
+            s: s,
+            onTap: _zoomOut,
+          ),
+          SizedBox(width: 2 * s),
+          _headerBtn(
+            icon: Icons.zoom_out_map_rounded,
+            tooltip: 'Resetar zoom',
+            color: color,
+            s: s,
+            onTap: _zoomReset,
+          ),
+          SizedBox(width: 4 * s),
+        ],
+      ];
 
   // ── Shared helpers ────────────────────────────────────────────────────────
 
@@ -1993,6 +2028,28 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
         _minCodeFontSize,
         _maxCodeFontSize,
       );
+    });
+  }
+
+  Future<void> _copyOutput() async {
+    final text = _textOutput.trim();
+    final message = text.isNotEmpty
+        ? 'Saída copiada.'
+        : _plotImages.isNotEmpty
+            ? 'A saída só tem gráfico; não há texto para copiar.'
+            : 'A saída está vazia.';
+    if (text.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: _textOutput));
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  void _scaleOutputFont(int step) {
+    setState(() {
+      _outputFontScale = (_outputFontScale + step * 0.2).clamp(0.6, 3.0);
     });
   }
 

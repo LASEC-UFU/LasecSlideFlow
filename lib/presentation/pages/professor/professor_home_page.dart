@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:html/parser.dart' as html_parser;
@@ -13,8 +17,11 @@ import 'ranking_page.dart';
 import '../../../core/config/quiz_runtime_config.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/quiz_scores_csv.dart';
 import '../../../core/utils/responsive.dart';
+import '../../../pptx_editor/presentation/infrastructure/write_package.dart';
 import '../../../domain/entities/question_entity.dart';
+import '../../../domain/entities/score_entity.dart';
 import '../../../domain/entities/quiz_state_entity.dart';
 import '../../controllers/auth_controller.dart';
 import '../../controllers/professor_controller.dart';
@@ -359,6 +366,11 @@ class _ProfessorAppBar extends StatelessWidget {
             tooltip: 'Ver Ranking',
             onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const RankingPage())),
+          ),
+          IconButton(
+            icon: const Icon(Icons.download_rounded, color: AppTheme.accent),
+            tooltip: 'Exportar notas (CSV)',
+            onPressed: () => exportQuizScores(context, prof),
           ),
           if (context
                   .findAncestorWidgetOfExactType<ProfessorHomePage>()
@@ -1737,7 +1749,7 @@ class _MiniRanking extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '${s.score} pts',
+                  '${s is ScoreEntity ? s.scoreLabel : s.score} pts',
                   style: TextStyle(
                       color: rankColor,
                       fontWeight: FontWeight.w700,
@@ -1749,5 +1761,43 @@ class _MiniRanking extends StatelessWidget {
         }),
       ],
     );
+  }
+}
+
+/// Saves "Nome,Nota,Acertos,Respondidas" for every student of the session.
+Future<void> exportQuizScores(
+    BuildContext context, ProfessorController prof) async {
+  final messenger = ScaffoldMessenger.of(context);
+  if (prof.scores.isEmpty && prof.students.isEmpty) {
+    messenger.showSnackBar(const SnackBar(
+        content: Text('Ainda não há respostas nem alunos para exportar.')));
+    return;
+  }
+  final bytes = Uint8List.fromList(
+      utf8.encode(quizScoresCsv(prof.scores, prof.students)));
+  final now = DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final name = 'notas-quiz-${now.year}-${two(now.month)}-${two(now.day)}-'
+      '${two(now.hour)}${two(now.minute)}.csv';
+  try {
+    if (kIsWeb) {
+      await writePackageFile(name, bytes);
+      messenger
+          .showSnackBar(const SnackBar(content: Text('Notas exportadas.')));
+      return;
+    }
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: 'Exportar notas do Quiz',
+      fileName: name,
+      type: FileType.custom,
+      allowedExtensions: const ['csv'],
+      bytes: bytes,
+    );
+    if (path == null) return;
+    await writePackageFile(path, bytes);
+    messenger.showSnackBar(SnackBar(content: Text('Notas salvas em $path')));
+  } catch (error) {
+    messenger.showSnackBar(
+        SnackBar(content: Text('Não foi possível exportar as notas: $error')));
   }
 }

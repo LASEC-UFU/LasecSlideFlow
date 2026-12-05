@@ -29,6 +29,7 @@ Uint8List makePackage({
   bool omitDeclaredFile = false,
   bool duplicateDeclaredFile = false,
   bool absoluteDeclaredPath = false,
+
   /// A web package (`offline-interactive`) without LasecSimul simulation.
   bool offline = false,
 }) {
@@ -62,25 +63,26 @@ Uint8List makePackage({
             : offline
                 ? 'offline-interactive'
                 : 'lasecsimul-core',
-    if (!offline) 'simulation': {
-      'provider': 'lasecsimul-core',
-      'minimumProtocolVersion': 2,
-      if (coreModelSchemaVersion != null)
-        'coreModelSchemaVersion': coreModelSchemaVersion,
-      'modelPath': 'simulation/model.lsproj',
-      'modelSha256': inconsistentModelHash
-          ? List.filled(64, 'f').join()
-          : includeModel
-              ? digest('simulation/model.lsproj')
-              : List.filled(64, '0').join(),
-      'coreModelPath': 'simulation/core-model.json',
-      'coreModelSha256': inconsistentCoreModelHash
-          ? List.filled(64, 'f').join()
-          : includeModel
-              ? digest('simulation/core-model.json')
-              : List.filled(64, '0').join(),
-      'sessionPolicy': 'isolated',
-    },
+    if (!offline)
+      'simulation': {
+        'provider': 'lasecsimul-core',
+        'minimumProtocolVersion': 2,
+        if (coreModelSchemaVersion != null)
+          'coreModelSchemaVersion': coreModelSchemaVersion,
+        'modelPath': 'simulation/model.lsproj',
+        'modelSha256': inconsistentModelHash
+            ? List.filled(64, 'f').join()
+            : includeModel
+                ? digest('simulation/model.lsproj')
+                : List.filled(64, '0').join(),
+        'coreModelPath': 'simulation/core-model.json',
+        'coreModelSha256': inconsistentCoreModelHash
+            ? List.filled(64, 'f').join()
+            : includeModel
+                ? digest('simulation/core-model.json')
+                : List.filled(64, '0').join(),
+        'sessionPolicy': 'isolated',
+      },
     'files': [
       for (final path in content.keys)
         {
