@@ -43,5 +43,7 @@ namespace LasecSlideFlow.PowerPointAddin
         [DispId(5)] void OnInsert([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(6)] void OnInsertPython([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(7)] void OnInsertWeb([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(8)] void OnImportPaste([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(9)] [return: MarshalAs(UnmanagedType.IDispatch)] object LoadImage([MarshalAs(UnmanagedType.BStr)] string imageId);
     }
 }

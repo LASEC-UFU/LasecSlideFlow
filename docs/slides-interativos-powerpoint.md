@@ -39,7 +39,9 @@ slide.
     `h` e `ok`; os outros campos são ignorados). Aceita uma questão, uma
     lista `[...]` ou `{"questions": [...]}`, nos tipos `multichoice` e
     `truefalse`. O diálogo tem **Inserir modelo** e mostra o erro antes de
-    criar.
+    criar. Na faixa de opções, **LasecFlow → Importar questões** tem as duas
+    formas: **Arquivo XML do Moodle…** e **Colar XML ou JSON…** (as mesmas
+    regras; já traz o texto da área de transferência e cria o slide de Quiz).
   - Python: editor de código, **Executar** e saída.
   - Projeto web e Flutter: a tela rodando.
 - **Apresentação**: a mesma Activity, agora na janela de apresentação, em
