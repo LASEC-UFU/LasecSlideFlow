@@ -35,11 +35,11 @@ namespace LasecSlideFlow.PowerPointAddin
         public void OnBeginShutdown(ref Array custom) { }
 
         public string GetCustomUI(string ribbonId) => @"
-<customUI xmlns=""http://schemas.microsoft.com/office/2009/07/customui"" onLoad=""OnRibbonLoad"">
+<customUI xmlns=""http://schemas.microsoft.com/office/2009/07/customui"" onLoad=""OnRibbonLoad"" loadImage=""LoadImage"">
   <ribbon>
     <tabs>
       <tab id=""LasecSlideFlow.QuizTab"" label=""LasecFlow"" insertAfterMso=""TabDeveloper"">
-        <group id=""LasecSlideFlow.QuizGroup"" label=""LasecSlideFlow""><button id=""LasecSlideFlow.Insert"" label=""Inserir Quiz"" size=""large"" imageMso=""NewSlide"" onAction=""OnInsert""/><button id=""LasecSlideFlow.Configure"" label=""Configurar Quiz"" size=""large"" imageMso=""QuestionMark"" onAction=""OnConfigure"" screentip=""Quiz no arquivo PPTX"" supertip=""Configure questões, alternativas, gabarito e opções locais neste slide.""/><button id=""LasecSlideFlow.Import"" label=""Importar questões"" size=""large"" imageMso=""FileOpen"" onAction=""OnImport""/><button id=""LasecSlideFlow.Moodle"" label=""Abrir Moodle"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnMoodle""/></group>
+        <group id=""LasecSlideFlow.QuizGroup"" label=""LasecSlideFlow""><button id=""LasecSlideFlow.Insert"" label=""Inserir Quiz"" size=""large"" image=""quizInsert"" onAction=""OnInsert"" screentip=""Slide de Quiz"" supertip=""Insere um slide de Quiz; os alunos respondem pelo QR code.""/><button id=""LasecSlideFlow.Configure"" label=""Configurar Quiz"" size=""large"" image=""quizConfigure"" onAction=""OnConfigure"" screentip=""Quiz no arquivo PPTX"" supertip=""Configure questões, alternativas, gabarito e opções locais neste slide.""/><menu id=""LasecSlideFlow.ImportMenu"" label=""Importar questões"" size=""large"" imageMso=""FileOpen"" screentip=""Importar questões"" supertip=""De um arquivo XML exportado do Moodle, ou colando o XML ou o JSON da questão.""><button id=""LasecSlideFlow.Import"" label=""Arquivo XML do Moodle…"" imageMso=""FileOpen"" onAction=""OnImport""/><button id=""LasecSlideFlow.ImportPaste"" label=""Colar XML ou JSON…"" image=""quizPaste"" onAction=""OnImportPaste""/></menu><button id=""LasecSlideFlow.Moodle"" label=""Abrir Moodle"" size=""large"" imageMso=""HyperlinkInsert"" onAction=""OnMoodle""/></group>
         <group id=""LasecSlideFlow.InteractiveGroup"" label=""Slides interativos""><button id=""LasecSlideFlow.InsertPython"" label=""Inserir Python"" size=""large"" imageMso=""MacroPlay"" onAction=""OnInsertPython"" screentip=""Slide com Python interativo"" supertip=""Insere um slide com editor de código e resultado. Selecione o slide para editar e executar; o Python instalado roda fora do PowerPoint e pede confirmação a cada execução.""/><button id=""LasecSlideFlow.InsertWeb"" label=""Inserir projeto web"" size=""large"" imageMso=""WebPagePreview"" onAction=""OnInsertWeb"" screentip=""Slide com projeto HTML ou Flutter Web (WASM)"" supertip=""Insere um slide com um projeto HTML/JS/CSS ou Flutter Web (WASM): escolha o index.html do projeto (no Flutter, o de build/web), um .zip ou um .lazecdashboard. O projeto vai para dentro do PPTX e roda offline, em sandbox.""/></group>
       </tab>
     </tabs>
@@ -101,6 +101,10 @@ namespace LasecSlideFlow.PowerPointAddin
             }
         }
         public void OnImport(object control) { if (_application == null) return; using (var form = new QuizEditorForm(_application)) form.OpenImport(); _host?.Show(); }
+
+        public void OnImportPaste(object control) { if (_application == null) return; using (var form = new QuizEditorForm(_application)) form.OpenPaste(); _host?.Show(); }
+
+        public object LoadImage(string imageId) => RibbonIcons.Load(imageId);
 
         public void OnMoodle(object control) { if (EnsureQuizSlide()) _host?.RequestMoodle(); }
 
