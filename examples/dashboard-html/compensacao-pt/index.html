@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compensação de temperatura e pressão</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<div id="stage">
+
+<!-- ===================== ETAPA 1 ===================== -->
+<div class="page" id="page1">
+  <nav class="steps"><button type="button" class="step on" data-page="1">1</button><button type="button" class="step" data-page="2">2</button></nav>
+
+  <!-- Ilustração: tubulação, placa de orifício e transmissor -->
+  <div class="art">
+    <svg viewBox="0 0 520 720" aria-hidden="true">
+      <defs>
+        <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#e9eef4"/><stop offset=".45" stop-color="#9aa6b4"/>
+          <stop offset=".55" stop-color="#c8d0da"/><stop offset="1" stop-color="#5d6a79"/>
+        </linearGradient>
+        <linearGradient id="steelV" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#6d7987"/><stop offset=".4" stop-color="#e3e8ee"/><stop offset="1" stop-color="#7d8998"/>
+        </linearGradient>
+        <linearGradient id="blueCase" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#3f6fb0"/><stop offset="1" stop-color="#173a73"/>
+        </linearGradient>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#cfe0f5"/><stop offset="1" stop-color="#8fb0d8"/>
+        </linearGradient>
+        <pattern id="gridA" width="24" height="24" patternUnits="userSpaceOnUse">
+          <path d="M24 0H0V24" fill="none" stroke="#2f6bff" stroke-opacity=".12"/>
+        </pattern>
+      </defs>
+      <rect width="520" height="720" fill="url(#sky)"/>
+      <rect width="520" height="720" fill="url(#gridA)"/>
+      <!-- refinaria ao fundo -->
+      <g fill="#6f8db5" opacity=".55">
+        <rect x="30" y="120" width="26" height="330"/><rect x="24" y="150" width="38" height="8"/><rect x="24" y="230" width="38" height="8"/>
+        <rect x="90" y="190" width="20" height="260"/><rect x="84" y="220" width="32" height="7"/>
+        <rect x="400" y="160" width="24" height="290"/><rect x="394" y="200" width="36" height="7"/><rect x="394" y="280" width="36" height="7"/>
+        <rect x="460" y="230" width="18" height="220"/>
+      </g>
+      <!-- linhas de impulso -->
+      <g fill="none" stroke="url(#steelV)" stroke-width="9" stroke-linecap="round">
+        <path d="M232 470V330H262"/><path d="M300 470V350H330V330"/>
+      </g>
+      <!-- tubulação -->
+      <rect x="-10" y="470" width="540" height="150" fill="url(#steel)"/>
+      <!-- flanges -->
+      <g>
+        <rect x="200" y="440" width="42" height="210" rx="6" fill="url(#steelV)" stroke="#4b5866"/>
+        <rect x="290" y="440" width="42" height="210" rx="6" fill="url(#steelV)" stroke="#4b5866"/>
+        <g fill="#3d4753">
+          <circle cx="221" cy="455" r="6"/><circle cx="221" cy="635" r="6"/>
+          <circle cx="311" cy="455" r="6"/><circle cx="311" cy="635" r="6"/>
+        </g>
+        <rect x="190" y="452" width="152" height="6" fill="#59636f"/>
+        <rect x="190" y="632" width="152" height="6" fill="#59636f"/>
+        <!-- placa de orifício entre os flanges -->
+        <rect x="244" y="430" width="44" height="225" fill="#b8c2cd" stroke="#4b5866"/>
+        <rect x="258" y="300" width="16" height="135" rx="3" fill="url(#steelV)" stroke="#4b5866"/>
+      </g>
+      <!-- manifold e transmissor -->
+      <rect x="240" y="300" width="100" height="40" rx="6" fill="url(#steelV)" stroke="#4b5866"/>
+      <circle cx="232" cy="320" r="10" fill="#c62828"/><circle cx="348" cy="320" r="10" fill="#1e5bb8"/>
+      <rect x="262" y="240" width="56" height="60" rx="6" fill="url(#steelV)" stroke="#4b5866"/>
+      <circle cx="290" cy="170" r="78" fill="url(#blueCase)" stroke="#102a55" stroke-width="4"/>
+      <circle cx="290" cy="170" r="62" fill="#0f2246"/>
+    </svg>
+    <!-- display do transmissor -->
+    <div class="lcd"><span class="lcd-tag">PT</span><span class="lcd-val" id="lcd">26,76</span><span class="lcd-unit">kgf/cm² g</span></div>
+    <!-- placa de identificação -->
+    <div class="plate">
+      <h5>PLACA DE ORIFÍCIO</h5>
+      <dl>
+        <dt>TAG:</dt><dd>FE/FT-101</dd>
+        <dt>LINHA:</dt><dd>10"-150#</dd>
+        <dt>PLACA:</dt><dd>Ø 62,5 mm</dd>
+        <dt>BETA:</dt><dd>0,625</dd>
+        <dt>MATERIAL:</dt><dd>AISI 316L</dd>
+        <dt>NORMA:</dt><dd>ISO 5167-2</dd>
+      </dl>
+    </div>
+    <label class="slider art-slider">Sinal do transmissor de pressão s<sub>P</sub> <output class="sp-out">89 %</output>
+      <input class="sp" type="range" min="0" max="100" step="0.5" value="89"></label>
+  </div>
+
+  <div class="col1">
+    <section class="card project">
+      <h3>Dados do Projeto:</h3>
+      <table>
+        <tr><td>Vazão de Vapor:</td><td><input id="qp" type="number" step="any" value="400"> ton/h</td></tr>
+        <tr><td>Temperatura:</td><td><input id="tp" type="number" step="any" value="320"> °C</td></tr>
+        <tr><td>Pressão:</td><td><input id="pp" type="number" step="any" value="25"> kgf/cm²</td></tr>
+      </table>
+    </section>
+
+    <section class="card gaseq">
+      <h3 class="center-t">EQUAÇÃO PARA GASES:</h3>
+      <div class="eq big center">
+        <i>Q</i><sub>c</sub> = <i>Q</i> ·
+        <span class="sqrt"><span class="rad">√</span><span class="radicand">
+          <span class="frac"><span><i>P</i></span><span><i>T</i></span></span> ·
+          <span class="frac"><span><i>K</i></span><span><i>A</i> · <i>P</i> + <i>B</i> · <i>T</i> + <i>C</i></span></span>
+        </span></span>
+      </div>
+    </section>
+
+    <section class="card defs">
+      <dl class="sym">
+        <dt>Q<sub>c</sub></dt><dd>Vazão compensada</dd>
+        <dt>Q</dt><dd>Vazão lida (não compensada)</dd>
+        <dt>P</dt><dd>Pressão absoluta, em UE</dd>
+        <dt>T</dt><dd>Temperatura absoluta, em UE</dd>
+        <dt>A, B, C</dt><dd>Coeficientes para correção do fator de compressibilidade (Z)</dd>
+      </dl>
+      <div class="kbox">
+        <p>Para gases ideais: <b>A</b> = 0, <b>B</b> = 0, <b>C</b> = 1</p>
+        <p class="abc">A <input id="za" type="number" step="any" value="0">
+          B <input id="zb" type="number" step="any" value="0">
+          C <input id="zc" type="number" step="any" value="1"></p>
+        <p>K = constante que define as condições de projeto do elemento primário, calculada por (absolutos):</p>
+        <p class="eq mid center"><i>K</i> =
+          <span class="frac"><span><i>T</i><sub>p</sub></span><span><i>P</i><sub>p</sub></span></span>
+          · (<i>A</i>·<i>P</i><sub>p</sub> + <i>B</i>·<i>T</i><sub>p</sub> + <i>C</i>) =
+          <span class="boxed" id="k-val">22,78</span></p>
+        <p class="small center">T<sub>p</sub> = <span id="tpa">593,15</span> K · P<sub>p</sub> = <span id="ppa">26,033</span> kgf/cm² a</p>
+      </div>
+    </section>
+
+    <section class="card pabs">
+      <h2 class="title">CÁLCULO DA PRESSÃO ABSOLUTA (P)</h2>
+      <div class="pabs-body">
+        <div class="pabs-text">
+          <p class="text">Os sinais dos transmissores chegam em porcentagem; o bloco os converte para unidades absolutas:</p>
+          <div class="row">
+            <span class="eq big"><i>P</i> = <i>P</i><sub>0</sub> +
+              <span class="frac"><span>(<i>α</i><sub>P</sub> · <i>s</i><sub>P</sub>)</span><span>100</span></span></span>
+            <span class="note">No LC700 (sinal de 0 a 10000) dividir por 10000</span>
+          </div>
+          <p class="text">onde <i>P</i><sub>0</sub> é o valor correspondente a 0% do transmissor em pressão absoluta:
+            <i>P</i><sub>0</sub> = <span class="pmin-v">0</span> + <span class="pb-v">1,033</span> = <b class="p0-v">1,033</b></p>
+          <p class="row"><span class="text"><b>Neste caso temos</b> →</span>
+            <span class="eq mid"><i>P</i> = <span class="p0-v">1,033</span> +
+              <span class="frac"><span class="ap-v">30</span><span>100</span></span> · <i>s</i><sub>P</sub>
+              = <span class="p0-v">1,033</span> + <span class="kp-v">0,3</span> · <i>s</i><sub>P</sub></span></p>
+          <p class="text now">Agora: s<sub>P</sub> = <b class="sp-v">89</b> % → P = <b class="p-v">27,73</b> kgf/cm² a</p>
+        </div>
+        <div class="minichart">
+          <h4>PRESSÃO ABSOLUTA (P)</h4>
+          <canvas id="chart-p" width="420" height="300" aria-label="Pressão absoluta em função do sinal"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section class="card tip">
+      <svg viewBox="0 0 40 40" class="bulb" aria-hidden="true"><g fill="none" stroke="#1d3d8f" stroke-width="2.2" stroke-linecap="round"><path d="M20 9a9 9 0 0 0-5 16.5c1.2.9 1.8 2 1.8 3.3V31h6.4v-2.2c0-1.3.6-2.4 1.8-3.3A9 9 0 0 0 20 9z"/><path d="M16.8 34.5h6.4M20 2v3M7 7l2 2M33 7l-2 2M3 20h3M34 20h3"/></g></svg>
+      <p>Esta etapa determina a <b>PRESSÃO ABSOLUTA (P)</b> a partir da leitura do transmissor, convertendo o sinal
+        percentual para unidades absolutas.</p>
+    </section>
+  </div>
+</div>
+
+<!-- ===================== ETAPA 2 ===================== -->
+<div class="page" id="page2" hidden>
+  <nav class="steps"><button type="button" class="step" data-page="1">1</button><button type="button" class="step on" data-page="2">2</button></nav>
+
+  <div class="col2">
+    <section class="card temp">
+      <h2 class="title">CÁLCULO DA TEMPERATURA ABSOLUTA (T)</h2>
+      <div class="row">
+        <span class="eq big"><i>T</i> = <i>T</i><sub>0</sub> +
+          <span class="frac"><span>(<i>α</i><sub>T</sub> · <i>s</i><sub>T</sub>)</span><span>100</span></span></span>
+        <span class="note">No LC700 (sinal de 0 a 10000) dividir por 10000</span>
+      </div>
+      <p class="text">onde <i>T</i><sub>0</sub> é o valor de 0% do transmissor (<span class="tmin-v">0</span> °C) em temperatura absoluta:</p>
+      <p class="eq small"><i>T</i><sub>0</sub> = <span class="tmin-v">0</span> + 273,15 = <b class="t0-v">273,15</b> K</p>
+      <p class="row"><span class="text"><b>Neste caso temos</b> →</span>
+        <span class="eq mid"><i>T</i> = <span class="t0-v">273,15</span> +
+          <span class="frac"><span class="at-v">400</span><span>100</span></span> · <i>s</i><sub>T</sub>
+          = <span class="t0-v">273,15</span> + <span class="kt-v">4</span> · <i>s</i><sub>T</sub></span></p>
+      <p class="text now">Agora: s<sub>T</sub> = <b class="st-v">80</b> % → T = <b class="t-v">593,15</b> K (<span class="tc-v">320,0</span> °C)</p>
+    </section>
+
+    <section class="card chart">
+      <h4>TEMPERATURA ABSOLUTA (T)</h4>
+      <canvas id="chart-t" width="740" height="330" aria-label="Temperatura absoluta em função do sinal"></canvas>
+    </section>
+
+    <section class="card gas">
+      <h2 class="title">SUBSTITUINDO NA EQUAÇÃO DOS GASES:</h2>
+      <div class="eq big center">
+        <i>Q</i><sub>c</sub> = <i>Q</i> ·
+        <span class="sqrt"><span class="rad">√</span><span class="radicand">
+          <span class="frac"><span><i>P</i></span><span><i>T</i></span></span> ·
+          <span class="frac"><span><i>K</i></span><span><i>A</i>·<i>P</i> + <i>B</i>·<i>T</i> + <i>C</i></span></span>
+        </span></span>
+        = <i>Q</i> ·
+        <span class="sqrt"><span class="rad">√</span><span class="radicand">
+          <span class="frac"><span><span class="p0-v">1,033</span> + <span class="kp-v">0,3</span> · <i>s</i><sub>P</sub></span><span><span class="t0-v">273,15</span> + <span class="kt-v">4</span> · <i>s</i><sub>T</sub></span></span> ·
+          <span class="frac"><span class="k-v">22,78</span><span><i>A</i>·<i>P</i> + <i>B</i>·<i>T</i> + <i>C</i></span></span>
+        </span></span>
+      </div>
+      <h3 class="sub">A COMPENSAÇÃO SERÁ FEITA PELA SEGUINTE EQUAÇÃO:</h3>
+      <div class="eq big center">
+        <i>Q</i><sub>c</sub> = <i>Q</i> ·
+        <span class="sqrt"><span class="rad">√</span><span class="radicand">
+          <span class="frac"><span><span id="a-eq">23,53</span> + <span id="b-eq">0,0683</span> · <i>s</i><sub>P</sub></span><span><span class="t0-v">273,15</span> + <span class="kt-v">4</span> · <i>s</i><sub>T</sub></span></span><span id="zterm"></span>
+        </span></span>
+      </div>
+    </section>
+
+    <section class="card legend">
+      <h4 class="pill">LEGENDA</h4>
+      <dl class="sym tight">
+        <dt>Q<sub>c</sub></dt><dd>Vazão compensada</dd>
+        <dt>Q</dt><dd>Vazão lida</dd>
+        <dt>P</dt><dd>Pressão absoluta</dd>
+        <dt>T</dt><dd>Temperatura absoluta</dd>
+        <dt>P<sub>0</sub></dt><dd>0% do Tx P (absoluto)</dd>
+        <dt>T<sub>0</sub></dt><dd>0% do Tx T (K)</dd>
+        <dt>α<sub>P</sub></dt><dd>Faixa do Tx de pressão</dd>
+        <dt>α<sub>T</sub></dt><dd>Faixa do Tx de temperatura</dd>
+        <dt>s<sub>P</sub>, s<sub>T</sub></dt><dd>Sinais dos Tx (%)</dd>
+        <dt>K</dt><dd>Constante de projeto</dd>
+      </dl>
+    </section>
+
+    <section class="card data">
+      <h4 class="pill">DADOS UTILIZADOS</h4>
+      <table>
+        <tr><td>Vazão lida (Q)</td><td><input id="q" type="number" step="any" value="400"> ton/h</td></tr>
+        <tr><td>Pressão atmosférica (P<sub>b</sub>)</td><td><input id="pb" type="number" step="any" value="1.033"> kgf/cm²</td></tr>
+        <tr><td>0% do Tx de pressão</td><td><input id="pmin" type="number" step="any" value="0"> kgf/cm² g</td></tr>
+        <tr><td>α<sub>P</sub> (faixa do Tx P)</td><td><input id="ap" type="number" step="any" value="30"> kgf/cm²</td></tr>
+        <tr><td>0% do Tx de temperatura</td><td><input id="tmin" type="number" step="any" value="0"> °C</td></tr>
+        <tr><td>α<sub>T</sub> (faixa do Tx T)</td><td><input id="at" type="number" step="any" value="400"> °C</td></tr>
+        <tr class="ro"><td>Pressão (P)</td><td><span class="p-v">27,73</span> kgf/cm² a</td></tr>
+        <tr class="ro"><td>Temperatura (T)</td><td><span class="t-v">593,15</span> K</td></tr>
+        <tr class="ro"><td>K (projeto)</td><td><span class="k-v">22,78</span></td></tr>
+      </table>
+    </section>
+
+    <section class="card result">
+      <h4 class="pill">RESULTADO FINAL</h4>
+      <p class="label">FATOR DE COMPENSAÇÃO</p>
+      <p class="factor" id="fator">1,033</p>
+      <hr>
+      <p class="explain" id="explica">A vazão compensada é<br>1,033 vezes a vazão lida.</p>
+      <p class="final">Q<sub>c</sub> = Q × <span id="fator2">1,033</span></p>
+      <p class="qc" id="qc">400,0 × 1,033 = 413,3 ton/h</p>
+    </section>
+
+    <section class="card tip">
+      <svg viewBox="0 0 40 40" class="bulb" aria-hidden="true"><g fill="none" stroke="#1d3d8f" stroke-width="2.2" stroke-linecap="round"><path d="M20 9a9 9 0 0 0-5 16.5c1.2.9 1.8 2 1.8 3.3V31h6.4v-2.2c0-1.3.6-2.4 1.8-3.3A9 9 0 0 0 20 9z"/><path d="M16.8 34.5h6.4M20 2v3M7 7l2 2M33 7l-2 2M3 20h3M34 20h3"/></g></svg>
+      <p>Esta etapa calcula a <b>TEMPERATURA ABSOLUTA (T)</b> e aplica as correções de temperatura e pressão para
+        obter a <b>VAZÃO COMPENSADA (Q<sub>c</sub>)</b>.</p>
+    </section>
+  </div>
+
+  <!-- Coluna dos transmissores -->
+  <aside class="side">
+    <div class="instr">
+      <svg viewBox="0 0 100 100" class="icon" aria-hidden="true">
+        <circle cx="50" cy="50" r="44" class="ring"/>
+        <path d="M22 62A30 30 0 1 1 78 62" class="dial"/>
+        <g id="needle"><line x1="50" y1="54" x2="50" y2="26" class="needle"/></g>
+        <circle cx="50" cy="54" r="5" class="hub"/>
+      </svg>
+      <div class="ctl">
+        <h5>PRESSÃO</h5>
+        <label class="slider">s<sub>P</sub> <output class="sp-out">89 %</output>
+          <input class="sp" type="range" min="0" max="100" step="0.5" value="89"></label>
+        <p class="read"><span class="p-v">27,73</span> kgf/cm² a</p>
+      </div>
+    </div>
+    <div class="instr">
+      <svg viewBox="0 0 100 100" class="icon" aria-hidden="true">
+        <circle cx="50" cy="50" r="44" class="ring"/>
+        <rect x="43" y="16" width="14" height="54" rx="7" class="tube"/>
+        <rect id="mercury" x="46.5" y="40" width="7" height="32" rx="3.5" class="fill"/>
+        <circle cx="50" cy="74" r="10" class="bulbfill"/>
+      </svg>
+      <div class="ctl">
+        <h5>TEMPERATURA</h5>
+        <label class="slider">s<sub>T</sub> <output class="st-out">80 %</output>
+          <input class="st" type="range" min="0" max="100" step="0.5" value="80"></label>
+        <p class="read"><span class="t-v">593,15</span> K · <span class="tc-v">320,0</span> °C</p>
+      </div>
+    </div>
+    <div class="instr">
+      <svg viewBox="0 0 100 100" class="icon" aria-hidden="true">
+        <circle cx="50" cy="50" r="44" class="ring"/>
+        <path d="M50 18C42 32 34 42 34 56a16 16 0 0 0 32 0c0-14-8-24-16-38z" class="drop"/>
+      </svg>
+      <div class="ctl">
+        <h5>VAZÃO</h5>
+        <p class="read">Lida: <span id="q-read">400,0</span> ton/h</p>
+        <p class="read">Compensada: <b id="qc-read">413,3</b> ton/h</p>
+        <p class="read dim" id="z-read">Z = 1,000 (projeto 1,000)</p>
+      </div>
+    </div>
+    <div class="screen">
+      <svg viewBox="0 0 300 170" aria-hidden="true">
+        <rect x="4" y="4" width="292" height="162" rx="10" class="frame"/>
+        <text x="16" y="26" class="screen-t">Fator × sinal de temperatura</text>
+        <line x1="20" y1="148" x2="284" y2="148" class="axis"/>
+        <polyline id="spark" class="spark" points=""/>
+        <circle id="spark-dot" r="5.5" class="spark-dot" cx="0" cy="0"/>
+        <text x="20" y="162" class="screen-s">0%</text><text x="262" y="162" class="screen-s">100%</text>
+      </svg>
+    </div>
+  </aside>
+</div>
+
+</div>
+</body>
+</html>
