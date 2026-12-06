@@ -2,6 +2,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <string>
+
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -16,6 +18,22 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+  // WebView2 keeps its data next to the executable by default. Installed
+  // under Program Files that folder is read-only for normal users (PowerPoint
+  // starts this viewer as one), so web slides could not start and stayed
+  // black. Use the user's profile instead, unless already configured.
+  if (::GetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", nullptr, 0) == 0) {
+    wchar_t local[MAX_PATH];
+    DWORD length = ::GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) {
+      std::wstring folder = std::wstring(local) + L"\\LasecSlideFlow";
+      ::CreateDirectoryW(folder.c_str(), nullptr);
+      folder += L"\\WebView2";
+      ::CreateDirectoryW(folder.c_str(), nullptr);
+      ::SetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", folder.c_str());
+    }
+  }
 
   flutter::DartProject project(L"data");
 
