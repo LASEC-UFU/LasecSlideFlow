@@ -5,23 +5,25 @@ import 'dart:convert';
 
 import '../domain/presentation_session.dart';
 import '../domain/dashboard_runtime_bridge.dart';
+import 'presentation_peer_channel.dart';
 
 /// Mirrors [PresentationSession] between the presenter and public windows.
-/// Both engines use the same named bidirectional native channel.
+/// Both engines use the same named bidirectional native channel
+/// (desktop_multi_window on desktop, the MainActivity relay on Android).
 class PresentationWindowBridge {
   PresentationWindowBridge(this.session,
       {this.channelName = 'lasec.slideflow.presentation',
       this.onClose,
       this.onCloseAfterReply,
       this.onDashboardCommand})
-      : _channel = WindowMethodChannel(channelName);
+      : _channel = PresentationPeerChannel(channelName);
 
   final PresentationSession session;
   final String channelName;
   final Future<void> Function()? onClose;
   final Future<void> Function()? onCloseAfterReply;
   final DashboardPresentationCommandHandler? onDashboardCommand;
-  final WindowMethodChannel _channel;
+  final PresentationPeerChannel _channel;
 
   Future<void> attach() async {
     await _channel.setMethodCallHandler(_handle);

@@ -9,7 +9,35 @@ import 'core/bootstrap/default_app_factory.dart';
 import 'core/bootstrap/embedded_quiz_host.dart';
 import 'core/bootstrap/embedded_dashboard_host.dart';
 import 'core/bootstrap/embedded_python_host.dart';
+import 'pptx_editor/presentation/ui/android_public_presentation_app.dart';
 import 'pptx_editor/presentation/ui/public_presentation_app.dart';
+
+/// Entry point of the audience engine that MainActivity runs on an external
+/// Android display (Presentation API). Not used on other platforms.
+@pragma('vm:entry-point')
+Future<void> publicPresentationMain(List<String> arguments) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  var path = '';
+  var quizServerUrl = '';
+  try {
+    final decoded = jsonDecode(arguments.isEmpty ? '{}' : arguments.first);
+    if (decoded is Map) {
+      if (decoded['presentationPath'] is String) {
+        path = decoded['presentationPath'] as String;
+      }
+      if (decoded['quizServerUrl'] is String) {
+        quizServerUrl = decoded['quizServerUrl'] as String;
+      }
+    }
+  } catch (_) {
+    // An empty path shows the error screen below.
+  }
+  runApp(AndroidPublicPresentationApp(
+    presentationPath: path,
+    quizServerUrl: quizServerUrl,
+  ));
+}
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();

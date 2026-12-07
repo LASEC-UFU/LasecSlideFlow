@@ -7,9 +7,9 @@ import 'package:lasec_slide_flow/presentation/pages/professor/pptx_player_page.d
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  test('Android runs the player edition as the presenter host', () {
+  test('Android tablets run the full editor as the presenter host', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    expect(AppEdition.isPlayer, isTrue);
+    expect(AppEdition.isPlayer, isFalse);
     expect(AppEdition.isLocalHost, isTrue);
   });
 

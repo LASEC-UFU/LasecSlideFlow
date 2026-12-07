@@ -9,13 +9,22 @@ Future<({Map<String, List<String>> cloud, Map<String, List<String>> system})>
     discoverFonts() async {
   final cloudIndex = <String, List<String>>{};
   final systemIndex = <String, List<String>>{};
-  if (!Platform.isWindows) return (cloud: cloudIndex, system: systemIndex);
   var index = cloudIndex;
 
   void add(String family, String path) {
     final list = index.putIfAbsent(family.toLowerCase(), () => []);
     if (!list.contains(path)) list.add(path);
   }
+
+  if (Platform.isAndroid) {
+    // Fontes do sistema Android (Roboto, Noto e as do fabricante).
+    index = systemIndex;
+    for (final d in const ['/system/fonts', '/product/fonts']) {
+      _indexDirectory(Directory(d), add);
+    }
+    return (cloud: cloudIndex, system: systemIndex);
+  }
+  if (!Platform.isWindows) return (cloud: cloudIndex, system: systemIndex);
 
   // Fontes de nuvem do Office: uma pasta por família.
   final local = Platform.environment['LOCALAPPDATA'];
@@ -39,8 +48,15 @@ Future<({Map<String, List<String>> cloud, Map<String, List<String>> system})>
   ];
   for (final (d, target) in dirs) {
     index = target;
-    final dir = Directory(d);
-    if (!dir.existsSync()) continue;
+    _indexDirectory(Directory(d), add);
+  }
+  return (cloud: cloudIndex, system: systemIndex);
+}
+
+void _indexDirectory(
+    Directory dir, void Function(String family, String path) add) {
+  try {
+    if (!dir.existsSync()) return;
     for (final f in dir.listSync().whereType<File>()) {
       if (!_isFont(f.path)) continue;
       // Coleções (.ttc) têm várias faces (ex.: Cambria + Cambria Math).
@@ -51,8 +67,9 @@ Future<({Map<String, List<String>> cloud, Map<String, List<String>> system})>
         add(family, faces.length > 1 ? '${f.path}#$i' : f.path);
       }
     }
+  } catch (_) {
+    // Pastas sem permissão de leitura são ignoradas.
   }
-  return (cloud: cloudIndex, system: systemIndex);
 }
 
 bool _isFont(String path) {

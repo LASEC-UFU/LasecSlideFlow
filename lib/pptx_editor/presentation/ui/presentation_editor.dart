@@ -44,6 +44,8 @@ import '../infrastructure/dashboard_core_provider_stub.dart'
     if (dart.library.io) '../infrastructure/dashboard_core_provider.dart';
 import 'dashboard_runtime_view.dart';
 import '../infrastructure/presentation_window_bridge.dart';
+import '../infrastructure/android_presentation_displays.dart';
+import '../infrastructure/presentation_payload_file.dart';
 import '../infrastructure/public_display_placement.dart';
 import '../domain/presentation_session.dart';
 import '../../../presentation/controllers/auth_controller.dart';
@@ -1271,7 +1273,34 @@ class _PresentationEditorState extends State<PresentationEditor> {
     }, onDashboardCommand: dashboardCommands.dispatch);
     await bridge.attach();
     var publicOpened = false;
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+    String? androidPayload;
+    if (_isAndroidHost) {
+      try {
+        final displays = await AndroidPresentationDisplays.list();
+        if (displays.isNotEmpty) {
+          final display = displays
+                  .where((d) => d.id == _preferredAudienceDisplayId)
+                  .firstOrNull ??
+              displays.first;
+          androidPayload = await writePresentationPayload(
+              PresentationPackage().encode(bus.document));
+          await AndroidPresentationDisplays.open(
+            displayId: display.id,
+            arguments: {
+              'presentationPath': androidPayload,
+              'quizServerUrl': quizServerUrl,
+            },
+          );
+          publicOpened = true;
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Não foi possível abrir a tela externa: $error'),
+          ));
+        }
+      }
+    } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
       try {
         final displays = await screenRetriever.getAllDisplays();
         if (displays.length > 1) {
@@ -1307,12 +1336,17 @@ class _PresentationEditorState extends State<PresentationEditor> {
       }
     }
     if (!mounted) {
+      await bridge.closePeer();
       await bridge.detach();
+      if (androidPayload != null) await _closeAndroidAudience(androidPayload);
       session.dispose();
       return;
     }
     bool? initialFullScreen;
-    if (publicOpened) {
+    // The desktop window follows the presenter role; a tablet stays as is.
+    final windowFollowsRole =
+        publicOpened && !kIsWeb && defaultTargetPlatform != TargetPlatform.android;
+    if (windowFollowsRole) {
       try {
         initialFullScreen = await windowManager.isFullScreen();
       } catch (_) {
@@ -1334,7 +1368,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
       });
     }
 
-    if (publicOpened) session.addListener(syncMainWindowRole);
+    if (windowFollowsRole) session.addListener(syncMainWindowRole);
+    if (_isAndroidHost) await _enterTouchPresentation();
     try {
       if (!mounted) return;
       await Navigator.of(context).push(
@@ -1389,7 +1424,8 @@ class _PresentationEditorState extends State<PresentationEditor> {
         ),
       );
     } finally {
-      if (publicOpened) {
+      if (_isAndroidHost) await _leaveTouchPresentation();
+      if (windowFollowsRole) {
         session.removeListener(syncMainWindowRole);
         await pendingWindowChange;
         try {
@@ -1401,13 +1437,43 @@ class _PresentationEditorState extends State<PresentationEditor> {
       try {
         await bridge.closePeer();
         await bridge.detach();
+        if (androidPayload != null) {
+          await _closeAndroidAudience(androidPayload);
+        }
       } finally {
         session.dispose();
       }
     }
   }
 
+  static bool get _isAndroidHost =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> _closeAndroidAudience(String payloadPath) async {
+    try {
+      await AndroidPresentationDisplays.close();
+    } catch (_) {
+      // The external display may already be gone.
+    }
+    await deletePresentationPayload(payloadPath);
+  }
+
+  /// A tablet presents in landscape without the system bars.
+  static Future<void> _enterTouchPresentation() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    await SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
+  static Future<void> _leaveTouchPresentation() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await SystemChrome.setPreferredOrientations(const []);
+  }
+
   Future<void> _chooseAudienceMonitor() async {
+    if (_isAndroidHost) return _chooseAndroidAudienceDisplay();
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
     try {
       final displays = await screenRetriever.getAllDisplays();
@@ -1434,6 +1500,42 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   '${secondary[i].size.height.round()} · '
                   '${secondary[i].scaleFactor ?? 1}×',
                 ),
+              ),
+          ],
+        ),
+      );
+      if (mounted && selected != null) {
+        setState(() => _preferredAudienceDisplayId = selected);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Não foi possível listar as telas: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _chooseAndroidAudienceDisplay() async {
+    try {
+      final displays = await AndroidPresentationDisplays.list();
+      if (!mounted) return;
+      if (displays.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Conecte um projetor ou monitor (HDMI, USB-C ou '
+              'tela sem fio) ao tablet.'),
+        ));
+        return;
+      }
+      final selected = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Tela para a apresentação pública'),
+          children: [
+            for (final display in displays)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, display.id),
+                child: Text(display.label),
               ),
           ],
         ),
@@ -2408,15 +2510,41 @@ class _PresentationEditorState extends State<PresentationEditor> {
                   children: [
                     SizedBox(
                       width: 26,
-                      child: Text(
-                        '${i + 1}',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: selected ? _accent : const Color(0xFF555555),
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.normal,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '${i + 1}',
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color:
+                                  selected ? _accent : const Color(0xFF555555),
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                          // Touch screens have no right click: the slide
+                          // menu opens from this button.
+                          if (selected && _isAndroidHost)
+                            Builder(
+                              builder: (buttonContext) => IconButton(
+                                tooltip: 'Opções do slide',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints.tightFor(
+                                    width: 26, height: 32),
+                                iconSize: 20,
+                                icon: const Icon(Icons.more_vert),
+                                onPressed: () {
+                                  final box = buttonContext.findRenderObject()
+                                      as RenderBox;
+                                  _slideContextMenu(box.localToGlobal(
+                                      box.size.center(Offset.zero)));
+                                },
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 6),
