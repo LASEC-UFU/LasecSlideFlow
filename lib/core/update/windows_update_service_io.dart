@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
@@ -26,11 +29,28 @@ class WindowsUpdateRelease {
   final Uri? sha256Uri;
 }
 
-/// Consulta releases oficiais do LasecSlideFlow e instala atualizações MSI.
+/// What happened after the update was downloaded.
+enum UpdateInstallOutcome {
+  /// Windows: the MSI runs after this app exits; the caller exits now.
+  restartForInstall,
+
+  /// Android: the system installer is open and asks the user to confirm.
+  installerOpened,
+
+  /// Android: "Instalar apps desconhecidos" must be allowed first; the
+  /// settings screen is open.
+  needsInstallPermission,
+}
+
+/// Consulta releases oficiais do LasecSlideFlow e instala atualizações: o MSI
+/// no Windows e o APK da arquitetura do aparelho no Android.
 ///
-/// A checagem só roda para uma cópia instalada em Program Files. Builds de
-/// desenvolvimento e as versões Web não fazem chamadas nem exibem diálogos.
+/// A checagem só roda para uma cópia instalada em Program Files ou para um
+/// APK de release no Android. Builds de desenvolvimento e as versões Web não
+/// fazem chamadas nem exibem diálogos.
 class WindowsUpdateService {
+  static const _installer = MethodChannel('lasec.slideflow/updates');
+
   static final _latestReleaseUri = Uri.https(
     'api.github.com',
     '/repos/LASEC-UFU/LasecSlideFlow/releases/latest',
@@ -51,8 +71,22 @@ class WindowsUpdateService {
     });
   }
 
+  bool get isReleaseAndroidApp =>
+      Platform.isAndroid && kReleaseMode && _androidAssetSuffix != null;
+
+  /// Whether this copy updates itself.
+  bool get canUpdate => isInstalledWindowsApp || isReleaseAndroidApp;
+
+  /// The release APK built for this device (see android.yml).
+  static String? get _androidAssetSuffix => switch (Abi.current()) {
+        Abi.androidArm64 => '-android-arm64.apk',
+        Abi.androidX64 => '-android-x64.apk',
+        _ => null,
+      };
+
   Future<WindowsUpdateRelease?> findUpdate() async {
-    if (!isInstalledWindowsApp) return null;
+    if (!canUpdate) return null;
+    final suffix = Platform.isAndroid ? _androidAssetSuffix! : '.msi';
 
     try {
       final packageInfo = await PackageInfo.fromPlatform();
@@ -66,48 +100,11 @@ class WindowsUpdateService {
       ).timeout(const Duration(seconds: 12));
       if (response.statusCode != HttpStatus.ok) return null;
 
-      final release = jsonDecode(response.body) as Map<String, dynamic>;
-      if (release['draft'] == true || release['prerelease'] == true) {
-        return null;
-      }
-      final latestVersion = _normalizedVersion('${release['tag_name'] ?? ''}');
-      if (latestVersion == null ||
-          _compareVersions(latestVersion, packageInfo.version) <= 0) {
-        return null;
-      }
-
-      final assets = (release['assets'] as List? ?? const <dynamic>[])
-          .whereType<Map>()
-          .map((asset) => Map<String, dynamic>.from(asset))
-          .toList();
-      final installer = assets.cast<Map<String, dynamic>?>().firstWhere(
-            (asset) =>
-                asset != null &&
-                '${asset['name']}'.toLowerCase().endsWith('.msi') &&
-                '${asset['name']}'.startsWith('LasecSlideFlow-'),
-            orElse: () => null,
-          );
-      if (installer == null) return null;
-      final download =
-          Uri.tryParse('${installer['browser_download_url'] ?? ''}');
-      if (download == null || download.scheme != 'https') return null;
-
-      Uri? sha256Uri;
-      for (final asset in assets) {
-        if ('${asset['name']}' == '${installer['name']}.sha256') {
-          final candidate =
-              Uri.tryParse('${asset['browser_download_url'] ?? ''}');
-          if (candidate?.scheme == 'https') sha256Uri = candidate;
-          break;
-        }
-      }
-      return WindowsUpdateRelease(
-        tag: '${release['tag_name']}',
-        version: latestVersion,
-        assetName: '${installer['name']}',
-        downloadUri: download,
-        notes: '${release['body'] ?? ''}'.trim(),
-        sha256Uri: sha256Uri,
+      return releaseFrom(
+        jsonDecode(response.body) as Map<String, dynamic>,
+        currentVersion: packageInfo.version,
+        assetSuffix: suffix,
+        requireChecksum: Platform.isAndroid,
       );
     } on Object {
       // Atualização não pode impedir o uso normal do aplicativo offline.
@@ -115,18 +112,85 @@ class WindowsUpdateService {
     }
   }
 
-  Future<void> downloadAndInstall(
+  /// Picks the newer release's installer for this platform, or null.
+  @visibleForTesting
+  static WindowsUpdateRelease? releaseFrom(
+    Map<String, dynamic> release, {
+    required String currentVersion,
+    required String assetSuffix,
+    required bool requireChecksum,
+  }) {
+    if (release['draft'] == true || release['prerelease'] == true) {
+      return null;
+    }
+    final latestVersion = _normalizedVersion('${release['tag_name'] ?? ''}');
+    if (latestVersion == null ||
+        _compareVersions(latestVersion, currentVersion) <= 0) {
+      return null;
+    }
+
+    final assets = (release['assets'] as List? ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((asset) => Map<String, dynamic>.from(asset))
+        .toList();
+    final installer = assets.cast<Map<String, dynamic>?>().firstWhere(
+          (asset) =>
+              asset != null &&
+              '${asset['name']}'.toLowerCase().endsWith(assetSuffix) &&
+              '${asset['name']}'.startsWith('LasecSlideFlow-'),
+          orElse: () => null,
+        );
+    if (installer == null) return null;
+    final download =
+        Uri.tryParse('${installer['browser_download_url'] ?? ''}');
+    if (download == null || download.scheme != 'https') return null;
+
+    Uri? sha256Uri;
+    for (final asset in assets) {
+      if ('${asset['name']}' == '${installer['name']}.sha256') {
+        final candidate =
+            Uri.tryParse('${asset['browser_download_url'] ?? ''}');
+        if (candidate?.scheme == 'https') sha256Uri = candidate;
+        break;
+      }
+    }
+    // An APK is only installed after its checksum matches.
+    if (requireChecksum && sha256Uri == null) return null;
+    return WindowsUpdateRelease(
+      tag: '${release['tag_name']}',
+      version: latestVersion,
+      assetName: '${installer['name']}',
+      downloadUri: download,
+      notes: '${release['body'] ?? ''}'.trim(),
+      sha256Uri: sha256Uri,
+    );
+  }
+
+  Future<UpdateInstallOutcome> downloadAndInstall(
     WindowsUpdateRelease release, {
     void Function(int received, int total)? onProgress,
   }) async {
-    if (!isInstalledWindowsApp) {
+    if (!canUpdate) {
       throw StateError(
           'A atualização automática requer o aplicativo instalado.');
     }
-    final updatesDirectory = Directory(
-      p.join((await getApplicationSupportDirectory()).path, 'updates'),
-    );
+    // Android shares only cache/updates with the installer (update_paths.xml).
+    final updatesDirectory = Directory(p.join(
+        (Platform.isAndroid
+                ? await getTemporaryDirectory()
+                : await getApplicationSupportDirectory())
+            .path,
+        'updates'));
     await updatesDirectory.create(recursive: true);
+    if (Platform.isAndroid) {
+      for (final old in updatesDirectory.listSync().whereType<File>()) {
+        try {
+          old.deleteSync();
+        } on Object {
+          // A previous download still open by the installer.
+        }
+      }
+    }
     final destination = File(p.join(updatesDirectory.path, release.assetName));
     final request = http.Request('GET', release.downloadUri)
       ..headers['User-Agent'] = _clientName;
@@ -156,8 +220,18 @@ class WindowsUpdateService {
     }
     if (release.sha256Uri != null) {
       await _verifyChecksum(destination, release.sha256Uri!);
+    } else if (Platform.isAndroid) {
+      throw const FormatException('A atualização não tem checksum.');
+    }
+    if (Platform.isAndroid) {
+      final started = await _installer
+          .invokeMethod<String>('install', {'path': destination.path});
+      return started == 'permission'
+          ? UpdateInstallOutcome.needsInstallPermission
+          : UpdateInstallOutcome.installerOpened;
     }
     await _startInstallerAfterExit(destination, release.version);
+    return UpdateInstallOutcome.restartForInstall;
   }
 
   Future<void> _verifyChecksum(File installer, Uri checksumUri) async {

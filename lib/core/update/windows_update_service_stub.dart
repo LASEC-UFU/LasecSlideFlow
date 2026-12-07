@@ -8,13 +8,22 @@ class WindowsUpdateRelease {
   final String notes;
 }
 
+enum UpdateInstallOutcome {
+  restartForInstall,
+  installerOpened,
+  needsInstallPermission,
+}
+
 class WindowsUpdateService {
   bool get isInstalledWindowsApp => false;
 
+  bool get canUpdate => false;
+
   Future<WindowsUpdateRelease?> findUpdate() async => null;
 
-  Future<void> downloadAndInstall(
+  Future<UpdateInstallOutcome> downloadAndInstall(
     WindowsUpdateRelease release, {
     void Function(int received, int total)? onProgress,
-  }) async {}
+  }) async =>
+      throw UnsupportedError('Sem atualização automática nesta plataforma.');
 }

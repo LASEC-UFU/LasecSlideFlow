@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show exit;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'windows_update_service.dart';
@@ -50,10 +51,11 @@ class _WindowsUpdatePromptState extends State<WindowsUpdatePrompt> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'O LasecSlideFlow será fechado durante a instalação e '
-                  'reaberto ao final.',
-                ),
+                Text(_isAndroid
+                    ? 'O Android vai pedir para confirmar a instalação. '
+                        'Seus dados no aplicativo são mantidos.'
+                    : 'O LasecSlideFlow será fechado durante a instalação e '
+                        'reaberto ao final.'),
                 if (release.notes.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text('Novidades',
@@ -108,6 +110,9 @@ class _WindowsUpdatePromptState extends State<WindowsUpdatePrompt> {
   Widget build(BuildContext context) => widget.child;
 }
 
+bool get _isAndroid =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
 class _UpdateDownloadDialog extends StatefulWidget {
   const _UpdateDownloadDialog({required this.release, required this.updates});
 
@@ -122,6 +127,7 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
   var _received = 0;
   var _total = 0;
   String? _error;
+  bool _needsPermission = false;
 
   @override
   void initState() {
@@ -130,9 +136,12 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
   }
 
   Future<void> _downloadAndInstall() async {
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      _needsPermission = false;
+    });
     try {
-      await widget.updates.downloadAndInstall(
+      final outcome = await widget.updates.downloadAndInstall(
         widget.release,
         onProgress: (received, total) {
           if (mounted) {
@@ -143,7 +152,14 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
           }
         },
       );
-      exit(0);
+      switch (outcome) {
+        case UpdateInstallOutcome.restartForInstall:
+          exit(0);
+        case UpdateInstallOutcome.installerOpened:
+          if (mounted) Navigator.pop(context);
+        case UpdateInstallOutcome.needsInstallPermission:
+          if (mounted) setState(() => _needsPermission = true);
+      }
     } on Object catch (error) {
       if (mounted) setState(() => _error = '$error');
     }
@@ -151,6 +167,30 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
 
   @override
   Widget build(BuildContext context) {
+    if (_needsPermission) {
+      return AlertDialog(
+        icon: const Icon(Icons.security_update_good_rounded),
+        title: const Text('Permita a instalação'),
+        content: const SizedBox(
+          width: 420,
+          child: Text(
+            'Na tela que abriu, ative "Permitir desta fonte" para o '
+            'LasecSlideFlow, volte aqui e toque em Instalar. Isso só é '
+            'pedido uma vez.',
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Agora não')),
+          FilledButton.icon(
+            onPressed: _downloadAndInstall,
+            icon: const Icon(Icons.install_mobile_rounded),
+            label: const Text('Instalar'),
+          ),
+        ],
+      );
+    }
     final progress = _total > 0 ? (_received / _total).clamp(0.0, 1.0) : null;
     return AlertDialog(
       icon: Icon(
