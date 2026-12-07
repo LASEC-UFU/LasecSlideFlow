@@ -4,17 +4,15 @@ import 'package:flutter/foundation.dart';
 ///
 /// The full desktop edition edits decks and configures quizzes. The player
 /// edition only opens a PPTX and presents it (slides, quiz, web and Python
-/// slides), with no editing or configuration screens. Android always runs
-/// the player; desktop builds can opt in with
+/// slides), with no editing or configuration screens. Every platform runs
+/// the full edition (Android tablets included) unless the build opts in with
 /// `--dart-define=LASEC_EDITION=player`.
 class AppEdition {
   const AppEdition._();
 
   static const _requested = String.fromEnvironment('LASEC_EDITION');
 
-  static bool get isPlayer =>
-      _requested == 'player' ||
-      (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+  static bool get isPlayer => _requested == 'player';
 
   /// This device is the presenter host: it runs the local quiz server and
   /// students connect to it, instead of logging in as a client.

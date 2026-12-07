@@ -2,12 +2,12 @@ import '../presentation/domain/python_runtime.dart';
 
 PythonRuntime createPythonRuntime() => UnavailablePythonRuntime();
 
-/// Used where no local interpreter can be started (Web build). Pyodide is
-/// intentionally not offered: execution is Desktop/Windows only.
+/// Used where no interpreter can be started (Web build, macOS, Linux).
+/// Python runs on Windows (installed interpreter) and Android (Pyodide).
 class UnavailablePythonRuntime implements PythonRuntime {
   static const reason =
-      'A execução Python está disponível somente no SlideFlow Desktop para '
-      'Windows, com o Python instalado no computador.';
+      'A execução Python está disponível no SlideFlow Desktop para Windows, '
+      'com o Python instalado no computador, e no SlideFlow para Android.';
 
   @override
   String get id => 'unavailable';

@@ -166,6 +166,16 @@ abstract interface class PythonRuntime {
   Future<void> dispose();
 }
 
+/// A runtime that installs declared dependencies, only when the user asks.
+/// Probing and opening a deck never install anything.
+abstract interface class PythonDependencyInstaller {
+  /// Where packages are downloaded from, shown before the user agrees.
+  String get packageSource;
+
+  /// Downloads and installs [dependencies], then probes again.
+  Future<PythonRuntimeProbe> installDependencies(List<String> dependencies);
+}
+
 /// Maps an activity's declared preference to what this build supports.
 class PythonExecutionPolicy {
   const PythonExecutionPolicy._();
@@ -175,16 +185,25 @@ class PythonExecutionPolicy {
   static String? refusalFor(PythonActivity activity, {required String runtimeId}) {
     switch (activity.runtimePreference) {
       case 'pyodide':
-        return 'Esta atividade pede o runtime Pyodide, que não é suportado '
-            'nesta versão. Altere a preferência para "auto" ou "local" para '
-            'usar o Python instalado no computador.';
+        if (runtimeId == 'pyodide') return null;
+        return 'Esta atividade pede o runtime Pyodide, que só é usado no '
+            'SlideFlow para Android. Altere a preferência para "auto" ou '
+            '"local" para usar o Python instalado no computador.';
       case 'auto':
+        if (runtimeId == 'local' || runtimeId == 'pyodide') return null;
+        return 'Python não está disponível neste ambiente. A execução é '
+            'suportada no SlideFlow Desktop para Windows e no SlideFlow para '
+            'Android.';
       case 'local':
-        if (runtimeId != 'local') {
-          return 'Python local não está disponível neste ambiente. A execução '
-              'é suportada somente no SlideFlow Desktop para Windows.';
+        if (runtimeId == 'local') return null;
+        if (runtimeId == 'pyodide') {
+          return 'Esta atividade exige o Python instalado no computador '
+              '(preferência "local") e não roda no Pyodide do Android. '
+              'Altere a preferência para "auto" se o código funcionar no '
+              'Pyodide.';
         }
-        return null;
+        return 'Python local não está disponível neste ambiente. A execução '
+            'é suportada somente no SlideFlow Desktop para Windows.';
       default:
         return 'Preferência de runtime desconhecida: '
             '${activity.runtimePreference}.';

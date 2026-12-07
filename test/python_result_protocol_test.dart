@@ -102,5 +102,8 @@ void main() {
     expect(refusal('local', 'local'), isNull);
     expect(refusal('pyodide', 'local'), contains('Pyodide'));
     expect(refusal('auto', 'unavailable'), contains('Windows'));
+    expect(refusal('auto', 'pyodide'), isNull);
+    expect(refusal('pyodide', 'pyodide'), isNull);
+    expect(refusal('local', 'pyodide'), contains('Python instalado'));
   });
 }

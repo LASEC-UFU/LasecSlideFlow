@@ -38,13 +38,13 @@ jobs:
         run: flutter pub get
       - name: Analisar
         run: flutter analyze
-      - name: Compilar APKs de 64 bits (edição player)
+      - name: Compilar APKs de 64 bits
         shell: bash
         run: |
           set -euo pipefail
           # 64-bit only: one APK per ABI (arm64 phones/tablets, x86_64
           # emulators and Chromebooks).
-          args=(--release --dart-define=LASEC_EDITION=player
+          args=(--release
                 --target-platform android-arm64,android-x64 --split-per-abi)
           name="${{ inputs.build_name }}"
           if [ -n "$name" ]; then

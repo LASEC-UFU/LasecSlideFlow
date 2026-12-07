@@ -60,6 +60,39 @@ class FakeRuntime implements PythonRuntime {
   Future<void> dispose() async => disposals++;
 }
 
+/// Like Pyodide on Android: installs declared libraries only on request.
+class FakeInstallerRuntime extends FakeRuntime
+    implements PythonDependencyInstaller {
+  FakeInstallerRuntime() : super(missing: ['numpy']);
+  final installs = <List<String>>[];
+  bool installed = false;
+
+  @override
+  String get id => 'pyodide';
+
+  @override
+  String get packageSource => 'repositório de teste';
+
+  @override
+  Future<PythonRuntimeProbe> probe(List<String> dependencies) async {
+    probes.add(dependencies);
+    return PythonRuntimeProbe(
+      available: true,
+      executable: 'Pyodide',
+      version: '3.13',
+      dependencies: {for (final n in dependencies) n: installed ? '2.2' : null},
+    );
+  }
+
+  @override
+  Future<PythonRuntimeProbe> installDependencies(
+      List<String> dependencies) async {
+    installs.add(dependencies);
+    installed = true;
+    return probe(dependencies);
+  }
+}
+
 Widget _slide(PythonActivity activity) {
   final metadata = PresentationMetadataStore(
     presentationId: 'p',
@@ -201,5 +234,35 @@ void main() {
     expect(find.textContaining('Nenhum Python encontrado'), findsOneWidget);
     expect(find.text('SAÍDA (INDISPONÍVEL)'), findsOneWidget);
     expect(runtime.requests, isEmpty);
+  });
+
+  testWidgets('an installer runtime asks before installing libraries',
+      (tester) async {
+    final installer = FakeInstallerRuntime();
+    runtime = installer;
+    await open(tester, activity);
+    await tester.tap(find.text('Executar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Instalar bibliotecas Python?'), findsOneWidget);
+    expect(find.textContaining('repositório de teste'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(installer.installs, isEmpty, reason: 'declined: nothing installed');
+    expect(installer.requests, isEmpty);
+
+    await tester.tap(find.text('Executar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Instalar bibliotecas'));
+    await tester.pumpAndSettle();
+    expect(installer.installs, [
+      ['numpy']
+    ]);
+    // Installing is not consent to run: the run is still confirmed.
+    expect(find.text('Executar código Python?'), findsOneWidget);
+    expect(find.textContaining('Pyodide'), findsWidgets);
+    expect(installer.requests, isEmpty);
+    await tester.tap(find.text('Executar agora'));
+    await tester.pumpAndSettle();
+    expect(installer.requests, hasLength(1));
   });
 }

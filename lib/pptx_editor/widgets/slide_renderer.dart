@@ -1249,23 +1249,34 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     }
 
     setState(() => _loadingRuntime = true);
-    final probe = await _pythonRuntime.probe(policy.dependencies);
+    final probe0 = await _pythonRuntime.probe(policy.dependencies);
     if (!mounted) return;
     setState(() {
       _loadingRuntime = false;
-      _runtimeReady = probe.available;
+      _runtimeReady = probe0.available;
     });
-    if (!probe.available) {
-      _showMessage(probe.problem ?? 'Python indisponível.');
+    if (!probe0.available) {
+      _showMessage(probe0.problem ?? 'Python indisponível.');
       return;
     }
+    var probe = probe0;
     final missing = probe.missingDependencies;
     if (missing.isNotEmpty) {
-      _showMessage('Dependências ausentes no Python ${probe.version}: '
-          '${missing.join(', ')}.\n\nO SlideFlow não instala pacotes. '
-          'Instale-os manualmente, se confiar na origem, por exemplo:\n'
-          'py -m pip install ${missing.join(' ')}');
-      return;
+      final installer = switch (_pythonRuntime) {
+        final PythonDependencyInstaller installer => installer,
+        _ => null,
+      };
+      if (installer == null) {
+        _showMessage('Dependências ausentes no Python ${probe.version}: '
+            '${missing.join(', ')}.\n\nO SlideFlow não instala pacotes. '
+            'Instale-os manualmente, se confiar na origem, por exemplo:\n'
+            'py -m pip install ${missing.join(' ')}');
+        return;
+      }
+      final installed = await _installDependencies(
+          installer, missing, policy.dependencies);
+      if (!mounted || installed == null) return;
+      probe = installed;
     }
 
     // Explicit confirmation for every execution.
@@ -1279,17 +1290,30 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Esta apresentação contém código executável. Ele rodará com '
-                'as suas permissões neste computador e pode ler ou alterar '
-                'arquivos e acessar a rede. Execute somente se confiar na '
-                'origem do arquivo.',
-              ),
-              const SizedBox(height: 12),
-              Text('Python ${probe.version}: ${probe.executable}'),
-              Text('Tempo limite: ${policy.timeoutSeconds} s · memória até '
-                  '${const PythonRuntimeLimits().memoryBytes ~/ (1024 * 1024)} MiB · '
-                  'sem subprocessos'),
+              if (_pythonRuntime.id == 'pyodide') ...[
+                const Text(
+                  'Esta apresentação contém código executável. Ele rodará no '
+                  'Pyodide, isolado num WebView sem acesso aos arquivos do '
+                  'tablet, mas pode acessar a rede. Execute somente se '
+                  'confiar na origem do arquivo.',
+                ),
+                const SizedBox(height: 12),
+                Text('Python ${probe.version}: ${probe.executable}'),
+                Text('Tempo limite: ${policy.timeoutSeconds} s · na primeira '
+                    'execução o Pyodide é baixado da internet'),
+              ] else ...[
+                const Text(
+                  'Esta apresentação contém código executável. Ele rodará com '
+                  'as suas permissões neste computador e pode ler ou alterar '
+                  'arquivos e acessar a rede. Execute somente se confiar na '
+                  'origem do arquivo.',
+                ),
+                const SizedBox(height: 12),
+                Text('Python ${probe.version}: ${probe.executable}'),
+                Text('Tempo limite: ${policy.timeoutSeconds} s · memória até '
+                    '${const PythonRuntimeLimits().memoryBytes ~/ (1024 * 1024)} MiB · '
+                    'sem subprocessos'),
+              ],
               if (probe.dependencies.isNotEmpty)
                 Text(
                     'Dependências: ${probe.dependencies.entries.map((e) => '${e.key} ${e.value}').join(', ')}'),
@@ -1329,6 +1353,68 @@ class _PyodideCommandOverlayState extends State<_PyodideCommandOverlay> {
     }
     if (!mounted) return;
     _showResult(result);
+  }
+
+  /// Asks before downloading anything, then installs [missing] and probes
+  /// [declared] again. Returns null when nothing should run.
+  Future<PythonRuntimeProbe?> _installDependencies(
+      PythonDependencyInstaller installer,
+      List<String> missing,
+      List<String> declared) async {
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Instalar bibliotecas Python?'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Este slide precisa de: ${missing.join(', ')}.'),
+              const SizedBox(height: 12),
+              Text('Elas serão baixadas do ${installer.packageSource}. '
+                  'Instale somente se confiar na origem da apresentação.'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Instalar bibliotecas'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || approved != true) return null;
+    setState(() {
+      _loadingRuntime = true;
+      _plotImages = [];
+      _hasError = false;
+      _textOutput = 'Instalando ${missing.join(', ')}…';
+    });
+    PythonRuntimeProbe probe;
+    try {
+      probe = await installer.installDependencies(declared);
+    } catch (error) {
+      probe = PythonRuntimeProbe.unavailable('Falha ao instalar: $error');
+    }
+    if (!mounted) return null;
+    setState(() => _loadingRuntime = false);
+    if (!probe.available) {
+      _showMessage(probe.problem ?? 'Não foi possível instalar.');
+      return null;
+    }
+    final still = probe.missingDependencies;
+    if (still.isNotEmpty) {
+      _showMessage('Não foi possível instalar: ${still.join(', ')}.');
+      return null;
+    }
+    return probe;
   }
 
   Future<void> _cancelRun() async {
