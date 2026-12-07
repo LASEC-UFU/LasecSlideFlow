@@ -1,11 +1,10 @@
 import 'package:flutter/widgets.dart';
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
 import '../../data/repositories/in_memory_auth_repository.dart';
 import '../../data/repositories/in_memory_quiz_repository.dart';
 import '../../domain/services/quiz_sync_server.dart';
 import '../config/app_config.dart';
+import '../config/app_edition.dart';
 import '../config/quiz_runtime_config.dart';
 import 'compositions/offline_runtime_composition.dart';
 import 'compositions/online_runtime_composition.dart';
@@ -23,13 +22,7 @@ Future<Widget> buildAppFromConfig(QuizRuntimeConfig config) async {
 }
 
 Future<QuizCore> buildCoreFromConfig(QuizRuntimeConfig config) async {
-  final desktopHost = !kIsWeb &&
-      const {
-        TargetPlatform.windows,
-        TargetPlatform.macOS,
-        TargetPlatform.linux,
-      }.contains(defaultTargetPlatform);
-  final runtimeConfig = desktopHost
+  final runtimeConfig = AppEdition.isLocalHost
       ? QuizRuntimeConfig.offline(
           settings: config.settings,
           localServerPort: config.localServerPort,

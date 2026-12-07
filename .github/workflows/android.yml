@@ -1,0 +1,77 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - 'feat/android-*'
+  workflow_dispatch:
+    inputs:
+      build_name:
+        description: 'Versão do app (por exemplo: 2.3.0); vazio usa o pubspec'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      build_name:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Built-in Kotlin (android.builtInKotlin=true) needs Flutter 3.47+.
+          flutter-version: '3.47.9'
+          cache: true
+      - name: Instalar dependências
+        run: flutter pub get
+      - name: Analisar
+        run: flutter analyze
+      - name: Compilar APKs de 64 bits (edição player)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 64-bit only: one APK per ABI (arm64 phones/tablets, x86_64
+          # emulators and Chromebooks).
+          args=(--release --dart-define=LASEC_EDITION=player
+                --target-platform android-arm64,android-x64 --split-per-abi)
+          name="${{ inputs.build_name }}"
+          if [ -n "$name" ]; then
+            args+=(--build-name "$name" --build-number "${{ github.run_number }}")
+          fi
+          log="$RUNNER_TEMP/flutter-build-apk.log"
+          if ! flutter build apk "${args[@]}" 2>&1 | tee "$log"; then
+            # Surface the cause as an annotation, readable without logs access.
+            summary=$(grep -E -A12 'What went wrong|error:|Error:|FAILURE|Exception' "$log" | head -n 80 || true)
+            [ -n "$summary" ] || summary=$(tail -n 60 "$log")
+            summary="${summary//'%'/'%25'}"
+            summary="${summary//$'\r'/}"
+            summary="${summary//$'\n'/'%0A'}"
+            echo "::error title=flutter build apk falhou::$summary"
+            exit 1
+          fi
+          version="${name:-dev-${GITHUB_SHA::7}}"
+          for abi in arm64-v8a:arm64 x86_64:x64; do
+            src="build/app/outputs/flutter-apk/app-${abi%%:*}-release.apk"
+            apk="LasecSlideFlow-${version}-android-${abi##*:}.apk"
+            cp "$src" "$apk"
+            sha256sum "$apk" | cut -d' ' -f1 | tr -d '\n' > "$apk.sha256"
+          done
+      - uses: actions/upload-artifact@v5
+        with:
+          name: android-apk
+          path: |
+            LasecSlideFlow-*-android-*.apk
+            LasecSlideFlow-*-android-*.apk.sha256
+          if-no-files-found: error

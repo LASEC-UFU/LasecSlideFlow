@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lasec_slide_flow/core/bootstrap/embedded_dashboard_host_io.dart';
@@ -29,6 +30,9 @@ void main() {
   testWidgets(
       'a web package runs directly in the PowerPoint slide area '
       '(edit and slide show), without native fullscreen', (tester) async {
+    // The PowerPoint host is Windows (flutter_test defaults to Android, where
+    // the system WebView would be used).
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     final stateFile = _stateFile('parabola-wasm', 'web');
     addTearDown(() {
       if (stateFile.existsSync()) stateFile.deleteSync();
@@ -49,6 +53,7 @@ void main() {
     expect(viewer.fullScreen, isFalse);
     expect(coreProbed, isFalse, reason: 'web packages never need the Core');
     await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
   });
 
   for (final fixture in [

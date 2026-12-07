@@ -345,15 +345,13 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Future<void> _openFile() async {
     try {
-      final selected = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['presentation', 'pptx', 'xml', 'json'],
-        withData: true,
       );
-      if (!mounted || selected == null) return;
-      final file = selected.files.single;
-      final bytes = file.bytes;
-      if (bytes == null) throw StateError('Não foi possível ler o arquivo.');
+      if (!mounted || file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
       final ext = file.extension?.toLowerCase();
       final result = tools.call(
         ext == 'pptx'
@@ -663,15 +661,13 @@ class _PresentationEditorState extends State<PresentationEditor> {
     final slideId = bus.currentSlideId;
     if (slideId == null) return;
     try {
-      final picked = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
-        withData: true,
       );
-      if (!mounted || picked == null) return;
-      final file = picked.files.single;
-      final bytes = file.bytes;
-      if (bytes == null) return;
+      if (!mounted || file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
       final image = img.decodeImage(bytes);
       if (image == null) throw const FormatException('Imagem inválida.');
       final width = math.min(600.0, bus.document.source.canvasWidth * 0.6);
@@ -700,15 +696,13 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   Future<void> _replaceImage(PresentationLayer layer) async {
     try {
-      final picked = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
-        withData: true,
       );
-      if (!mounted || picked == null) return;
-      final file = picked.files.single;
-      final bytes = file.bytes;
-      if (bytes == null) return;
+      if (!mounted || file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
       _call('image.replace', {
         ..._target(layer),
         'base64': base64Encode(bytes),
@@ -852,6 +846,11 @@ class _PresentationEditorState extends State<PresentationEditor> {
     advanceAfter.dispose();
   }
 
+  /// A file path when the picker saved to disk, else the content URI
+  /// (Android storage access framework).
+  static String _displayPath(Uri saved) =>
+      saved.scheme == 'file' ? saved.toFilePath() : saved.toString();
+
   Future<Map<String, Object?>> _saveFile() async {
     try {
       final original = _originalPptx;
@@ -867,20 +866,18 @@ class _PresentationEditorState extends State<PresentationEditor> {
         final name = _sourceName.toLowerCase().endsWith('.pptx')
             ? _sourceName
             : '$_sourceName.pptx';
-        final path = await FilePicker.platform.saveFile(
+        // file_picker writes the bytes itself (a download on the web).
+        final saved = await FilePicker.saveFile(
           dialogTitle: 'Salvar PowerPoint editado',
           fileName: name,
-          type: FileType.custom,
+          mimeType: 'application/vnd.openxmlformats-officedocument.'
+              'presentationml.presentation',
           allowedExtensions: const ['pptx'],
           bytes: bytes,
         );
-        if (!kIsWeb && path == null) return {'ok': false, 'cancelled': true};
-        await writePackageFile(path, bytes);
-        return {
-          'ok': true,
-          if (path != null) 'path': path,
-          if (kIsWeb) 'downloadRequested': true
-        };
+        if (kIsWeb) return {'ok': true, 'downloadRequested': true};
+        if (saved == null) return {'ok': false, 'cancelled': true};
+        return {'ok': true, 'path': _displayPath(saved)};
       }
       final result = tools.call('export.package', {}, origin: CommandOrigin.ui);
       final bytes = base64Decode(result['base64'] as String);
@@ -888,16 +885,14 @@ class _PresentationEditorState extends State<PresentationEditor> {
         await writePackageFile('apresentacao.presentation', bytes);
         return {'ok': true, 'downloadRequested': true};
       }
-      final path = await FilePicker.platform.saveFile(
+      final saved = await FilePicker.saveFile(
         dialogTitle: 'Salvar apresentação',
         fileName: 'apresentacao.presentation',
-        type: FileType.custom,
         allowedExtensions: ['presentation'],
         bytes: bytes,
       );
-      if (path == null) return {'ok': false, 'cancelled': true};
-      await writePackageFile(path, bytes);
-      return {'ok': true, 'path': path};
+      if (saved == null) return {'ok': false, 'cancelled': true};
+      return {'ok': true, 'path': _displayPath(saved)};
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -1149,14 +1144,13 @@ class _PresentationEditorState extends State<PresentationEditor> {
   }
 
   Future<void> _importQuizXml() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: ['xml'],
-      withData: true,
     );
     if (picked == null || !mounted) return;
-    final bytes = picked.files.single.bytes;
-    if (bytes == null) return;
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
     try {
       final index =
           _currentIndex < 0 ? bus.document.slides.length : _currentIndex + 1;

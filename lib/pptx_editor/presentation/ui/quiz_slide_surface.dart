@@ -74,18 +74,15 @@ class _QuizSlideSurfaceState extends State<QuizSlideSurface> {
   }
 
   Future<void> _importQuestion({bool wholeQuiz = false}) async {
-    final picked = await FilePicker.platform.pickFiles(
-        type: FileType.custom, allowedExtensions: ['xml'], withData: true);
+    final picked = await FilePicker.pickFile(
+        type: FileType.custom, allowedExtensions: ['xml']);
     if (picked == null || !mounted) return;
     try {
-      final bytes = picked.files.single.bytes;
-      if (bytes == null) {
-        throw const FormatException('Não foi possível ler o arquivo.');
-      }
-      final source = utf8.decode(bytes);
+      final source = utf8.decode(await picked.readAsBytes());
+      if (!mounted) return;
       if (wholeQuiz) {
         final imported = QuizSlideDocument.importQuestionnaire(source,
-            title: picked.files.single.name);
+            title: picked.name);
         onChanged(definition.copyWith(
             mode: 'local',
             question: imported.question,

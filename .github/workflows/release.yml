@@ -113,14 +113,26 @@ jobs:
             ${{ env.MSI_NAME }}.sha256
           if-no-files-found: error
 
+  build-android:
+    needs: prepare
+    uses: ./.github/workflows/android.yml
+    with:
+      build_name: ${{ needs.prepare.outputs.base_version }}
+
   release:
     runs-on: ubuntu-latest
-    needs: [prepare, build-windows-msi]
+    # A failed Android build must not hold back the Windows release.
+    needs: [prepare, build-windows-msi, build-android]
+    if: ${{ !cancelled() && needs.build-windows-msi.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: windows-msi
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.build-android.result == 'success' }}
+        with:
+          name: android-apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
@@ -131,5 +143,7 @@ jobs:
           files: |
             ${{ needs.prepare.outputs.msi_name }}
             ${{ needs.prepare.outputs.msi_name }}.sha256
+            LasecSlideFlow-*-android-*.apk
+            LasecSlideFlow-*-android-*.apk.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}

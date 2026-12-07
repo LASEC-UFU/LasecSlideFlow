@@ -16,7 +16,7 @@ import '../infrastructure/dashboard_project_path.dart';
 /// with the same checks; errors are listed and block, warnings can be
 /// accepted. Nothing in the project runs while packing.
 Future<Uint8List?> pickWebProject(BuildContext context) async {
-  final picked = await FilePicker.platform.pickFiles(
+  final file = await FilePicker.pickFile(
     dialogTitle: kIsWeb
         ? 'Projeto web (.zip com o index.html)'
         : 'Escolha o index.html do projeto (ou um .zip)',
@@ -24,16 +24,16 @@ Future<Uint8List?> pickWebProject(BuildContext context) async {
     allowedExtensions: kIsWeb
         ? const ['zip', 'lazecdashboard']
         : const ['html', 'htm', 'zip', 'lazecdashboard'],
-    withData: kIsWeb,
   );
-  final file = picked?.files.single;
   if (file == null || !context.mounted) return null;
 
   DashboardPackResult? result;
-  if (!kIsWeb && file.path != null) {
-    result = await _withProgress(context, packDashboardProjectAt(file.path!));
-  } else if (file.bytes != null) {
-    final bytes = file.bytes!;
+  final path = file.path;
+  if (!kIsWeb && path != null) {
+    result = await _withProgress(context, packDashboardProjectAt(path));
+  } else {
+    final bytes = await file.readAsBytes();
+    if (!context.mounted) return null;
     if (file.name.toLowerCase().endsWith('.zip')) {
       final zip = DashboardPacker.filesFromZip(bytes);
       final base = file.name.substring(0, file.name.length - 4);
