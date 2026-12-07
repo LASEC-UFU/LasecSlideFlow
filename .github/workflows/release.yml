@@ -118,6 +118,7 @@ jobs:
     uses: ./.github/workflows/android.yml
     with:
       build_name: ${{ needs.prepare.outputs.base_version }}
+    secrets: inherit
 
   release:
     runs-on: ubuntu-latest

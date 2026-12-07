@@ -24,11 +24,26 @@ android {
         versionName = flutter.versionName
     }
 
+    // CI signs with the release key from the repository secrets, so every
+    // version can update the previous one. Local builds without it use the
+    // debug key and cannot update an installed release.
+    val releaseKeystore = System.getenv("LASEC_ANDROID_KEYSTORE")
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("LASEC_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("LASEC_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("LASEC_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Test builds are signed with the debug key. Publishing on a store
-            // needs a real upload key, kept out of the repository.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(
+                if (releaseKeystore != null) "release" else "debug"
+            )
         }
     }
 }
@@ -41,4 +56,9 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // FileProvider, to hand update APKs to the package installer.
+    implementation("androidx.core:core:1.13.1")
 }

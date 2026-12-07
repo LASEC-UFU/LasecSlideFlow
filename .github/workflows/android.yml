@@ -38,8 +38,28 @@ jobs:
         run: flutter pub get
       - name: Analisar
         run: flutter analyze
+      - name: Preparar chave de assinatura
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            # Releases must update installed copies: same key every time.
+            if [ -n "${{ inputs.build_name }}" ]; then
+              echo "::error title=Sem chave de assinatura::Cadastre ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD e ANDROID_KEY_ALIAS."
+              exit 1
+            fi
+            echo "::warning title=Sem chave de assinatura::APK assinado com a chave de debug; não atualiza uma versão instalada."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/android-release.jks"
+          echo "LASEC_ANDROID_KEYSTORE=$RUNNER_TEMP/android-release.jks" >> "$GITHUB_ENV"
       - name: Compilar APKs de 64 bits
         shell: bash
+        env:
+          LASEC_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LASEC_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           # 64-bit only: one APK per ABI (arm64 phones/tablets, x86_64
@@ -68,6 +88,9 @@ jobs:
             cp "$src" "$apk"
             sha256sum "$apk" | cut -d' ' -f1 | tr -d '\n' > "$apk.sha256"
           done
+          # Shows which certificate signed the APKs (it must never change).
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)apksigner"
+          "$apksigner" verify --print-certs "LasecSlideFlow-${version}-android-arm64.apk" | grep -E 'SHA-256|DN'
       - uses: actions/upload-artifact@v5
         with:
           name: android-apk
