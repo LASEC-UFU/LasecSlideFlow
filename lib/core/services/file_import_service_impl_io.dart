@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -13,17 +14,14 @@ class IoFileImportService implements FileImportService {
     required List<String> allowedExtensions,
     String? dialogTitle,
   }) async {
-    final result = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: allowedExtensions,
       dialogTitle: dialogTitle,
-      withData: false,
     );
-    if (result == null || result.files.isEmpty) return null;
-    final picked = result.files.first;
-    final path = picked.path;
-    if (path == null || path.isEmpty) return null;
-    final content = await File(path).readAsString();
+    if (picked == null) return null;
+    // Android may hand back a content URI with no file path.
+    final content = utf8.decode(await picked.readAsBytes());
     return ImportedTextFile(fileName: picked.name, content: content);
   }
 

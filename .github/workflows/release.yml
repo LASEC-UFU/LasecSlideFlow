@@ -143,7 +143,7 @@ jobs:
           files: |
             ${{ needs.prepare.outputs.msi_name }}
             ${{ needs.prepare.outputs.msi_name }}.sha256
-            LasecSlideFlow-*-android.apk
-            LasecSlideFlow-*-android.apk.sha256
+            LasecSlideFlow-*-android-*.apk
+            LasecSlideFlow-*-android-*.apk.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}

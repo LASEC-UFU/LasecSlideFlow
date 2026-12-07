@@ -37,22 +37,21 @@ class _PptxPlayerPageState extends State<PptxPlayerPage> {
       _error = null;
     });
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         // Android file managers often report .pptx with a generic MIME type,
         // so the extension filter is checked here instead.
         type: _touchDevice ? FileType.any : FileType.custom,
         allowedExtensions: _touchDevice ? null : const ['pptx'],
         dialogTitle: 'Abrir apresentação PowerPoint',
-        withData: true,
       );
-      final file = result?.files.isEmpty ?? true ? null : result!.files.first;
-      final bytes = file?.bytes;
-      if (file == null || bytes == null || bytes.isEmpty) return;
+      if (file == null || !mounted) return;
       if (!file.name.toLowerCase().endsWith('.pptx')) {
         setState(() => _error = 'Escolha um arquivo .pptx.');
         return;
       }
-      final presentation = PptxParser().parse(Uint8List.fromList(bytes));
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) return;
+      final presentation = PptxParser().parse(bytes);
       await PresentationFonts.ensureLoaded(presentation);
       final document = PresentationDocument.fromPresentation(presentation);
       if (document.slides.isEmpty) {

@@ -74,18 +74,15 @@ class _PptxEditorPageState extends State<PptxEditorPage> {
       _error = null;
     });
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: const ['pptx'],
         dialogTitle: 'Abrir apresentação PowerPoint',
-        withData: true,
       );
-      final file = result?.files.isEmpty ?? true ? null : result!.files.first;
-      final bytes = file?.bytes;
-      if (bytes == null || bytes.isEmpty) {
-        return;
-      }
-      await _openWorkspace(Uint8List.fromList(bytes), file!.name);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) return;
+      await _openWorkspace(bytes, file.name);
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'Não foi possível abrir o PPTX: $error');

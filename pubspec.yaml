@@ -26,7 +26,7 @@ dependencies:
   path: ^1.9.0
   cryptography: ^2.9.0
   flutter_secure_storage: ^10.3.4
-  file_picker: ^8.3.7
+  file_picker: ^13.5.0
   image: ^4.2.0
   flutter_svg: ^2.0.17
   desktop_multi_window: ^0.3.1
@@ -35,7 +35,7 @@ dependencies:
   # Servidor HTTP local (professor) + cliente HTTP (alunos via Wi-Fi)
   http: ^1.2.2
   crypto: ^3.0.7
-  package_info_plus: ^9.0.0
+  package_info_plus: ^10.2.2
   shared_preferences: ^2.3.2
   web: ^1.1.1
   shelf: ^1.4.2
@@ -63,3 +63,6 @@ flutter:
 dependency_overrides:
   flutter_inappwebview_windows:
     path: third_party/flutter_inappwebview_windows
+  # AGP 9 compatible build file; see third_party/flutter_inappwebview_android/PATCHES.md.
+  flutter_inappwebview_android:
+    path: third_party/flutter_inappwebview_android

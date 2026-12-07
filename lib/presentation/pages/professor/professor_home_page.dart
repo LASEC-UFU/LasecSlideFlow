@@ -1786,15 +1786,16 @@ Future<void> exportQuizScores(
           .showSnackBar(const SnackBar(content: Text('Notas exportadas.')));
       return;
     }
-    final path = await FilePicker.platform.saveFile(
+    // file_picker writes the bytes itself.
+    final saved = await FilePicker.saveFile(
       dialogTitle: 'Exportar notas do Quiz',
       fileName: name,
-      type: FileType.custom,
+      mimeType: 'text/csv',
       allowedExtensions: const ['csv'],
       bytes: bytes,
     );
-    if (path == null) return;
-    await writePackageFile(path, bytes);
+    if (saved == null) return;
+    final path = saved.scheme == 'file' ? saved.toFilePath() : name;
     messenger.showSnackBar(SnackBar(content: Text('Notas salvas em $path')));
   } catch (error) {
     messenger.showSnackBar(
