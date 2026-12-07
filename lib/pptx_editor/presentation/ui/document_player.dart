@@ -1,5 +1,6 @@
 import 'package:provider/provider.dart';
 import 'package:crypto/crypto.dart';
+import '../../../core/config/app_edition.dart';
 import '../../../core/utils/pptx_quiz_marker.dart';
 import '../../../core/utils/pptx_quiz_definition.dart';
 import '../../../presentation/controllers/professor_controller.dart';
@@ -756,7 +757,9 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         key: ValueKey(_slide.id),
         definition: current,
         onChanged: save,
-        onConfigure: current.mode == 'local' && current.isSupported
+        onConfigure: !AppEdition.isPlayer &&
+                current.mode == 'local' &&
+                current.isSupported
             ? () async {
                 final id = _slide.id;
                 final updated = await editQuizQuestionBank(context, current);
@@ -829,17 +832,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
       child: Scaffold(
         backgroundColor: Colors.black,
         body: MouseRegion(
-          onHover: _hideAudienceControls
-              ? null
-              : (_) {
-                  if (!_controlsVisible) {
-                    setState(() => _controlsVisible = true);
-                  }
-                  _hideControls?.cancel();
-                  _hideControls = Timer(const Duration(seconds: 3), () {
-                    if (mounted) setState(() => _controlsVisible = false);
-                  });
-                },
+          onHover: _hideAudienceControls ? null : (_) => _revealControls(),
           child: Stack(
             children: [
               Positioned.fill(
@@ -847,6 +840,14 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
                   behavior: HitTestBehavior.opaque,
                   onTap: _slide.source.advanceOnClick ? _next : null,
                   onSecondaryTap: _previous,
+                  // Touch screens have no hover or keyboard: swipe to change
+                  // slides and long-press to show the controls.
+                  onHorizontalDragEnd: (details) {
+                    final velocity = details.primaryVelocity ?? 0;
+                    if (velocity < -200) _next();
+                    if (velocity > 200) _previous();
+                  },
+                  onLongPress: _hideAudienceControls ? null : _revealControls,
                   child: _black ? const SizedBox.expand() : _transitionCanvas(),
                 ),
               ),
@@ -898,6 +899,14 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
         ),
       ),
     );
+  }
+
+  void _revealControls() {
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _hideControls?.cancel();
+    _hideControls = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _controlsVisible = false);
+    });
   }
 
   Widget _ctrl(IconData icon, String tip, VoidCallback onTap) => IconButton(

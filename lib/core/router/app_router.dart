@@ -9,6 +9,8 @@ import '../../presentation/pages/professor/professor_home_page.dart';
 import '../../presentation/pages/professor/professor_quiz_selection_page.dart';
 import '../../presentation/pages/professor/professor_setup_page.dart';
 import '../../presentation/pages/professor/pptx_editor_page.dart';
+import '../../presentation/pages/professor/pptx_player_page.dart';
+import '../config/app_edition.dart';
 import '../../presentation/pages/professor/ranking_page.dart';
 import '../../presentation/pages/student/student_lobby_page.dart';
 
@@ -24,6 +26,10 @@ class AppRouter {
   static const String professorHome = '/professor';
   static const String professorRank = '/professor/rank';
   static const String pptxEditor = '/professor/pptx-editor';
+  static const String pptxPlayer = '/professor/pptx-player';
+
+  /// Where the presenter host starts: the editor, or only the player.
+  static String get hostHome => AppEdition.isPlayer ? pptxPlayer : pptxEditor;
   static const String studentLobby = '/student/lobby';
   static const String guestQuestion = '/guest/question';
 
@@ -33,10 +39,16 @@ class AppRouter {
       // O desktop jÃ¡ Ã© o host/apresentador. Iniciar em /login cria um frame
       // escuro de Quiz antes do redirect para o editor de slides.
       initialLocation:
-          context.read<AuthController>().isDesktopHost ? pptxEditor : login,
+          context.read<AuthController>().isDesktopHost ? hostHome : login,
       redirect: (context, state) {
         final auth = context.read<AuthController>();
         final loc = state.matchedLocation;
+
+        // The player edition has no editing or configuration screens.
+        if (AppEdition.isPlayer &&
+            (loc == pptxEditor || loc == professorSetup)) {
+          return pptxPlayer;
+        }
 
         // ── /guest/question ──────────────────────────────────────────────────
         if (loc == guestQuestion) {
@@ -70,7 +82,7 @@ class AppRouter {
           // Na tela de login → vai para dashboard adequado
           if (loc == login) {
             return user.isTeacher
-                ? (auth.isDesktopHost ? pptxEditor : professorQuiz)
+                ? (auth.isDesktopHost ? hostHome : professorQuiz)
                 : studentLobby;
           }
 
@@ -102,6 +114,7 @@ class AppRouter {
             path: professorQuiz,
             builder: (_, __) => const ProfessorQuizSelectionPage()),
         GoRoute(path: pptxEditor, builder: (_, __) => const PptxEditorPage()),
+        GoRoute(path: pptxPlayer, builder: (_, __) => const PptxPlayerPage()),
         GoRoute(
           path: professor,
           builder: (_, __) => const ProfessorHomePage(),

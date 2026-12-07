@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/config/app_edition.dart';
 import '../../core/utils/quiz_nav_notifier.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/local_user_entity.dart';
@@ -29,13 +30,8 @@ class AuthController extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get error => _error;
   bool get isLoggedIn => _user != null;
-  bool get isDesktopHost =>
-      !kIsWeb &&
-      const {
-        TargetPlatform.windows,
-        TargetPlatform.macOS,
-        TargetPlatform.linux,
-      }.contains(defaultTargetPlatform);
+  /// This device presents and hosts the local quiz (desktop or Android).
+  bool get isDesktopHost => AppEdition.isLocalHost;
   bool get isGuest => _user?.isGuest ?? false;
   bool get needsStudentPassword =>
       _settings.studentPassword.trim().isEmpty || _settings.isFirstRun;

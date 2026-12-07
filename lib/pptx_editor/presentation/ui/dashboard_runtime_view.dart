@@ -42,7 +42,10 @@ class DashboardRuntimeView extends StatefulWidget {
   });
 
   static Future<bool> isRuntimeAvailable() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return false;
+    if (kIsWeb) return false;
+    // Android ships its own system WebView; Windows needs WebView2 installed.
+    if (defaultTargetPlatform == TargetPlatform.android) return true;
+    if (defaultTargetPlatform != TargetPlatform.windows) return false;
     try {
       return await WebViewEnvironment.getAvailableVersion() != null;
     } catch (_) {
