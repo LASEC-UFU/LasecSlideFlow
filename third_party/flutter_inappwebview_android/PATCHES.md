@@ -7,8 +7,8 @@ Only `android/build.gradle` changed, matching what upstream did in
 
 - `getDefaultProguardFile('proguard-android.txt')` becomes
   `proguard-android-optimize.txt`; AGP 9 rejects the old file.
-- `compileSdk` follows `flutter.compileSdkVersion` and Java 17 is set
-  explicitly, as in 1.2.0-beta.3.
+- `compileSdk` follows `flutter.compileSdkVersion`, Java 17 is set
+  explicitly and the buildscript AGP is 8.13.1, as in 1.2.0-beta.3.
 
 The Dart code and native dependencies are unchanged, so it stays compatible
 with `flutter_inappwebview` 6.1.5 and the vendored
