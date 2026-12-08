@@ -1228,7 +1228,39 @@ class _PresentationEditorState extends State<PresentationEditor> {
   int _ribbonTab = 1;
   bool _showNotes = true;
   bool _showSidePane = true;
+  bool _thumbsCollapsed = false;
   int _sideTab = 0;
+
+  /// Faixa fina na borda de um painel lateral com um botão de recolher /
+  /// expandir. A faixa inteira é clicável para ser fácil de tocar no celular.
+  Widget _collapseHandle({
+    required bool pointLeft,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) =>
+      Material(
+        color: const Color(0xFFF3F3F3),
+        child: Tooltip(
+          message: tooltip,
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              width: 18,
+              decoration: const BoxDecoration(
+                border: Border.symmetric(
+                  vertical: BorderSide(color: Color(0xFFD6D6D6)),
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                pointLeft ? Icons.chevron_left : Icons.chevron_right,
+                size: 18,
+                color: Colors.black54,
+              ),
+            ),
+          ),
+        ),
+      );
 
   int get _currentIndex {
     final s = bus.currentSlide;
@@ -1259,7 +1291,20 @@ class _PresentationEditorState extends State<PresentationEditor> {
     );
   }
 
+  /// Starts the slideshow; a failure is reported instead of a silent tap.
   Future<void> _play({required bool fromStart, bool presenter = false}) async {
+    try {
+      await _startPresentation(fromStart: fromStart, presenter: presenter);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Não foi possível iniciar a apresentação: $error'),
+      ));
+    }
+  }
+
+  Future<void> _startPresentation(
+      {required bool fromStart, bool presenter = false}) async {
     if (bus.document.slides.isEmpty) return;
     final quizServerUrl = context.read<ProfessorController>().serverUrl;
     final session = PresentationSession(
@@ -1850,9 +1895,19 @@ class _PresentationEditorState extends State<PresentationEditor> {
                           return Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              SizedBox(
-                                width: constraints.maxWidth < 800 ? 130 : 210,
-                                child: _thumbnails(),
+                              if (!_thumbsCollapsed)
+                                SizedBox(
+                                  width:
+                                      constraints.maxWidth < 800 ? 130 : 210,
+                                  child: _thumbnails(),
+                                ),
+                              _collapseHandle(
+                                pointLeft: !_thumbsCollapsed,
+                                tooltip: _thumbsCollapsed
+                                    ? 'Mostrar miniaturas'
+                                    : 'Ocultar miniaturas',
+                                onTap: () => setState(
+                                    () => _thumbsCollapsed = !_thumbsCollapsed),
                               ),
                               Expanded(
                                 child: Column(
@@ -1869,10 +1924,23 @@ class _PresentationEditorState extends State<PresentationEditor> {
                                 ),
                               ),
                               if (_showSidePane &&
-                                  (wide || bus.selection.isNotEmpty))
+                                  (wide || bus.selection.isNotEmpty)) ...[
+                                _collapseHandle(
+                                  pointLeft: false,
+                                  tooltip: 'Ocultar painel',
+                                  onTap: () =>
+                                      setState(() => _showSidePane = false),
+                                ),
                                 SizedBox(
                                   width: wide ? 330 : 290,
                                   child: _sidePane(),
+                                ),
+                              ] else if (!_showSidePane)
+                                _collapseHandle(
+                                  pointLeft: true,
+                                  tooltip: 'Mostrar painel',
+                                  onTap: () =>
+                                      setState(() => _showSidePane = true),
                                 ),
                             ],
                           );
@@ -1894,12 +1962,15 @@ class _PresentationEditorState extends State<PresentationEditor> {
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Row(
           children: [
-            IconButton(
-              tooltip: 'Voltar',
-              color: Colors.white,
-              icon: const Icon(Icons.arrow_back, size: 20),
-              onPressed: () => Navigator.maybePop(context),
-            ),
+            // O editor costuma ser a tela raiz: voltar dali só deixava uma
+            // tela preta. A seta aparece apenas quando há para onde voltar.
+            if (Navigator.of(context).canPop())
+              IconButton(
+                tooltip: 'Voltar',
+                color: Colors.white,
+                icon: const Icon(Icons.arrow_back, size: 20),
+                onPressed: () => Navigator.maybePop(context),
+              ),
             IconButton(
               tooltip: 'Salvar (Ctrl+S)',
               color: Colors.white,

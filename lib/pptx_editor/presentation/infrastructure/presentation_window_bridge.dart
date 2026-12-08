@@ -26,7 +26,12 @@ class PresentationWindowBridge {
   final PresentationPeerChannel _channel;
 
   Future<void> attach() async {
-    await _channel.setMethodCallHandler(_handle);
+    try {
+      await _channel.setMethodCallHandler(_handle);
+    } catch (_) {
+      // No multi-window support here (web, a phone): present without a peer.
+      return;
+    }
     session.addListener(_broadcast);
     // The public window can be created after the presenter is already on a
     // slide. Ask for the authoritative state instead of waiting for the next
@@ -43,7 +48,11 @@ class PresentationWindowBridge {
 
   Future<void> detach() async {
     session.removeListener(_broadcast);
-    await _channel.setMethodCallHandler(null);
+    try {
+      await _channel.setMethodCallHandler(null);
+    } catch (_) {
+      // Nothing was registered on a platform without multi-window support.
+    }
   }
 
   Future<dynamic> _handle(MethodCall call) async {
