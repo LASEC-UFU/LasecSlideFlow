@@ -122,7 +122,8 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
           ).showSnackBar(SnackBar(content: Text(_autosave!.error!)));
           return;
         }
-        Navigator.of(context).pop();
+        // Sem tela anterior, sair daqui deixaria só uma tela preta.
+        if (Navigator.of(context).canPop()) Navigator.of(context).pop();
       },
       child: PresentationEditor(
         bus: bus,
