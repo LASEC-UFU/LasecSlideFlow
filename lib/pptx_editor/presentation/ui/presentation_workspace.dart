@@ -47,6 +47,30 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
 
   static const _lastDraftKey = 'presentation.lastDraftKey';
   static const _lastSourceNameKey = 'presentation.lastSourceName';
+  // Set while a just-opened presentation is settling. If the system closes
+  // the app in that window (out of memory), the next start does not reopen
+  // the same presentation and crash again.
+  static const _unstableKey = 'presentation.openingUnstable';
+  static const _settleTime = Duration(seconds: 20);
+  Timer? _settleTimer;
+
+  Future<void> _markUnstable() async {
+    _settleTimer?.cancel();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_unstableKey, true);
+    } catch (_) {
+      return;
+    }
+    _settleTimer = Timer(_settleTime, () async {
+      try {
+        await (await SharedPreferences.getInstance()).remove(_unstableKey);
+      } catch (_) {
+        // Next start just skips restoring once.
+      }
+    });
+  }
+
   static String _lastSlideKey(String draftKey) =>
       'presentation.lastSlide.$draftKey';
 
@@ -57,6 +81,7 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
     _draftKey = key;
     _originalPptx = original;
     _autosave?.switchStore(store);
+    unawaited(_markUnstable());
     unawaited(() async {
       try {
         if (original != null) await store.writeSource(original);
@@ -123,6 +148,17 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
       final prefs = await SharedPreferences.getInstance();
       final key = prefs.getString(_lastDraftKey);
       if (key == null) return null;
+      if (prefs.getBool(_unstableKey) ?? false) {
+        // The app closed right after this presentation was opened.
+        await prefs.remove(_unstableKey);
+        await prefs.remove(_lastDraftKey);
+        _loadError = 'O app fechou logo depois de abrir '
+            '"${prefs.getString(_lastSourceNameKey) ?? 'a apresentação'}", '
+            'por isso ela não foi reaberta automaticamente. O rascunho '
+            'continua salvo; abra o arquivo de novo se quiser.';
+        return null;
+      }
+      await _markUnstable();
       final store = FilePresentationProjectStore(key);
       final PresentationProjectStore generic = store;
       if (generic is! BinaryPresentationProjectStore) return null;
@@ -207,6 +243,7 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _saveSlideTimer?.cancel();
+    _settleTimer?.cancel();
     _bus?.removeListener(_rememberSlide);
     _autosave?.dispose();
     _bus?.dispose();
