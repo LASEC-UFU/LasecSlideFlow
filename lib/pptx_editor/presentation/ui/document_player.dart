@@ -10,6 +10,7 @@ import 'quiz_question_bank.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -201,6 +202,14 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
   final _focus = FocusNode();
   Timer? _timer;
   Timer? _hideControls;
+
+  /// Pinça com dois dedos amplia uma parte do slide (telas de toque).
+  final _zoom = TransformationController();
+  int _gesturePointers = 0;
+  static bool get _touchZoom =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _zoomed => _zoom.value.getMaxScaleOnAxis() > 1.01;
   bool _black = false;
   bool _controlsVisible = false;
   bool _dashboardCoreAvailable = false;
@@ -283,6 +292,7 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
     if (widget.session == null) _session.dispose();
     _timer?.cancel();
     _hideControls?.cancel();
+    _zoom.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -296,7 +306,10 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
       final changedSlide = _index != _session.slideIndex;
       _index = _session.slideIndex;
       _black = _session.blackout;
-      if (changedSlide) _controlsVisible = false;
+      if (changedSlide) {
+        _controlsVisible = false;
+        _zoom.value = Matrix4.identity();
+      }
     });
     if (lostAudienceRole ||
         (isAudience &&
@@ -836,20 +849,25 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
           child: Stack(
             children: [
               Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _slide.source.advanceOnClick ? _next : null,
-                  onSecondaryTap: _previous,
-                  // Touch screens have no hover or keyboard: swipe to change
-                  // slides and long-press to show the controls.
-                  onHorizontalDragEnd: (details) {
-                    final velocity = details.primaryVelocity ?? 0;
-                    if (velocity < -200) _next();
-                    if (velocity > 200) _previous();
-                  },
-                  onLongPress: _hideAudienceControls ? null : _revealControls,
-                  child: _black ? const SizedBox.expand() : _transitionCanvas(),
-                ),
+                child: _touchZoom
+                    ? _touchSlide()
+                    : GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _slide.source.advanceOnClick ? _next : null,
+                        onSecondaryTap: _previous,
+                        // Touch screens have no hover or keyboard: swipe to change
+                        // slides and long-press to show the controls.
+                        onHorizontalDragEnd: (details) {
+                          final velocity = details.primaryVelocity ?? 0;
+                          if (velocity < -200) _next();
+                          if (velocity > 200) _previous();
+                        },
+                        onLongPress:
+                            _hideAudienceControls ? null : _revealControls,
+                        child: _black
+                            ? const SizedBox.expand()
+                            : _transitionCanvas(),
+                      ),
               ),
               if (!_hideAudienceControls)
                 Positioned(
@@ -900,6 +918,40 @@ class _DocumentPlayerState extends State<DocumentPlayer> {
       ),
     );
   }
+
+  /// Slide em tela de toque: pinça amplia/reduz uma região, um dedo arrasta a
+  /// área ampliada; sem zoom, deslizar troca de slide. Com zoom, um toque
+  /// volta ao tamanho normal em vez de avançar.
+  Widget _touchSlide() => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (_zoomed) {
+            setState(() => _zoom.value = Matrix4.identity());
+          } else if (_slide.source.advanceOnClick) {
+            _next();
+          }
+        },
+        onLongPress: _hideAudienceControls ? null : _revealControls,
+        child: InteractiveViewer(
+          transformationController: _zoom,
+          minScale: 1,
+          maxScale: 6,
+          onInteractionStart: (details) =>
+              _gesturePointers = details.pointerCount,
+          onInteractionUpdate: (details) => _gesturePointers =
+              math.max(_gesturePointers, details.pointerCount),
+          onInteractionEnd: (details) {
+            final wasPinch = _gesturePointers > 1;
+            _gesturePointers = 0;
+            if (wasPinch || _zoomed) return;
+            final velocity = details.velocity.pixelsPerSecond;
+            if (velocity.dx.abs() < velocity.dy.abs()) return;
+            if (velocity.dx < -200) _next();
+            if (velocity.dx > 200) _previous();
+          },
+          child: _black ? const SizedBox.expand() : _transitionCanvas(),
+        ),
+      );
 
   void _revealControls() {
     if (!_controlsVisible) setState(() => _controlsVisible = true);

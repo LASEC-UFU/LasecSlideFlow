@@ -619,23 +619,20 @@ class PresentationTools {
         case 'shape.listPresets':
           return {'ok': true, 'presets': OoxmlGeometry.presetNames};
         case 'import.pptx':
+          return importPptxBytes(
+            base64Decode(input['base64'] as String),
+            origin: origin,
+          );
         case 'import.package':
         case 'import.xml':
           try {
             final parser = PptxParser();
-            final pptxBytes = name == 'import.pptx'
-                ? base64Decode(input['base64'] as String)
-                : null;
-            final document = name == 'import.pptx'
-                ? PresentationDocument.fromPresentation(
-                    parser.parse(pptxBytes!),
+            const Uint8List? pptxBytes = null;
+            final document = name == 'import.package'
+                ? PresentationPackage().decode(
+                    base64Decode(input['base64'] as String),
                   )
-                : name == 'import.package'
-                    ? PresentationPackage().decode(
-                        base64Decode(input['base64'] as String),
-                      )
-                    : PresentationPackage()
-                        .decodeXml(input['xml'] as String, {});
+                : PresentationPackage().decodeXml(input['xml'] as String, {});
             onBeforeSourceChanged?.call();
             bus.replaceDocument(document, origin: origin);
             _clipboard = null;
@@ -955,6 +952,45 @@ class PresentationTools {
           }),
     ];
     if (commands.isNotEmpty) bus.executeBatch(commands, origin: origin);
+  }
+
+  /// Abre um PPTX direto dos bytes, sem passar por base64 (evita cópias
+  /// extras do arquivo inteiro na memória em aparelhos com pouca RAM).
+  Map<String, Object?> importPptxBytes(
+    Uint8List pptxBytes, {
+    CommandOrigin origin = CommandOrigin.agent,
+  }) {
+    try {
+      final parser = PptxParser();
+      final document = PresentationDocument.fromPresentation(
+        parser.parse(pptxBytes),
+      );
+      onBeforeSourceChanged?.call();
+      bus.replaceDocument(document, origin: origin);
+      _clipboard = null;
+      _clipboardSlideId = null;
+      _clipboardSourceIndex = null;
+      _originalPptx = pptxBytes;
+      onSourceChanged?.call(pptxBytes);
+      return {
+        'ok': true,
+        'document': document.describe(),
+        'warnings': parser.warnings,
+      };
+    } on OutOfMemoryError {
+      return {
+        'ok': false,
+        'code': 'out_of_memory',
+        'message': 'Não foi possível abrir: o arquivo é grande demais para a '
+            'memória disponível neste aparelho.',
+      };
+    } catch (e) {
+      return {
+        'ok': false,
+        'code': 'invalid_import',
+        'message': 'Não foi possível abrir: $e',
+      };
+    }
   }
 
   void _validate(String name, Map<String, Object?> input) {

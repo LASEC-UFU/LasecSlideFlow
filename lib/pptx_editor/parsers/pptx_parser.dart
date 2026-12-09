@@ -96,7 +96,10 @@ class PptxParser {
   final List<String> _warnings = [];
   List<String> get warnings => List.unmodifiable(_warnings);
 
-  final Map<String, Uint8List> _files = {};
+  /// Partes do pacote, descompactadas sob demanda. Descompactar o ZIP inteiro
+  /// de uma vez (vídeos, áudios, mídias não referenciadas) estoura a memória
+  /// em aparelhos Android com PPTX grandes.
+  final _LazyZipParts _files = _LazyZipParts();
   final Map<String, XmlDocument?> _xmlCache = {};
   final Map<String, Map<String, String>> _relsCache = {};
   final Map<String, Map<String, String>> _externalHyperlinkCache = {};
@@ -233,10 +236,7 @@ class PptxParser {
     _tableStyles.clear();
     _defaultTableStyleId = null;
 
-    final archive = ZipDecoder().decodeBytes(pptxBytes);
-    for (final f in archive.files) {
-      if (f.isFile) _files[f.name] = f.content;
-    }
+    _files.load(ZipDecoder().decodeBytes(pptxBytes));
 
     final rootRels = _rels('');
     final presentationPath = rootRels.values.firstWhere(
@@ -298,8 +298,8 @@ class PptxParser {
               throw const FormatException(
                   'Duplicate Lazec metadata custom XML parts.');
             }
-            metadataPart = PptxMetadataPart.decodeCustomXml(
-                Uint8List.fromList(bytes));
+            metadataPart =
+                PptxMetadataPart.decodeCustomXml(Uint8List.fromList(bytes));
           } catch (e) {
             metadataError = 'Parte custom XML Lazec invÃ¡lida.';
             _warnings.add('Falha ao validar $customXmlPath ($e).');
@@ -2809,5 +2809,38 @@ class PptxParser {
       autoFit: autoFit,
       warp: bodyPr.child('prstTxWarp')?.attr('prst') ?? base.warp,
     );
+  }
+}
+
+/// Acesso somente-leitura às partes de um ZIP, descompactando cada parte só
+/// quando ela é lida pela primeira vez.
+class _LazyZipParts {
+  final Map<String, ArchiveFile> _entries = {};
+  final Map<String, Uint8List> _bytes = {};
+
+  void load(Archive archive) {
+    clear();
+    for (final file in archive.files) {
+      if (file.isFile) _entries[file.name] = file;
+    }
+  }
+
+  Uint8List? operator [](String path) {
+    final cached = _bytes[path];
+    if (cached != null) return cached;
+    final entry = _entries[path];
+    if (entry == null) return null;
+    final bytes = entry.readBytes() ?? Uint8List(0);
+    // O ArchiveFile guarda sua própria cópia descompactada; libera-a para
+    // manter só a referência deste cache.
+    entry.clear();
+    _entries.remove(path);
+    _bytes[path] = bytes;
+    return bytes;
+  }
+
+  void clear() {
+    _entries.clear();
+    _bytes.clear();
   }
 }
