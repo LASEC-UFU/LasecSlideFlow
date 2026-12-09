@@ -355,21 +355,21 @@ class _PresentationEditorState extends State<PresentationEditor> {
       final bytes = await file.readAsBytes();
       if (!mounted) return;
       final ext = file.extension?.toLowerCase();
-      final result = tools.call(
-        ext == 'pptx'
-            ? 'import.pptx'
-            : ext == 'xml'
-                ? 'import.xml'
-                : ext == 'json'
-                    ? 'project.open'
-                    : 'import.package',
-        ext == 'xml'
-            ? {'xml': utf8.decode(bytes)}
-            : ext == 'json'
-                ? {'project': utf8.decode(bytes)}
-                : {'base64': base64Encode(bytes)},
-        origin: CommandOrigin.ui,
-      );
+      final result = ext == 'pptx'
+          ? tools.importPptxBytes(bytes, origin: CommandOrigin.ui)
+          : tools.call(
+              ext == 'xml'
+                  ? 'import.xml'
+                  : ext == 'json'
+                      ? 'project.open'
+                      : 'import.package',
+              ext == 'xml'
+                  ? {'xml': utf8.decode(bytes)}
+                  : ext == 'json'
+                      ? {'project': utf8.decode(bytes)}
+                      : {'base64': base64Encode(bytes)},
+              origin: CommandOrigin.ui,
+            );
       if (result['ok'] != true) throw StateError(result['message'] as String);
       setState(() {
         _originalPptx = ext == 'pptx' ? bytes : null;
@@ -1389,8 +1389,9 @@ class _PresentationEditorState extends State<PresentationEditor> {
     }
     bool? initialFullScreen;
     // The desktop window follows the presenter role; a tablet stays as is.
-    final windowFollowsRole =
-        publicOpened && !kIsWeb && defaultTargetPlatform != TargetPlatform.android;
+    final windowFollowsRole = publicOpened &&
+        !kIsWeb &&
+        defaultTargetPlatform != TargetPlatform.android;
     if (windowFollowsRole) {
       try {
         initialFullScreen = await windowManager.isFullScreen();
@@ -1878,77 +1879,93 @@ class _PresentationEditorState extends State<PresentationEditor> {
             child: Focus(
               autofocus: true,
               child: Scaffold(
-                body: Column(
-                  children: [
-                    _titleBar(),
-                    _ribbon(),
-                    if (widget.loadError != null)
-                      MaterialBanner(
-                        content: Text(widget.loadError!),
-                        backgroundColor: const Color(0xFFFFF4CE),
-                        actions: const [SizedBox.shrink()],
-                      ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final wide = constraints.maxWidth >= 1100;
-                          return Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (!_thumbsCollapsed)
-                                SizedBox(
-                                  width:
-                                      constraints.maxWidth < 800 ? 130 : 210,
-                                  child: _thumbnails(),
-                                ),
-                              _collapseHandle(
-                                pointLeft: !_thumbsCollapsed,
-                                tooltip: _thumbsCollapsed
-                                    ? 'Mostrar miniaturas'
-                                    : 'Ocultar miniaturas',
-                                onTap: () => setState(
-                                    () => _thumbsCollapsed = !_thumbsCollapsed),
-                              ),
-                              Expanded(
-                                child: Column(
+                // No Android (edge-to-edge) a barra de título ficava sob a
+                // barra de status do sistema, que engolia os toques no botão
+                // de apresentar. A faixa do sistema fica na cor da barra.
+                backgroundColor: _accent,
+                body: SafeArea(
+                  bottom: false,
+                  child: ColoredBox(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    child: SafeArea(
+                      top: false,
+                      child: Column(
+                        children: [
+                          _titleBar(),
+                          _ribbon(),
+                          if (widget.loadError != null)
+                            MaterialBanner(
+                              content: Text(widget.loadError!),
+                              backgroundColor: const Color(0xFFFFF4CE),
+                              actions: const [SizedBox.shrink()],
+                            ),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final wide = constraints.maxWidth >= 1100;
+                                return Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
+                                    if (!_thumbsCollapsed)
+                                      SizedBox(
+                                        width: constraints.maxWidth < 800
+                                            ? 130
+                                            : 210,
+                                        child: _thumbnails(),
+                                      ),
+                                    _collapseHandle(
+                                      pointLeft: !_thumbsCollapsed,
+                                      tooltip: _thumbsCollapsed
+                                          ? 'Mostrar miniaturas'
+                                          : 'Ocultar miniaturas',
+                                      onTap: () => setState(() =>
+                                          _thumbsCollapsed = !_thumbsCollapsed),
+                                    ),
                                     Expanded(
-                                      child: RepaintBoundary(
-                                        key: _previewKey,
-                                        child: _canvas(),
+                                      child: Column(
+                                        children: [
+                                          Expanded(
+                                            child: RepaintBoundary(
+                                              key: _previewKey,
+                                              child: _canvas(),
+                                            ),
+                                          ),
+                                          if (_showNotes &&
+                                              bus.currentSlide != null)
+                                            _notesPane(),
+                                        ],
                                       ),
                                     ),
-                                    if (_showNotes && bus.currentSlide != null)
-                                      _notesPane(),
+                                    if (_showSidePane &&
+                                        (wide || bus.selection.isNotEmpty)) ...[
+                                      _collapseHandle(
+                                        pointLeft: false,
+                                        tooltip: 'Ocultar painel',
+                                        onTap: () => setState(
+                                            () => _showSidePane = false),
+                                      ),
+                                      SizedBox(
+                                        width: wide ? 330 : 290,
+                                        child: _sidePane(),
+                                      ),
+                                    ] else if (!_showSidePane)
+                                      _collapseHandle(
+                                        pointLeft: true,
+                                        tooltip: 'Mostrar painel',
+                                        onTap: () => setState(
+                                            () => _showSidePane = true),
+                                      ),
                                   ],
-                                ),
-                              ),
-                              if (_showSidePane &&
-                                  (wide || bus.selection.isNotEmpty)) ...[
-                                _collapseHandle(
-                                  pointLeft: false,
-                                  tooltip: 'Ocultar painel',
-                                  onTap: () =>
-                                      setState(() => _showSidePane = false),
-                                ),
-                                SizedBox(
-                                  width: wide ? 330 : 290,
-                                  child: _sidePane(),
-                                ),
-                              ] else if (!_showSidePane)
-                                _collapseHandle(
-                                  pointLeft: true,
-                                  tooltip: 'Mostrar painel',
-                                  onTap: () =>
-                                      setState(() => _showSidePane = true),
-                                ),
-                            ],
-                          );
-                        },
+                                );
+                              },
+                            ),
+                          ),
+                          _statusBar(),
+                        ],
                       ),
                     ),
-                    _statusBar(),
-                  ],
+                  ),
                 ),
               ),
             ),
