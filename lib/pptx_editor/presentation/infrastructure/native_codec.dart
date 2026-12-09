@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import '../../models/pptx_models.dart';
 
@@ -7,11 +8,51 @@ import '../../models/pptx_models.dart';
 ///
 /// Campos acrescentados depois da primeira versão são opcionais na leitura,
 /// para que projetos salvos anteriormente continuem abrindo.
+bool _deferBytes = false;
+
+/// Bytes deixados para o codificador JSON converter um de cada vez.
+class _DeferredBytes {
+  final Uint8List bytes;
+  const _DeferredBytes(this.bytes);
+}
+
+/// SHA-256 de `utf8.encode(jsonEncode(encodeNative(value)))` sem montar essa
+/// string: imagens grandes viram base64 uma de cada vez e vão direto para o
+/// hash. O resultado é idêntico ao cálculo antigo (rascunhos continuam
+/// abrindo), mas sem multiplicar o tamanho do arquivo na memória.
+Digest nativeContentHash(Object? value) {
+  final Object? tree;
+  _deferBytes = true;
+  try {
+    tree = encodeNative(value);
+  } finally {
+    _deferBytes = false;
+  }
+  late Digest digest;
+  final output = ChunkedConversionSink<Digest>.withCallback(
+    (digests) => digest = digests.single,
+  );
+  final hashInput = sha256.startChunkedConversion(output);
+  final encoder = JsonUtf8Encoder(
+    null,
+    (Object? item) => item is _DeferredBytes
+        ? base64Encode(item.bytes)
+        : throw JsonUnsupportedObjectError(item),
+    64 * 1024,
+  );
+  final json = encoder.startChunkedConversion(hashInput);
+  json.add(tree);
+  json.close();
+  return digest;
+}
+
 Object? encodeNative(Object? value) {
   if (value == null || value is String || value is num || value is bool) {
     return value;
   }
-  if (value is Uint8List) return base64Encode(value);
+  if (value is Uint8List) {
+    return _deferBytes ? _DeferredBytes(value) : base64Encode(value);
+  }
   if (value is Color) return value.toARGB32();
   if (value is Enum) return value.name;
   if (value is RelativeRect) {

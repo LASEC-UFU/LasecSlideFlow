@@ -954,6 +954,100 @@ class PresentationTools {
     if (commands.isNotEmpty) bus.executeBatch(commands, origin: origin);
   }
 
+  /// Abre um PPTX como o PowerPoint: todos os slides aparecem na hora, em
+  /// branco, e são desenhados um a um — primeiro o slide selecionado, depois
+  /// os seguintes. Ao tocar num slide ainda vazio ele passa a ser o próximo.
+  /// [yieldToUi] devolve o controle à interface entre um slide e outro.
+  Future<Map<String, Object?>> importPptxProgressive(
+    Uint8List pptxBytes, {
+    CommandOrigin origin = CommandOrigin.ui,
+    Future<void> Function()? yieldToUi,
+    Future<void> Function(PresentationDocument skeleton)? onSkeleton,
+  }) async {
+    final pause = yieldToUi ?? () => Future<void>.delayed(Duration.zero);
+    final parser = PptxParser();
+    int? token;
+    try {
+      final count = parser.open(pptxBytes);
+      PresentationDocument build({required bool complete}) =>
+          PresentationDocument.fromPresentation(
+              parser.snapshot(complete: complete));
+      onBeforeSourceChanged?.call();
+      final skeleton = build(complete: false);
+      token = bus.beginLoading(skeleton, total: count);
+      await onSkeleton?.call(skeleton);
+      final sinceUpdate = Stopwatch()..start();
+      var done = 0;
+      while (done < count) {
+        if (!bus.isCurrentLoad(token)) {
+          return {
+            'ok': false,
+            'code': 'cancelled',
+            'message': 'A abertura foi substituída por outro documento.',
+          };
+        }
+        final next = _nextSlideToLoad(parser);
+        parser.parseSlideAt(next);
+        done++;
+        final isCurrent = bus.document.slides
+                .indexWhere((slide) => slide.id == bus.currentSlideId) ==
+            next;
+        if (isCurrent || sinceUpdate.elapsedMilliseconds > 250) {
+          bus.updateLoading(token, build(complete: false), done: done);
+          sinceUpdate.reset();
+        }
+        await pause();
+      }
+      if (!bus.isCurrentLoad(token)) {
+        return {
+          'ok': false,
+          'code': 'cancelled',
+          'message': 'A abertura foi substituída por outro documento.',
+        };
+      }
+      final document = build(complete: true);
+      bus.finishLoading(token, document, origin: origin);
+      _clipboard = null;
+      _clipboardSlideId = null;
+      _clipboardSourceIndex = null;
+      _originalPptx = pptxBytes;
+      onSourceChanged?.call(pptxBytes);
+      return {
+        'ok': true,
+        'document': document.describe(),
+        'warnings': parser.warnings,
+      };
+    } on OutOfMemoryError {
+      if (token != null) bus.abortLoading(token);
+      return {
+        'ok': false,
+        'code': 'out_of_memory',
+        'message': 'Não foi possível abrir: o arquivo é grande demais para a '
+            'memória disponível neste aparelho.',
+      };
+    } catch (e) {
+      if (token != null) bus.abortLoading(token);
+      return {
+        'ok': false,
+        'code': 'invalid_import',
+        'message': 'Não foi possível abrir: $e',
+      };
+    }
+  }
+
+  /// O slide selecionado primeiro; depois os seguintes, voltando ao início.
+  int _nextSlideToLoad(PptxParser parser) {
+    final count = parser.slideCount;
+    final current = bus.document.slides
+        .indexWhere((slide) => slide.id == bus.currentSlideId);
+    final start = current < 0 ? 0 : current;
+    for (var offset = 0; offset < count; offset++) {
+      final index = (start + offset) % count;
+      if (!parser.isSlideReady(index)) return index;
+    }
+    return 0;
+  }
+
   /// Abre um PPTX direto dos bytes, sem passar por base64 (evita cópias
   /// extras do arquivo inteiro na memória em aparelhos com pouca RAM).
   Map<String, Object?> importPptxBytes(

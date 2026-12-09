@@ -227,8 +227,82 @@ class PptxParser {
 
   // ── Ponto de entrada ───────────────────────────────────────────────────────
 
+  /// Lê o arquivo inteiro de uma vez.
   PresentationData parse(Uint8List pptxBytes) {
+    final count = open(pptxBytes);
+    for (var i = 0; i < count; i++) {
+      parseSlideAt(i);
+    }
+    return snapshot(complete: true);
+  }
+
+  // ── Abertura progressiva ─────────────────────────────────────────────────
+  // [open] lê só a estrutura (tamanho, tema, fontes, lista de slides) e é
+  // rápido; cada slide é desenhado depois com [parseSlideAt], na ordem que a
+  // interface preferir; [snapshot] monta o documento com o que já está pronto.
+
+  double _slideWidthEmu = 9144000;
+  double _slideHeightEmu = 6858000;
+  List<EmbeddedFontFace> _embeddedFonts = const [];
+  PptxMetadataPart? _metadataPart;
+  String? _metadataError;
+  Map<String, Uint8List> _lazecResources = const {};
+  final List<({String? path, String? persistentId})> _slideRefs = [];
+  final Map<int, SlideData> _parsedSlides = {};
+  final Set<int> _failedSlides = {};
+
+  int get slideCount => _slideRefs.length;
+  bool isSlideReady(int index) =>
+      _parsedSlides.containsKey(index) || _failedSlides.contains(index);
+
+  /// Desenha o slide [index] (uma vez); falhas viram avisos.
+  void parseSlideAt(int index) {
+    if (isSlideReady(index)) return;
+    final ref = _slideRefs[index];
+    final path = ref.path;
+    if (path == null) {
+      _failedSlides.add(index);
+      return;
+    }
+    try {
+      final slide = _parseSlide(index, path);
+      if (slide == null) {
+        _failedSlides.add(index);
+      } else {
+        _parsedSlides[index] = slide.copyWith(persistentId: ref.persistentId);
+      }
+    } catch (e) {
+      _failedSlides.add(index);
+      _warnings.add('Slide ${index + 1}: falha ao interpretar ($e).');
+    }
+  }
+
+  /// O documento com os slides prontos. Incompleto, os que faltam aparecem
+  /// em branco (mesmo ID), para a lista de slides já ter o tamanho final.
+  PresentationData snapshot({required bool complete}) => PresentationData(
+        slides: [
+          for (var i = 0; i < _slideRefs.length; i++)
+            if (_parsedSlides[i] case final slide?)
+              slide
+            else if (!complete)
+              SlideData(index: i, elements: const [])
+                  .copyWith(persistentId: _slideRefs[i].persistentId),
+        ],
+        slideWidthEmu: _slideWidthEmu,
+        slideHeightEmu: _slideHeightEmu,
+        theme: _theme,
+        embeddedFonts: _embeddedFonts,
+        lazecMetadata: _metadataPart?.toJson(),
+        lazecMetadataError: _metadataError,
+        lazecResources: _lazecResources,
+      );
+
+  /// Abre o pacote e lê só a estrutura; devolve o número de slides.
+  int open(Uint8List pptxBytes) {
     _warnings.clear();
+    _slideRefs.clear();
+    _parsedSlides.clear();
+    _failedSlides.clear();
     _files.clear();
     _xmlCache.clear();
     _relsCache.clear();
@@ -462,42 +536,28 @@ class PptxParser {
     final sldIdLst = presRoot.child('sldIdLst') ?? presRoot.deep('sldIdLst');
     final slideIds = sldIdLst?.children_('sldId').toList() ?? [];
 
-    final slides = <SlideData>[];
     for (var i = 0; i < slideIds.length; i++) {
       final actualRid = _extractRid(slideIds[i]);
+      final slidePath = actualRid == null ? null : presRels[actualRid];
       if (actualRid == null) {
         _warnings.add('Slide ${i + 1}: relacionamento ausente.');
-        continue;
-      }
-      final slidePath = presRels[actualRid];
-      if (slidePath == null) {
+      } else if (slidePath == null) {
         _warnings.add('Slide ${i + 1}: destino de $actualRid ausente.');
-        continue;
       }
-      try {
-        final slide = _parseSlide(i, slidePath);
-        if (slide != null) {
-          final nativeId = int.tryParse(slideIds[i].attr('id') ?? '');
-          final persistentId = nativeId == null
-              ? null
-              : metadataPart?.slideIds[nativeId] ?? 'pptx-$nativeId';
-          slides.add(slide.copyWith(persistentId: persistentId));
-        }
-      } catch (e) {
-        _warnings.add('Slide ${i + 1}: falha ao interpretar ($e).');
-      }
+      final nativeId = int.tryParse(slideIds[i].attr('id') ?? '');
+      final persistentId = nativeId == null
+          ? null
+          : metadataPart?.slideIds[nativeId] ?? 'pptx-$nativeId';
+      _slideRefs.add((path: slidePath, persistentId: persistentId));
     }
 
-    return PresentationData(
-      slides: slides,
-      slideWidthEmu: slideWidthEmu,
-      slideHeightEmu: slideHeightEmu,
-      theme: _theme,
-      embeddedFonts: embeddedFonts,
-      lazecMetadata: metadataPart?.toJson(),
-      lazecMetadataError: metadataError,
-      lazecResources: Map.unmodifiable(lazecResources),
-    );
+    _slideWidthEmu = slideWidthEmu;
+    _slideHeightEmu = slideHeightEmu;
+    _embeddedFonts = embeddedFonts;
+    _metadataPart = metadataPart;
+    _metadataError = metadataError;
+    _lazecResources = Map.unmodifiable(lazecResources);
+    return _slideRefs.length;
   }
 
   String _relationshipPartPath(String partPath) {

@@ -19,9 +19,11 @@ class PresentationPackage {
     final xml = utf8.encode(manifest);
     archive.addFile(ArchiveFile(manifestPath, xml.length, xml));
     for (final asset in assets.entries) {
-      archive.addFile(ArchiveFile(asset.key, asset.value.length, asset.value));
+      // Imagens e mídias já vêm comprimidas: deflate só gastaria tempo.
+      archive.addFile(ArchiveFile(asset.key, asset.value.length, asset.value)
+        ..compression = CompressionType.none);
     }
-    return Uint8List.fromList(ZipEncoder().encode(archive));
+    return ZipEncoder().encodeBytes(archive);
   }
 
   String encodeXml(

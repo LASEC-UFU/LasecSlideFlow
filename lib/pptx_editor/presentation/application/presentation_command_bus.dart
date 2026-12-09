@@ -68,8 +68,73 @@ class PresentationCommandBus extends ChangeNotifier {
   PresentationSlide? get currentSlide =>
       _document.slides.where((s) => s.id == _currentSlideId).firstOrNull;
   List<PresentationHistoryEntry> get history => List.unmodifiable(_undo);
-  bool get canUndo => _undo.isNotEmpty;
-  bool get canRedo => _redo.isNotEmpty;
+  bool get canUndo => !_loading && _undo.isNotEmpty;
+  bool get canRedo => !_loading && _redo.isNotEmpty;
+
+  // ── Abertura progressiva ──────────────────────────────────────────────────
+  // Uma apresentação grande aparece na hora com todos os slides em branco e
+  // eles vão sendo desenhados um a um, como no PowerPoint. Enquanto isso o
+  // documento muda sem entrar no histórico e edições ficam bloqueadas.
+  bool _loading = false;
+  int _loadingDone = 0;
+  int _loadingTotal = 0;
+  int _loadingGeneration = 0;
+  PresentationDocument? _beforeLoading;
+  bool get isLoading => _loading;
+  int get loadingDone => _loadingDone;
+  int get loadingTotal => _loadingTotal;
+
+  /// Starts a progressive load and returns its token; a newer load (or any
+  /// [replaceDocument]) invalidates older tokens.
+  int beginLoading(PresentationDocument skeleton, {required int total}) {
+    _beforeLoading = _loading ? _beforeLoading : _document;
+    _loading = true;
+    _loadingDone = 0;
+    _loadingTotal = total;
+    _document = skeleton;
+    _selection = {};
+    _reconcileSelection();
+    notifyListeners();
+    return ++_loadingGeneration;
+  }
+
+  bool isCurrentLoad(int token) => _loading && token == _loadingGeneration;
+
+  void updateLoading(int token, PresentationDocument partial,
+      {required int done}) {
+    if (!isCurrentLoad(token)) return;
+    _document = partial;
+    _loadingDone = done;
+    _reconcileSelection();
+    notifyListeners();
+  }
+
+  void finishLoading(int token, PresentationDocument complete,
+      {CommandOrigin origin = CommandOrigin.ui}) {
+    if (!isCurrentLoad(token)) return;
+    final before = _beforeLoading ?? _document;
+    _loading = false;
+    _beforeLoading = null;
+    _loadingDone = _loadingTotal;
+    _undo.add(
+      PresentationHistoryEntry(before, complete, origin, ['project.open']),
+    );
+    if (_undo.length > historyLimit) _undo.removeAt(0);
+    _redo.clear();
+    _document = complete;
+    _reconcileSelection();
+    notifyListeners();
+  }
+
+  /// Gives up a load (e.g. it failed) and shows the previous document again.
+  void abortLoading(int token) {
+    if (!isCurrentLoad(token)) return;
+    _loading = false;
+    _document = _beforeLoading ?? _document;
+    _beforeLoading = null;
+    _reconcileSelection();
+    notifyListeners();
+  }
 
   void selectSlide(String id) {
     if (!_document.slides.any((s) => s.id == id)) {
@@ -101,6 +166,10 @@ class PresentationCommandBus extends ChangeNotifier {
     CommandOrigin origin = CommandOrigin.ui,
   }) {
     if (commands.isEmpty) return;
+    if (_loading) {
+      throw const CommandFailure(
+          'loading', 'Aguarde a apresentação terminar de abrir.');
+    }
     if (commands.length > 200) {
       throw const CommandFailure('batch_limit', 'Máximo de 200 comandos.');
     }
@@ -179,6 +248,12 @@ class PresentationCommandBus extends ChangeNotifier {
     PresentationDocument value, {
     CommandOrigin origin = CommandOrigin.ui,
   }) {
+    if (_loading) {
+      // Another document replaces one still loading: drop that load.
+      _loading = false;
+      _loadingGeneration++;
+      _beforeLoading = null;
+    }
     _undo.add(
       PresentationHistoryEntry(_document, value, origin, ['project.open']),
     );
@@ -283,8 +358,8 @@ class PresentationCommandBus extends ChangeNotifier {
         throw const CommandFailure('invalid_input', 'Código Python inválido.');
       }
       final activityId = _id(withSlide);
-      final activity =
-          PythonActivity(code: rawCode).toActivity(id: activityId, slideId: slideId);
+      final activity = PythonActivity(code: rawCode)
+          .toActivity(id: activityId, slideId: slideId);
       final slideWidth = d.source.canvasWidth;
       final slideHeight = d.source.canvasHeight;
       final previewLayer = PresentationLayer(
@@ -307,7 +382,10 @@ class PresentationCommandBus extends ChangeNotifier {
       );
       final withPreview = withSlide.withSlides([
         for (final item in withSlide.slides)
-          if (item.id == slideId) item.copyWith(layers: [previewLayer]) else item,
+          if (item.id == slideId)
+            item.copyWith(layers: [previewLayer])
+          else
+            item,
       ]);
       final metadata = PresentationMetadataStore(
         presentationId: d.metadata.presentationId,
@@ -493,11 +571,14 @@ class PresentationCommandBus extends ChangeNotifier {
           slide.copyWith(layers: [
             for (final layer in slide.layers)
               if (layer.content is ImageElement &&
-                  ((layer.content as ImageElement).altText?.startsWith(prefix) ??
+                  ((layer.content as ImageElement)
+                          .altText
+                          ?.startsWith(prefix) ??
                       false))
                 layer.copyWith(
                     content: (layer.content as ImageElement).copyWith(
-                        imageBytes: preview ??= PythonSlidePreview.render(code)))
+                        imageBytes: preview ??=
+                            PythonSlidePreview.render(code)))
               else
                 layer,
           ]),
@@ -2420,8 +2501,8 @@ class PresentationCommandBus extends ChangeNotifier {
     }
     final issues = definition.validate();
     if (issues.isNotEmpty) {
-      throw CommandFailure(
-          'invalid_input', 'Configuração de Quiz inválida: ${issues.join('; ')}.');
+      throw CommandFailure('invalid_input',
+          'Configuração de Quiz inválida: ${issues.join('; ')}.');
     }
     return definition;
   }

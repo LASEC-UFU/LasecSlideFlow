@@ -11,6 +11,14 @@ abstract class PresentationProjectStore {
   Future<void> write(String project);
 }
 
+/// Store that keeps the package as raw bytes. Avoids base64 copies of the
+/// whole project, which run phones out of memory on large presentations.
+abstract interface class BinaryPresentationProjectStore {
+  /// The newest readable draft, or null when there is none in this format.
+  Future<PresentationDocument?> readDocument();
+  Future<void> writeBytes(Uint8List package);
+}
+
 class LocalPresentationProjectStore implements PresentationProjectStore {
   final String key;
   LocalPresentationProjectStore(this.key);
@@ -45,6 +53,9 @@ class PresentationAutosave extends ChangeNotifier {
     bus.addListener(_changed);
   }
   void _changed() {
+    // A presentation still being drawn slide by slide is not saved until it
+    // is complete; the first save after loading writes the whole deck.
+    if (bus.isLoading) return;
     if (identical(bus.document, _observed)) return;
     _observed = bus.document;
     dirty = true;
@@ -61,7 +72,12 @@ class PresentationAutosave extends ChangeNotifier {
       saving = true;
       if (!_disposed) notifyListeners();
       try {
-        await destination.write(base64Encode(codec.encode(document)));
+        if (destination is BinaryPresentationProjectStore) {
+          await (destination as BinaryPresentationProjectStore)
+              .writeBytes(codec.encode(document));
+        } else {
+          await destination.write(base64Encode(codec.encode(document)));
+        }
         error = null;
         if (identical(bus.document, document) &&
             identical(store, destination)) {
