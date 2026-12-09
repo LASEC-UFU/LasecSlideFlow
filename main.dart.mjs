@@ -117,7 +117,7 @@ class CompiledApp {
       CM: (x0,x1) => x0.removeAttribute(x1),
       CN: (x0,x1,x2,x3) => x0.generateKey(x1,x2,x3),
       CO: x0 => x0.body,
-      D: Function.prototype.call.bind(BigInt.prototype.toString),
+      D: Function.prototype.call.bind(String.prototype.indexOf),
       DB: (x0,x1) => x0.focus(x1),
       DC: Function.prototype.call.bind(DataView.prototype.setInt8),
       DD: o => {
@@ -136,15 +136,7 @@ class CompiledApp {
       DM: x0 => x0.load(),
       DN: (x0,x1,x2,x3,x4) => x0.wrapKey(x1,x2,x3,x4),
       DO: x0 => x0.assetBase,
-      E: (exn) => {
-        let stackString = exn.toString();
-        let frames = stackString.split('\n');
-        let drop = 4;
-        if (frames[0].startsWith('Error')) {
-            drop += 1;
-        }
-        return frames.slice(drop).join('\n');
-      },
+      E: o => o,
       EB: () => ({}),
       EC: Function.prototype.call.bind(DataView.prototype.getInt8),
       ED: x0 => x0.tabIndex,
@@ -163,7 +155,7 @@ class CompiledApp {
       EM: (x0,x1) => { x0.loop = x1 },
       EN: (x0,x1,x2) => x0.exportKey(x1,x2),
       EO: x0 => x0.loader,
-      F: () => new Error().stack,
+      F: s => JSON.stringify(s),
       FB: (o, p, v) => o[p] = v,
       FC: o => {
         if (o === null || o === undefined) return 0;
@@ -182,7 +174,11 @@ class CompiledApp {
       FM: (x0,x1) => { x0.volume = x1 },
       FN: x0 => x0.crypto,
       FO: () => globalThis._flutter,
-      G: s => JSON.stringify(s),
+      G: o => {
+        if (o === undefined || o === null) return 0;
+        if (typeof o === 'number') return 1;
+        return 2;
+      },
       GB: () => [],
       GC: (o, start, length) => new Float64Array(o.buffer, o.byteOffset + start, length),
       GD: x0 => x0.activeElement,
@@ -196,7 +192,7 @@ class CompiledApp {
       GL: (x0,x1) => x0.readAsText(x1),
       GM: (x0,x1) => { x0.muted = x1 },
       GN: x0 => x0.isSecureContext,
-      H: Function.prototype.call.bind(Number.prototype.toString),
+      H: x0 => x0.index,
       HB: (a, i) => a.push(i),
       HC: (o, start, length) => new Float32Array(o.buffer, o.byteOffset + start, length),
       HD: x0 => x0.parentNode,
@@ -210,7 +206,15 @@ class CompiledApp {
       HL: (x0,x1) => { x0.onerror = x1 },
       HM: (x0,x1) => { x0.src = x1 },
       HN: (wasmFunction,f) => finalizeWrapper(f, function(x0,x1,x2) { return wasmFunction(f,arguments.length,x0,x1,x2) }),
-      I: Function.prototype.call.bind(String.prototype.indexOf),
+      I: (exn) => {
+        let stackString = exn.toString();
+        let frames = stackString.split('\n');
+        let drop = 4;
+        if (frames[0].startsWith('Error')) {
+            drop += 1;
+        }
+        return frames.slice(drop).join('\n');
+      },
       IB: x0 => new Int8Array(x0),
       IC: (o, start, length) => new Uint32Array(o.buffer, o.byteOffset + start, length),
       ID: x0 => x0.tagName,
@@ -224,7 +228,7 @@ class CompiledApp {
       IL: (x0,x1) => { x0.onload = x1 },
       IM: x0 => x0.message,
       IN: (x0,x1) => { x0.nativeCommunication = x1 },
-      J: (s, p, i) => s.lastIndexOf(p, i),
+      J: () => new Error().stack,
       JB: (jsArray, jsArrayOffset, wasmArray, wasmArrayOffset, length) => {
         const getValue = dartInstance.exports.$wasmI8ArrayGet;
         for (let i = 0; i < length; i++) {
@@ -243,7 +247,7 @@ class CompiledApp {
       JL: x0 => x0.name,
       JM: x0 => x0.code,
       JN: (wasmFunction,f) => finalizeWrapper(f, function(x0,x1) { return wasmFunction(f,arguments.length,x0,x1) }),
-      K: o => o,
+      K: o => String(o),
       KB: x0 => new Uint8Array(x0),
       KC: (o, start, length) => new Uint16Array(o.buffer, o.byteOffset + start, length),
       KD: x0 => x0.clientY,
@@ -257,11 +261,7 @@ class CompiledApp {
       KL: x0 => x0.length,
       KM: x0 => x0.error,
       KN: (o, p, v) => o[p] = v,
-      L: o => {
-        if (o === undefined || o === null) return 0;
-        if (typeof o === 'number') return 1;
-        return 2;
-      },
+      L: o => o === undefined,
       LB: x0 => new Uint8ClampedArray(x0),
       LC: (o, start, length) => new Int16Array(o.buffer, o.byteOffset + start, length),
       LD: x0 => x0.clientX,
@@ -275,7 +275,7 @@ class CompiledApp {
       LL: x0 => x0.files,
       LM: (x0,x1) => x0.start(x1),
       LN: (o,s,v) => o[s] = v,
-      M: x0 => x0.index,
+      M: (x0,x1) => x0.exec(x1),
       MB: x0 => new Int16Array(x0),
       MC: (o, start, length) => new Uint8ClampedArray(o.buffer, o.byteOffset + start, length),
       MD: (x0,x1,x2) => x0.setAttribute(x1,x2),
@@ -289,7 +289,7 @@ class CompiledApp {
       ML: (x0,x1) => { x0.accept = x1 },
       MM: (x0,x1) => x0.end(x1),
       MN: () => Symbol("jsBoxedDartObjectProperty"),
-      N: o => String(o),
+      N: (x0,x1) => { x0.lastIndex = x1 },
       NB: (jsArray, jsArrayOffset, wasmArray, wasmArrayOffset, length) => {
         const getValue = dartInstance.exports.$wasmI16ArrayGet;
         for (let i = 0; i < length; i++) {
@@ -308,7 +308,7 @@ class CompiledApp {
       NL: (x0,x1) => { x0.type = x1 },
       NM: x0 => x0.length,
       NN: () => globalThis.window.flutter_inappwebview,
-      O: o => o === undefined,
+      O: o => o,
       OB: x0 => new Uint16Array(x0),
       OC: (o, start, length) => new Int8Array(o.buffer, o.byteOffset + start, length),
       OD: (ms, c) =>
@@ -323,7 +323,13 @@ class CompiledApp {
       OL: (x0,x1,x2,x3) => ({name: x0,iv: x1,additionalData: x2,tagLength: x3}),
       OM: x0 => x0.buffered,
       ON: (x0,x1) => x0.getResponseHeader(x1),
-      P: (x0,x1) => x0.exec(x1),
+      P: (s, m) => {
+        try {
+          return new RegExp(s, m);
+        } catch (e) {
+          return String(e);
+        }
+      },
       PB: x0 => new Int32Array(x0),
       PC: (x0,x1) => x0.querySelector(x1),
       PD: s => new Date(s * 1000).getTimezoneOffset() * 60,
@@ -341,7 +347,7 @@ class CompiledApp {
       PL: (x0,x1,x2) => globalThis.crypto.subtle.encrypt(x0,x1,x2),
       PM: x0 => x0.videoWidth,
       PN: x0 => x0.responseText,
-      Q: (x0,x1) => { x0.lastIndex = x1 },
+      Q: o => o instanceof RegExp,
       QB: (jsArray, jsArrayOffset, wasmArray, wasmArrayOffset, length) => {
         const getValue = dartInstance.exports.$wasmI32ArrayGet;
         for (let i = 0; i < length; i++) {
@@ -360,7 +366,7 @@ class CompiledApp {
       QL: (x0,x1,x2,x3,x4) => globalThis.crypto.subtle.importKey(x0,x1,x2,x3,x4),
       QM: x0 => x0.videoHeight,
       QN: (x0,x1) => x0.send(x1),
-      R: o => o,
+      R: (string, times) => string.repeat(times),
       RB: x0 => new Uint32Array(x0),
       RC: x0 => x0.length,
       RD: (handle) => clearTimeout(handle),
@@ -374,13 +380,7 @@ class CompiledApp {
       RL: () => globalThis.window.isSecureContext,
       RM: x0 => x0.duration,
       RN: x0 => x0.status,
-      S: (s, m) => {
-        try {
-          return new RegExp(s, m);
-        } catch (e) {
-          return String(e);
-        }
-      },
+      S: (s, p, i) => s.lastIndexOf(p, i),
       SB: x0 => new Float32Array(x0),
       SC: (x0,x1) => x0.querySelectorAll(x1),
       SD: (x0,x1) => x0.closest(x1),
@@ -394,7 +394,7 @@ class CompiledApp {
       SL: () => globalThis.crypto.subtle,
       SM: (x0,x1) => { x0.playsInline = x1 },
       SN: (x0,x1,x2) => x0.setRequestHeader(x1,x2),
-      T: o => o instanceof RegExp,
+      T: o => o,
       TB: (jsArray, jsArrayOffset, wasmArray, wasmArrayOffset, length) => {
         const getValue = dartInstance.exports.$wasmF32ArrayGet;
         for (let i = 0; i < length; i++) {
@@ -413,7 +413,11 @@ class CompiledApp {
       TL: (x0,x1,x2) => globalThis.crypto.subtle.decrypt(x0,x1,x2),
       TM: (x0,x1) => { x0.controls = x1 },
       TN: (x0,x1,x2) => x0.setAttribute(x1,x2),
-      U: (string, times) => string.repeat(times),
+      U: o => {
+        if (o === undefined || o === null) return 0;
+        if (typeof o === 'boolean') return 1;
+        return 2;
+      },
       UB: x0 => new Float64Array(x0),
       UC: x0 => x0.remove(),
       UD: x0 => x0.top,
@@ -427,7 +431,7 @@ class CompiledApp {
       UL: (x0,x1,x2,x3) => ({name: x0,hash: x1,salt: x2,iterations: x3}),
       UM: (x0,x1) => { x0.autoplay = x1 },
       UN: (x0,x1) => { x0.csp = x1 },
-      V: o => o,
+      V: x0 => x0.dotAll,
       VB: (jsArray, jsArrayOffset, wasmArray, wasmArrayOffset, length) => {
         const getValue = dartInstance.exports.$wasmF64ArrayGet;
         for (let i = 0; i < length; i++) {
@@ -446,11 +450,7 @@ class CompiledApp {
       VL: (x0,x1,x2) => globalThis.crypto.subtle.deriveBits(x0,x1,x2),
       VM: (x0,x1) => { x0.id = x1 },
       VN: x0 => x0.csp,
-      W: o => {
-        if (o === undefined || o === null) return 0;
-        if (typeof o === 'boolean') return 1;
-        return 2;
-      },
+      W: x0 => x0.unicode,
       WB: x0 => new ArrayBuffer(x0),
       WC: (x0,x1) => x0.append(x1),
       WD: x0 => x0.left,
@@ -496,7 +496,7 @@ class CompiledApp {
       WL: x0 => x0.exitFullscreen(),
       WM: x0 => x0.currentTime,
       WN: (x0,x1) => { x0.name = x1 },
-      X: x0 => x0.dotAll,
+      X: x0 => x0.ignoreCase,
       XB: (x0,x1,x2) => new Uint8Array(x0,x1,x2),
       XC: (x0,x1,x2,x3) => x0.setProperty(x1,x2,x3),
       XD: x0 => x0.clientY,
@@ -515,7 +515,7 @@ class CompiledApp {
       XL: x0 => x0.requestFullscreen(),
       XM: x0 => x0.pause(),
       XN: x0 => x0.name,
-      Y: x0 => x0.unicode,
+      Y: x0 => x0.multiline,
       YB: (x0,x1,x2) => new DataView(x0,x1,x2),
       YC: x0 => x0.style,
       YD: x0 => x0.clientX,
@@ -529,7 +529,7 @@ class CompiledApp {
       YL: x0 => x0.documentElement,
       YM: x0 => x0.play(),
       YN: (x0,x1) => { x0.referrerPolicy = x1 },
-      Z: x0 => x0.ignoreCase,
+      Z: Function.prototype.call.bind(Number.prototype.toString),
       ZB: (o, p) => o[p],
       ZC: x0 => x0.debugShowSemanticsNodes,
       ZD: x0 => x0.changedTouches,
@@ -546,7 +546,7 @@ class CompiledApp {
       ZL: (wasmFunction,f) => finalizeWrapper(f, function(x0) { return wasmFunction(f,arguments.length,x0) }),
       ZM: x0 => x0.message,
       ZN: x0 => x0.referrerPolicy,
-      a: x0 => x0.multiline,
+      a: Function.prototype.call.bind(BigInt.prototype.toString),
       aB: (o) => new DataView(o.buffer, o.byteOffset, o.byteLength),
       aC: (x0,x1) => x0.warn(x1),
       aD: x0 => x0.offsetY,
