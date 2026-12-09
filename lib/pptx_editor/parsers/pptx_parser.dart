@@ -274,7 +274,25 @@ class PptxParser {
     } catch (e) {
       _failedSlides.add(index);
       _warnings.add('Slide ${index + 1}: falha ao interpretar ($e).');
+    } finally {
+      _releaseSlideParts();
     }
+  }
+
+  /// Partes usadas por um único slide: depois de desenhá-lo, a árvore XML
+  /// (bem maior que o arquivo) não é mais necessária. Layouts, masters, tema
+  /// e mídias continuam em cache porque são compartilhados entre slides.
+  static final _perSlidePart = RegExp(
+      r'(^|/)(slides|notesSlides|charts|diagrams|embeddings)/',
+      caseSensitive: false);
+
+  void _releaseSlideParts() {
+    bool perSlide(String path) =>
+        _perSlidePart.hasMatch(path) && !path.contains('/media/');
+    _xmlCache.removeWhere((path, _) => perSlide(path));
+    _relsCache.removeWhere((path, _) => perSlide(path));
+    _externalHyperlinkCache.removeWhere((path, _) => perSlide(path));
+    _files.forgetWhere(perSlide);
   }
 
   /// O documento com os slides prontos. Incompleto, os que faltam aparecem
@@ -2898,6 +2916,10 @@ class _LazyZipParts {
     _bytes[path] = bytes;
     return bytes;
   }
+
+  /// Esquece bytes já lidos (a parte não será lida de novo).
+  void forgetWhere(bool Function(String path) test) =>
+      _bytes.removeWhere((path, _) => test(path));
 
   void clear() {
     _entries.clear();

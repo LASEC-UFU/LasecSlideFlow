@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -18,11 +19,17 @@ class PptxImageCache extends ChangeNotifier {
   static const maxDecodedSide = 2048;
   // Limite das imagens decodificadas; as menos usadas recentemente saem
   // primeiro e são decodificadas de novo se voltarem à tela.
-  static int get _budgetBytes =>
+  static bool get _mobile =>
       defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.iOS
-          ? 192 << 20
-          : 512 << 20;
+      defaultTargetPlatform == TargetPlatform.iOS;
+  static int get _budgetBytes => _mobile ? 160 << 20 : 512 << 20;
+
+  // Decodificar todas as imagens do deck ao mesmo tempo (cada uma com sua
+  // cópia nativa e seu buffer de pixels) fazia o Android encerrar o app.
+  // Poucas por vez, e a pedida por último (a que está na tela) primeiro.
+  static int get _maxConcurrent => _mobile ? 1 : 3;
+  final List<_Key> _queue = [];
+  int _running = 0;
 
   // Em ordem de uso: o primeiro é o menos usado recentemente.
   final Map<_Key, ui.Image?> _images = {};
@@ -41,9 +48,23 @@ class PptxImageCache extends ChangeNotifier {
       return image;
     }
     if (_pending.add(key)) {
-      unawaited(_decode(key));
+      _queue.add(key);
+    } else if (_queue.remove(key)) {
+      _queue.add(key); // pedida de novo: sobe na fila
     }
+    _pump();
     return null;
+  }
+
+  void _pump() {
+    while (_running < _maxConcurrent && _queue.isNotEmpty) {
+      final key = _queue.removeLast();
+      _running++;
+      unawaited(_decode(key).whenComplete(() {
+        _running--;
+        _pump();
+      }));
+    }
   }
 
   /// Aguarda todas as decodificações pendentes (útil em testes/exportação).
@@ -61,7 +82,7 @@ class PptxImageCache extends ChangeNotifier {
         bytes = _makeTransparent(bytes, key.transparentColor!) ?? bytes;
       }
       result = await _decodeUi(bytes);
-      if (result == null) {
+      if (result == null && key.bytes.length <= 16 << 20) {
         // Formatos que o mecanismo não decodifica (TIFF, alguns BMP…).
         final decoded = img.decodeImage(key.bytes);
         if (decoded != null) {
@@ -109,8 +130,16 @@ class PptxImageCache extends ChangeNotifier {
   }
 
   static Uint8List? _makeTransparent(Uint8List bytes, Color color) {
-    final decoded = img.decodeImage(bytes);
+    var decoded = img.decodeImage(bytes);
     if (decoded == null) return null;
+    final largest = math.max(decoded.width, decoded.height);
+    if (largest > maxDecodedSide) {
+      decoded = img.copyResize(
+        decoded,
+        width: decoded.width * maxDecodedSide ~/ largest,
+        height: decoded.height * maxDecodedSide ~/ largest,
+      );
+    }
     final rgba = decoded.convert(numChannels: 4);
     final tr = (color.r * 255).round();
     final tg = (color.g * 255).round();
