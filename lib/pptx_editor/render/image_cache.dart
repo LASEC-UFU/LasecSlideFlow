@@ -13,13 +13,33 @@ class PptxImageCache extends ChangeNotifier {
   PptxImageCache._();
   static final PptxImageCache instance = PptxImageCache._();
 
+  // Fotos de câmera em resolução original (12 MP ≈ 48 MB cada) esgotavam a
+  // memória de celulares. Nenhuma tela mostra mais que isto de um slide:
+  static const maxDecodedSide = 2048;
+  // Limite das imagens decodificadas; as menos usadas recentemente saem
+  // primeiro e são decodificadas de novo se voltarem à tela.
+  static int get _budgetBytes =>
+      defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS
+          ? 192 << 20
+          : 512 << 20;
+
+  // Em ordem de uso: o primeiro é o menos usado recentemente.
   final Map<_Key, ui.Image?> _images = {};
   final Set<_Key> _pending = {};
+  int _decodedBytes = 0;
+
+  static int _sizeOf(ui.Image? image) =>
+      image == null ? 0 : image.width * image.height * 4;
 
   /// Retorna a imagem pronta ou `null` (e agenda a decodificação).
   ui.Image? get(Uint8List bytes, {Color? transparentColor}) {
     final key = _Key(bytes, transparentColor);
-    if (_images.containsKey(key)) return _images[key];
+    if (_images.containsKey(key)) {
+      final image = _images.remove(key);
+      _images[key] = image; // marca como usada agora
+      return image;
+    }
     if (_pending.add(key)) {
       unawaited(_decode(key));
     }
@@ -52,13 +72,35 @@ class PptxImageCache extends ChangeNotifier {
       result = null;
     }
     _images[key] = result;
+    _decodedBytes += _sizeOf(result);
     _pending.remove(key);
+    _evict(keep: key);
     notifyListeners();
+  }
+
+  void _evict({required _Key keep}) {
+    while (_decodedBytes > _budgetBytes && _images.length > 1) {
+      final oldest = _images.keys.first;
+      if (oldest == keep) break;
+      // Não chama dispose(): um quadro já gravado ainda pode usá-la.
+      _decodedBytes -= _sizeOf(_images.remove(oldest));
+    }
   }
 
   static Future<ui.Image?> _decodeUi(Uint8List bytes) async {
     try {
-      final codec = await ui.instantiateImageCodec(bytes);
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final width = descriptor.width;
+      final height = descriptor.height;
+      final largest = width > height ? width : height;
+      final scale = largest > maxDecodedSide ? maxDecodedSide / largest : 1.0;
+      final codec = await descriptor.instantiateCodec(
+        targetWidth: scale < 1 ? (width * scale).round() : null,
+        targetHeight: scale < 1 ? (height * scale).round() : null,
+      );
+      buffer.dispose();
+      descriptor.dispose();
       final frame = await codec.getNextFrame();
       return frame.image;
     } catch (_) {

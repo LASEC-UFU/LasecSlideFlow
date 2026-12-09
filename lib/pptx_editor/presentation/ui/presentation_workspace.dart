@@ -11,18 +11,24 @@ import '../infrastructure/presentation_package.dart';
 import '../infrastructure/project_store.dart';
 import '../infrastructure/file_project_store.dart';
 import 'presentation_editor.dart';
+import 'dart:async';
 import 'dart:convert';
-import 'package:crypto/crypto.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class PresentationWorkspace extends StatefulWidget {
   final PresentationData initial;
   final Uint8List? originalPptx;
   final String sourceName;
+
+  /// Reopen the presentation (and slide) the user had open last time,
+  /// instead of [initial]. Used by the editor's start screen.
+  final bool restoreLastSession;
   const PresentationWorkspace({
     super.key,
     required this.initial,
     this.originalPptx,
     this.sourceName = 'apresentacao.pptx',
+    this.restoreLastSession = false,
   });
   @override
   State<PresentationWorkspace> createState() => _PresentationWorkspaceState();
@@ -33,14 +39,62 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
   PresentationCommandBus? _bus;
   PresentationAutosave? _autosave;
   String? _loadError;
+  String? _draftKey;
+  late Uint8List? _originalPptx = widget.originalPptx;
+  late String _sourceName = widget.sourceName;
+  String? _savedSlideId;
+  Timer? _saveSlideTimer;
 
-  void _documentOpened(PresentationDocument document) {
-    final hash = sha256.convert(
-      utf8.encode(jsonEncode(encodeNative(document.source))),
-    );
-    _autosave?.switchStore(
-      FilePresentationProjectStore('presentation-project-v1-$hash'),
-    );
+  static const _lastDraftKey = 'presentation.lastDraftKey';
+  static const _lastSourceNameKey = 'presentation.lastSourceName';
+  static String _lastSlideKey(String draftKey) =>
+      'presentation.lastSlide.$draftKey';
+
+  void _documentOpened(PresentationDocument document, Uint8List? original) {
+    final hash = nativeContentHash(document.source);
+    final key = 'presentation-project-v1-$hash';
+    final store = FilePresentationProjectStore(key);
+    _draftKey = key;
+    _originalPptx = original;
+    _autosave?.switchStore(store);
+    unawaited(() async {
+      try {
+        if (original != null) await store.writeSource(original);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_lastDraftKey, key);
+        await prefs.setString(_lastSourceNameKey, _sourceName);
+      } catch (_) {
+        // Remembering the last session is a convenience; editing goes on.
+      }
+    }());
+    _rememberSlide();
+  }
+
+  void _sourceNameChanged(String name) {
+    _sourceName = name;
+    unawaited(SharedPreferences.getInstance()
+        .then((prefs) => prefs.setString(_lastSourceNameKey, name))
+        .catchError((_) => false));
+  }
+
+  /// Saves the selected slide shortly after it changes, so reopening the
+  /// app returns to it.
+  void _rememberSlide() {
+    final bus = _bus;
+    final key = _draftKey;
+    if (bus == null || key == null || bus.isLoading) return;
+    final slideId = bus.currentSlideId;
+    if (slideId == null || slideId == _savedSlideId) return;
+    _saveSlideTimer?.cancel();
+    _saveSlideTimer = Timer(const Duration(milliseconds: 400), () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_lastSlideKey(key), slideId);
+        _savedSlideId = slideId;
+      } catch (_) {
+        // See above.
+      }
+    });
   }
 
   @override
@@ -61,18 +115,49 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
     }
   }
 
+  /// The presentation open when the app was last closed, if its draft is
+  /// still readable.
+  Future<(String, FilePresentationProjectStore, PresentationDocument)?>
+      _lastSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = prefs.getString(_lastDraftKey);
+      if (key == null) return null;
+      final store = FilePresentationProjectStore(key);
+      final PresentationProjectStore generic = store;
+      if (generic is! BinaryPresentationProjectStore) return null;
+      final document =
+          await (generic as BinaryPresentationProjectStore).readDocument();
+      if (document == null) return null;
+      _sourceName = prefs.getString(_lastSourceNameKey) ?? _sourceName;
+      _originalPptx = await store.readSource();
+      return (key, store, document);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _load() async {
+    final last = widget.restoreLastSession ? await _lastSession() : null;
+    if (last != null) {
+      final (key, store, document) = last;
+      return _open(key, store, document, restored: true);
+    }
     // Stable content key keeps drafts of different imported decks separate.
-    final hash = sha256.convert(
-      utf8.encode(jsonEncode(encodeNative(widget.initial))),
-    );
-    PresentationProjectStore store =
-        FilePresentationProjectStore('presentation-project-v1-$hash');
+    final hash = nativeContentHash(widget.initial);
+    final key = 'presentation-project-v1-$hash';
+    PresentationProjectStore store = FilePresentationProjectStore(key);
     var document = PresentationDocument.fromPresentation(widget.initial);
     var restored = false;
     try {
-      final saved = await store.read();
-      if (saved != null) {
+      final binary = store is BinaryPresentationProjectStore
+          ? await (store as BinaryPresentationProjectStore).readDocument()
+          : null;
+      final saved = binary == null ? await store.read() : null;
+      if (binary != null) {
+        document = binary;
+        restored = true;
+      } else if (saved != null) {
         document = saved.startsWith('{')
             ? PresentationProjectCodec().decode(saved)
             : PresentationPackage().decode(base64Decode(saved));
@@ -87,9 +172,31 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
       _loadError =
           '$_loadError O original foi preservado; esta sessão usa outro rascunho.';
     }
+    return _open(key, store, document, restored: restored);
+  }
+
+  Future<void> _open(
+    String key,
+    PresentationProjectStore store,
+    PresentationDocument document, {
+    required bool restored,
+  }) async {
     await PresentationFonts.ensureLoaded(document.source);
+    String? lastSlide;
+    try {
+      lastSlide =
+          (await SharedPreferences.getInstance()).getString(_lastSlideKey(key));
+    } catch (_) {
+      lastSlide = null;
+    }
     if (!mounted) return;
     final bus = PresentationCommandBus(document);
+    if (lastSlide != null && document.slides.any((s) => s.id == lastSlide)) {
+      bus.selectSlide(lastSlide);
+      _savedSlideId = lastSlide;
+    }
+    bus.addListener(_rememberSlide);
+    _draftKey = key;
     setState(() {
       _bus = bus;
       _autosave = PresentationAutosave(bus, store, restored: restored);
@@ -99,6 +206,8 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _saveSlideTimer?.cancel();
+    _bus?.removeListener(_rememberSlide);
     _autosave?.dispose();
     _bus?.dispose();
     super.dispose();
@@ -129,9 +238,10 @@ class _PresentationWorkspaceState extends State<PresentationWorkspace>
         bus: bus,
         autosave: _autosave,
         loadError: _loadError,
-        originalPptx: widget.originalPptx,
-        sourceName: widget.sourceName,
+        originalPptx: _originalPptx,
+        sourceName: _sourceName,
         onDocumentOpened: _documentOpened,
+        onSourceNameChanged: _sourceNameChanged,
       ),
     );
   }

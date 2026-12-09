@@ -114,6 +114,7 @@ class _PptxEditorPageState extends State<PptxEditorPage> {
         initial: presentation,
         originalPptx: bytes,
         sourceName: 'Apresentação sem título.pptx',
+        restoreLastSession: true,
       );
     }
     return Scaffold(

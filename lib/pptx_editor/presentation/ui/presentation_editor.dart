@@ -59,7 +59,13 @@ class PresentationEditor extends StatefulWidget {
   final String? loadError;
   final Uint8List? originalPptx;
   final String sourceName;
-  final ValueChanged<PresentationDocument>? onDocumentOpened;
+
+  /// A new source was opened: the document and, for a PPTX, its bytes.
+  final void Function(PresentationDocument document, Uint8List? original)?
+      onDocumentOpened;
+
+  /// The file name shown in the title changed (a file was opened).
+  final ValueChanged<String>? onSourceNameChanged;
   const PresentationEditor({
     super.key,
     required this.bus,
@@ -68,6 +74,7 @@ class PresentationEditor extends StatefulWidget {
     this.originalPptx,
     this.sourceName = 'apresentacao.pptx',
     this.onDocumentOpened,
+    this.onSourceNameChanged,
   });
   @override
   State<PresentationEditor> createState() => _PresentationEditorState();
@@ -81,7 +88,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
     widget.autosave?.flush();
   }, onSourceChanged: (original) {
     if (!mounted) return;
-    widget.onDocumentOpened?.call(bus.document);
+    widget.onDocumentOpened?.call(bus.document, original);
     setState(() {
       _originalPptx = original;
       _sourceName =
@@ -345,18 +352,46 @@ class _PresentationEditorState extends State<PresentationEditor> {
     input.dispose();
   }
 
+  /// "Abrindo…" aparece assim que o arquivo é escolhido (no Android o
+  /// sistema ainda copia o arquivo antes de entregá-lo ao app).
+  bool _openingFile = false;
+
+  void _setOpeningFile(bool value) {
+    if (mounted && _openingFile != value) {
+      setState(() => _openingFile = value);
+    }
+  }
+
   Future<void> _openFile() async {
     try {
       final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['presentation', 'pptx', 'xml', 'json'],
+        onFileLoading: (status) =>
+            _setOpeningFile(status == FilePickerStatus.picking),
       );
-      if (!mounted || file == null) return;
+      if (!mounted || file == null) return _setOpeningFile(false);
+      _setOpeningFile(true);
       final bytes = await file.readAsBytes();
       if (!mounted) return;
       final ext = file.extension?.toLowerCase();
       final result = ext == 'pptx'
-          ? tools.importPptxBytes(bytes, origin: CommandOrigin.ui)
+          ? await tools.importPptxProgressive(
+              bytes,
+              origin: CommandOrigin.ui,
+              onSkeleton: (skeleton) async {
+                // Todos os slides já aparecem, em branco; daqui em diante a
+                // barra de progresso mostra os que faltam desenhar.
+                _setOpeningFile(false);
+                if (mounted) {
+                  setState(() {
+                    _originalPptx = bytes;
+                    _sourceName = file.name;
+                  });
+                }
+                await PresentationFonts.ensureLoaded(skeleton.source);
+              },
+            )
           : tools.call(
               ext == 'xml'
                   ? 'import.xml'
@@ -370,11 +405,14 @@ class _PresentationEditorState extends State<PresentationEditor> {
                       : {'base64': base64Encode(bytes)},
               origin: CommandOrigin.ui,
             );
+      if (result['code'] == 'cancelled') return;
       if (result['ok'] != true) throw StateError(result['message'] as String);
+      if (!mounted) return;
       setState(() {
         _originalPptx = ext == 'pptx' ? bytes : null;
         _sourceName = file.name;
       });
+      widget.onSourceNameChanged?.call(file.name);
       await PresentationFonts.ensureLoaded(bus.document.source);
       final warnings = {...(result['warnings'] as List? ?? const [])}.toList();
       if (warnings.isNotEmpty && mounted) {
@@ -400,7 +438,35 @@ class _PresentationEditorState extends State<PresentationEditor> {
           context,
         ).showSnackBar(SnackBar(content: Text('$e')));
       }
+    } finally {
+      _setOpeningFile(false);
     }
+  }
+
+  Widget _loadingBar() {
+    final total = bus.loadingTotal;
+    final drawing = bus.isLoading && total > 0;
+    return Container(
+      color: const Color(0xFFFFF4CE),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            drawing
+                ? 'Abrindo apresentação: ${bus.loadingDone} de $total slides '
+                    'prontos. Toque num slide para vê-lo primeiro.'
+                : 'Abrindo apresentação…',
+            style: const TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          LinearProgressIndicator(
+            value: drawing ? bus.loadingDone / total : null,
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _importDashboardPackage() async {
@@ -1293,6 +1359,12 @@ class _PresentationEditorState extends State<PresentationEditor> {
 
   /// Starts the slideshow; a failure is reported instead of a silent tap.
   Future<void> _play({required bool fromStart, bool presenter = false}) async {
+    if (bus.isLoading) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Aguarde a apresentação terminar de abrir.'),
+      ));
+      return;
+    }
     try {
       await _startPresentation(fromStart: fromStart, presenter: presenter);
     } catch (error) {
@@ -1892,6 +1964,7 @@ class _PresentationEditorState extends State<PresentationEditor> {
                       child: Column(
                         children: [
                           _titleBar(),
+                          if (_openingFile || bus.isLoading) _loadingBar(),
                           _ribbon(),
                           if (widget.loadError != null)
                             MaterialBanner(
